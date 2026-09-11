@@ -41,8 +41,6 @@ except Exception as e:
     HAS_PLAYNANO = False
     print("DEBUG: PlayNano CANNOT be imported", e)
 
-
-
 def numpy_to_qimage(frame):
     if frame is None:
         return QImage()
@@ -66,7 +64,6 @@ def _natural_path_key(path):
     """Sort frame files consistently, including numeric portions of their names."""
     return [int(part) if part.isdigit() else part.lower() for part in re.split(r"(\d+)", os.path.basename(path))]
 
-
 def _z_scale_limit_nm(metadata):
     """Return a positive physical Z-scale limit from common AFM metadata fields."""
     metadata = metadata or {}
@@ -84,7 +81,6 @@ def _z_scale_limit_nm(metadata):
         return value if np.isfinite(value) and value > 0 else None
     except (KeyError, TypeError, ValueError):
         return None
-
 
 def _persist_z_scale_metadata(metadata, frames, json_path):
     """Add physical Z limits from converted frames and persist them in the sidecar JSON."""
@@ -106,6 +102,7 @@ def _zero_baseline_per_frame(frames):
         if finite.any():
             frame[finite] -= np.min(frame[finite])
     return normalized
+    
 def normalize_meta_with_aliases(meta, aliases):
     normalized = {}
     for key, alias_list in aliases.items():
@@ -133,7 +130,6 @@ class AFMLoaderWidget(QWidget):
         logging.getLogger("jpk").setLevel(logging.WARNING)
         logging.getLogger("AFMReader.jpk").setLevel(logging.WARNING)
 
-
         # Equivalencias de metadatos entre formatos
         self.meta_aliases = {
             "num_imgs": ["num_imgs", "n_frames", "frames", "frame_count"],
@@ -141,12 +137,11 @@ class AFMLoaderWidget(QWidget):
             "x_range_nm": ["x_range_nm", "scan_size_x_nm", "range_x_nm", "x_nm"],
             "y_range_nm": ["y_range_nm", "scan_size_y_nm", "range_y_nm","y_nm"],
             "frame_rate": ["frame_rate", "line_rate_hz", "scan_rate_hz"],
-            "real_fps": ["FPS", "real_fps", "fps","real_fps_asd"],
+            "real_fps": ["FPS", "real_fps", "fps"],
             "x_pixels": ["x_pixels", "x_num_pix", "width_px"],
             "y_pixels": ["y_pixels", "y_num_pix", "height_px"],
             "channel": ["channel", "mode", "signal"]
         }
-
 
         # fonts and sizes
         self.btn_font = QFont()
@@ -296,8 +291,6 @@ class AFMLoaderWidget(QWidget):
         self.list_file_preview.itemClicked.connect(self.preview_folder_contents)
         self.list_file_preview.itemDoubleClicked.connect(self.enter_folder)
 
-       
-
         # Top bar layout (combo + buttons)
         top_bar = QHBoxLayout()
         top_bar.addWidget(QLabel("Explore:"))
@@ -407,8 +400,6 @@ class AFMLoaderWidget(QWidget):
         left_col.addWidget(self.group_advanced)
         #Video accept and restart
         
-        
-
         # Explorer connections
         self.btn_refresh_files.clicked.connect(lambda: self.populate_parent_combo(getattr(self, "current_file_or_folder", os.getcwd())))
         self.btn_apply_advanced.clicked.connect(lambda: self.apply_advanced_pipeline(self.current_stack))
@@ -534,7 +525,6 @@ class AFMLoaderWidget(QWidget):
             # no bloquear si algo falla en startup
             pass
 
-
     # -------------------------
     # Loading folder / files
     # -------------------------
@@ -596,19 +586,16 @@ class AFMLoaderWidget(QWidget):
                 meta   = result[2]
 
                 # 🔵 Normalizar metadatos usando alias del pipeline
-                meta = normalize_meta_with_aliases(meta, self.meta_aliases)
+                # Guardar metadatos COMPLETOS del ASD
+                with open(out_json, "w") as f:
+                    json.dump(result[2], f, indent=2)
+
+                # Normalizar SOLO para el panel
+                
+
 
                 # 🔵 Completar metadatos faltantes
-                # FPS
-                if "real_fps" not in meta:
-                    if "frame_time" in meta:
-                        meta["real_fps"] = 1000.0 / float(meta["frame_time"])
-                    elif "frame_time_ms" in meta:
-                        meta["real_fps"] = 1000.0 / float(meta["frame_time_ms"])
-                    elif "frame_time_s" in meta:
-                        meta["real_fps"] = 1.0 / float(meta["frame_time_s"])
-                    elif "fps" in meta:
-                        meta["real_fps"] = float(meta["fps"])
+                
 
                 # Rango X/Y
                 if "x_range_nm" not in meta and "x_nm" in meta:
@@ -620,8 +607,11 @@ class AFMLoaderWidget(QWidget):
                 if "pixel_size_nm" not in meta:
                     if "x_range_nm" in meta and "x_pixels" in meta:
                         meta["pixel_size_nm"] = meta["x_range_nm"] / meta["x_pixels"]
-
-                # Canal
+                #FPS
+                if "real_fps" not in meta and "frame_time" in meta:
+                    meta["real_fps"] = 1000.0 / meta["frame_time"]
+                # Debug print for real_fps
+                print(f"Debug: real_fps = {meta.get('real_fps', 'N/A')}")
                 if "channel" not in meta:
                     meta["channel"] = "TP"
 
@@ -640,8 +630,8 @@ class AFMLoaderWidget(QWidget):
                 # ------------------------------------------------------------
                 # 5) Guardar JSON global
                 # ------------------------------------------------------------
-                with open(out_json, "w") as f:
-                    json.dump(meta, f, indent=2)
+               
+            meta = normalize_meta_with_aliases(result[2], self.meta_aliases)
 
             # ------------------------------------------------------------
             # 6) Mostrar TIFFs en el panel
@@ -649,8 +639,6 @@ class AFMLoaderWidget(QWidget):
             self._populate_from_file_list(generated_tiffs)
             self.status_label.setText(f"Preview folder: {os.path.basename(path)}")
             return
-
-
 
         # 3) STP
         stp_files = [f for f in os.listdir(path) if f.lower().endswith((".stp", ".spm", ".stm"))]
@@ -798,8 +786,6 @@ class AFMLoaderWidget(QWidget):
 
         self._populate_from_file_list(paths)
 
-
-   
     def _populate_from_folder(self, folder):
         valid_exts = (".tif", ".avi", ".mp4", ".mov", ".h5", ".hdf5", ".npy", ".npz", ".asd", ".stp", ".stm")
         files = []
@@ -887,19 +873,16 @@ class AFMLoaderWidget(QWidget):
         self.status_label.setText(
             f"Found {len(self._file_index)} files. Select one or more to build the video."
         )
-
-  
-    
-    
-    def resolve_meta_value(self, meta_dict, key):
+    def resolve_meta_value(self, dict, key):
         """
         Devuelve el valor del metadato 'key' buscando en todas sus equivalencias.
         """
         aliases = self.meta_aliases.get(key, [key])
         for name in aliases:
-            if name in meta_dict:
-                return meta_dict[name]
+            if name in dict:
+                return dict[name]
         return None
+    
     def _read_metadata_jpk(self, path):
         """
         Lee metadatos de archivos JPK, ASD, STP/SPM y TIFF generados.
@@ -1148,8 +1131,6 @@ class AFMLoaderWidget(QWidget):
                     tifffile.imwrite(tif_path, frame.astype(np.float32))
 
             return frames, meta
-
-
         # ------------------------------------------------------------
         # ASD files (Asylum Research) — MODE A: TIFF PER FRAME
         # ------------------------------------------------------------
@@ -1340,30 +1321,27 @@ class AFMLoaderWidget(QWidget):
         except Exception:
             return QPixmap(thumb_w, thumb_h)
 
-    def update_metadata_json(path, extra_meta, read_metadata_func):
-        """
-        Fuse new external metadata with the extracted metadata. 
-        Merge new external metadata with the existing metadata (JSON + hardware).
-        - path: Path to the original data file (TIFF/JPK/etc.)
-        - extra_meta: Dictionary containing new metadata to merge (e.g., uv_state, uv_on_frame)
-        - read_metadata_func: the function _read_metadata_jpk
-        """
-            json_path = path.with_suffix(".json")
-        
-            # 1) Leer metadatos existentes (JSON o hardware)
-            base_meta = read_metadata_func(str(path))
+    def update_metadata_json(self, path, extra_meta, read_metadata_func):
+        base = os.path.splitext(path)[0]
+        frame_json = base + ".json"
+        global_json = base.split("_frame")[0] + ".json"
 
-            # 2) Fusionar con los nuevos
-            merged = {**base_meta, **extra_meta}
+        # 1) Leer metadatos COMPLETOS del archivo original (ASD/JPK)
+        # Leer SIEMPRE el JSON global original del ASD
+        if os.path.exists(global_json):
+            with open(global_json, "r") as f:
+                original_meta = json.load(f)
+        else:
+            original_meta = {}
+        # 2) Fusionar metadatos completos + metadatos por-frame
+        merged = {**original_meta, **extra_meta}
 
-            # 3) Guardar JSON actualizado
-            try:
-                with open(json_path, "w") as f:
-                    json.dump(merged, f, indent=4)
-            except Exception as e:
-                print("DEBUG: error writing merged metadata:", e)
+        # 3) Guardar JSON por-frame con TODOS los metadatos
+        with open(frame_json, "w") as f:
+            json.dump(merged, f, indent=4)
 
-            return merged
+        # 4) Mantener JSON global intacto (no tocarlo)
+        return merged
 
     def update_metadata_panel(self):
         # --- Num Imgs ---
@@ -1386,13 +1364,6 @@ class AFMLoaderWidget(QWidget):
         # --- FPS reales ---
         real_fps = self.resolve_meta_value(self.meta, "real_fps")
         frame_rate = self.resolve_meta_value(self.meta, "frame_rate")
-
-        # fallback: derive FPS if possible
-        if real_fps is None and frame_rate is not None:
-            try:
-                real_fps = float(frame_rate)
-            except Exception:
-                real_fps = None
 
         self.meta_labels["real_fps"].setText(f"{real_fps:.3f}" if real_fps is not None else "-")
 
@@ -1427,8 +1398,6 @@ class AFMLoaderWidget(QWidget):
 
         self.meta_labels["pixel_size_nm"].setText(str(pixel_size) if pixel_size is not None else "-")
 
-
-            
     def open_selected_folder_in_explorer(self):
         """
         Abre un cuadro de diálogo para elegir una carpeta
@@ -1541,7 +1510,6 @@ class AFMLoaderWidget(QWidget):
             except Exception as e:
                 self.status_label.setText(f"Error loading {os.path.basename(p)}: {e}")
                 return
-    
         try:
             new_stack = np.concatenate(all_frames, axis=0)
         except Exception as e:
@@ -1567,13 +1535,11 @@ class AFMLoaderWidget(QWidget):
         frame_rate = self.resolve_meta_value(self.meta, "frame_rate")
         x_pixels = self.resolve_meta_value(self.meta, "x_pixels")
         y_pixels = self.resolve_meta_value(self.meta, "y_pixels")
-    
+
         if real_fps is None:
             try:
                 if frame_rate is not None and y_pixels not in (None, 0):
                     self.meta["real_fps"] = float(frame_rate) / float(y_pixels)
-                elif frame_rate is not None and x_pixels not in (None, 0):
-                    self.meta["real_fps"] = float(frame_rate) / float(x_pixels)
                 else:
                     fps_alias = self.resolve_meta_value(self.meta, "real_fps")
                     if fps_alias is not None:
@@ -1583,10 +1549,9 @@ class AFMLoaderWidget(QWidget):
     
         finite_values = new_stack[np.isfinite(new_stack)]
         if finite_values.size:
-            stack_min = float(np.min(finite_values))
-            observed_max = float(np.max(finite_values))
-            self.meta["z_data_min_nm"] = stack_min
-            self.meta["z_data_max_nm"] = observed_max
+            self.meta["z_display_min_nm"] = float(np.min(finite_values))
+            self.meta["z_display_max_nm"] = float(np.max(finite_values))
+
     
         self.spin_frame.setMaximum(len(self.current_stack) - 1)
         self.slider_time.setMaximum(len(self.current_stack) - 1)
@@ -1599,7 +1564,6 @@ class AFMLoaderWidget(QWidget):
         self.status_label.setText(
             f"Loaded {total_frames} frames from {len(sel_paths)} selected files"
         )
-
     # -------------------------
     # Histogram preview sliders
     # -------------------------
@@ -1720,15 +1684,11 @@ class AFMLoaderWidget(QWidget):
                 frame = np.clip(frame, low_value, high_value)
             elif flat_method == "Polynomial":
                 frame = polynomial_flatten(frame, order=2)
-
-
             stack[i] = frame
 
         self.processed_stack = stack.astype(np.float32)
         self.update_preview()
         self.status_label.setText("Basic filters applied using PlayNano filters.py.")
-
-       
 
     def _after_basic_filters(self, basic_stack):
         if basic_stack is None or not isinstance(basic_stack, np.ndarray):
@@ -1818,10 +1778,6 @@ class AFMLoaderWidget(QWidget):
             scale_bar_color=self.combo_scale_bar_color.currentText(),
             color_palette=self.combo_color_palette.currentText(),
         )
-
-
-
-
     def update_preview(self):
         """
         Mostrar el frame actual usando frame_to_qimage_safe.
@@ -1846,7 +1802,6 @@ class AFMLoaderWidget(QWidget):
         pix = pix.scaled(self.label_preview.width(), self.label_preview.height(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
         self.label_preview.setPixmap(pix)
 
-        
     #def update_histogram(self):
     #    if self.processed_stack is None:
     #        self.label_hist.setText("Histogram")
@@ -1876,7 +1831,6 @@ class AFMLoaderWidget(QWidget):
             self.status_label.setText(f"Speed multiplier set to {m}")
         except:
             self.status_label.setText("Invalid speed multiplier")
-
 
     def stop_play(self):
         self._timer.stop()
@@ -1936,7 +1890,6 @@ class AFMLoaderWidget(QWidget):
             "",
             "AVI Files (*.avi);;MP4 Files (*.mp4)"
         )
-
         if not path:
             return
         folder = os.path.dirname(path)
@@ -2004,8 +1957,6 @@ class AFMLoaderWidget(QWidget):
         except Exception:
             # No queremos que un error de redibujo rompa el resize
             pass
-
-
 
 # Backwards compatibility name
 AFMLoaderWindow = AFMLoaderWidget
