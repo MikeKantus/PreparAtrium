@@ -9,7 +9,8 @@ Diseñado para ser usado por gui/afm_loader.py
 
 import numpy as np
 from scipy.ndimage import median_filter as _median_filter
-from scipy.ndimage import gaussian_filter
+from scipy.ndimage import gaussian_filter, uniform_filter
+from scipy.signal import savgol_filter
 
 # Optional imports
 try:
@@ -163,6 +164,27 @@ def line_level(img, method='median', fit='offset', clip_sigma=None):
             c = np.nanmedian(vals)
             out[i] = row - c
     return out
+
+
+SMOOTH_METHODS = ["None", "Gaussian smooth", "Kernel (mean) smooth", "Savitzky-Golay smooth"]
+
+
+def smooth_filter(img, method, sigma=1.0, size=5, polyorder=2):
+    """Smooth a 2D frame: Gaussian (sigma px), uniform kernel (size px) or separable Savitzky-Golay."""
+    arr = np.asarray(img, dtype=float)
+    if method == "Gaussian smooth":
+        return gaussian_filter(arr, sigma=float(sigma))
+    if method == "Kernel (mean) smooth":
+        return uniform_filter(arr, size=max(1, int(size)), mode="nearest")
+    if method == "Savitzky-Golay smooth":
+        window = int(size) | 1  # must be odd
+        window = max(window, int(polyorder) + 2 - (int(polyorder) % 2))
+        window = min(window, (min(arr.shape) // 2) * 2 - 1)
+        if window <= polyorder:
+            return arr
+        out = savgol_filter(arr, window, int(polyorder), axis=0, mode="nearest")
+        return savgol_filter(out, window, int(polyorder), axis=1, mode="nearest")
+    return arr
 
 
 def median_filter(img, size=3):

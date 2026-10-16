@@ -15,15 +15,18 @@ from PySide6.QtWidgets import (
     QWidget, QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QListWidget,
     QFileDialog, QComboBox, QSlider, QProgressBar, QApplication,
     QSpinBox, QSizePolicy, QCheckBox, QListWidgetItem, QFrame, QGridLayout,
-    QToolButton, QSplitter, QGroupBox, QLineEdit,
+    QToolButton, QSplitter, QGroupBox, QLineEdit, QDoubleSpinBox,
 )
 from PySide6.QtGui import QPixmap, QImage, QIcon, QFont
 from AFMReader.asd import load_asd
 from AFMReader.spm import load_spm
 from PySide6.QtCore import Qt, QTimer, QSize
 from core.ui_utils import frame_to_qimage_safe
+from gui.styles.app_theme import section_title
 from core.preloader_hsafm import preload_hsafm_folder
-from core.afm_filters import despike_outliers, line_level, median_filter, plane_fit_subtract
+from core.afm_filters import (
+    SMOOTH_METHODS, despike_outliers, line_level, median_filter, plane_fit_subtract, smooth_filter,
+)
 from core.video_annotations import annotate_frame
 from playnano.processing.filters import (
     remove_plane,
@@ -153,6 +156,11 @@ class AFMLoaderWidget(QWidget):
         self.btn_open.setMinimumHeight(36)
         self.btn_open.setFont(self.btn_font)
         self.btn_open.clicked.connect(self.open_folder_or_files)
+        #Button up
+        self.btn_up = QPushButton("Up")
+        self.btn_up.setMinimumHeight(36)
+        self.btn_up.setFont(self.btn_font)
+        self.btn_up.clicked.connect(self.go_up_one_level)
 
         # File list with thumbnails
         self.list_files = QListWidget()
@@ -166,9 +174,10 @@ class AFMLoaderWidget(QWidget):
         self.label_preview.setAlignment(Qt.AlignCenter)
         self.label_preview.setScaledContents(False)            # no escalar el contenido para forzar cambio de tamaño del label
         self.label_preview.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        self.label_preview.setMinimumSize(640, 480)
+        self.label_preview.setMinimumSize(480, 360)
         self.label_preview.setMaximumSize(1280, 960)
         self.label_preview.setFrameShape(QFrame.StyledPanel)
+        self.label_preview.setStyleSheet("background: #111318; border: 1px solid #3d4049; border-radius: 8px;")
 
         # Metadata frame (panel)
         self.meta_frame = QFrame()
@@ -296,6 +305,7 @@ class AFMLoaderWidget(QWidget):
         top_bar.addWidget(QLabel("Explore:"))
         top_bar.addWidget(self.combo_parent_files)
         top_bar.addWidget(self.btn_refresh_files)
+        top_bar.addWidget(self.btn_up)
         top_bar.addWidget(self.btn_open_in_explorer)
 
         # Build a widget for the top explorer area
@@ -319,11 +329,14 @@ class AFMLoaderWidget(QWidget):
        
         # Now create the left_col layout and add the splitter and the leveling controls below
         left_col = QVBoxLayout()
-        left_col.addWidget(self.left_splitter)
-        left_col.addWidget(QLabel("Leveling"))
-        left_col.addWidget(self.combo_level)
-        left_col.addWidget(QLabel("Flatten"))
-        left_col.addWidget(self.combo_flatten)
+        left_col.addWidget(self.left_splitter, 1)
+        level_grid = QGridLayout()
+        level_grid.addWidget(QLabel("Leveling"), 0, 0)
+        level_grid.addWidget(self.combo_level, 0, 1)
+        level_grid.addWidget(QLabel("Flatten"), 1, 0)
+        level_grid.addWidget(self.combo_flatten, 1, 1)
+        level_grid.setColumnStretch(1, 1)
+        left_col.addLayout(level_grid)
         left_col.addWidget(self.btn_apply)
         #left_col.addStretch()
         
@@ -382,6 +395,33 @@ class AFMLoaderWidget(QWidget):
         despike_layout.addWidget(self.spin_despike_neighborhood)
         layout_adv.addLayout(despike_layout)
 
+        # Smoothing: one dropdown chooses the method, the spin boxes below apply to it
+        self.combo_smooth = QComboBox()
+        self.combo_smooth.addItems(SMOOTH_METHODS)
+        self.spin_smooth_sigma = QDoubleSpinBox()
+        self.spin_smooth_sigma.setRange(0.1, 10.0)
+        self.spin_smooth_sigma.setSingleStep(0.1)
+        self.spin_smooth_sigma.setValue(1.0)
+        self.spin_smooth_size = QSpinBox()
+        self.spin_smooth_size.setRange(3, 51)
+        self.spin_smooth_size.setSingleStep(2)
+        self.spin_smooth_size.setValue(5)
+        self.spin_smooth_order = QSpinBox()
+        self.spin_smooth_order.setRange(1, 6)
+        self.spin_smooth_order.setValue(2)
+        smooth_grid = QGridLayout()
+        smooth_grid.addWidget(QLabel("Smoothing"), 0, 0)
+        smooth_grid.addWidget(self.combo_smooth, 0, 1, 1, 3)
+        smooth_grid.addWidget(QLabel("Sigma (px)"), 1, 0)
+        smooth_grid.addWidget(self.spin_smooth_sigma, 1, 1)
+        smooth_grid.addWidget(QLabel("Window (px)"), 1, 2)
+        smooth_grid.addWidget(self.spin_smooth_size, 1, 3)
+        smooth_grid.addWidget(QLabel("Poly order"), 2, 2)
+        smooth_grid.addWidget(self.spin_smooth_order, 2, 3)
+        layout_adv.addLayout(smooth_grid)
+        self.combo_smooth.currentTextChanged.connect(self._update_smooth_controls)
+        self._update_smooth_controls()
+
         # Apply advanced pipeline button, accept and restart
         self.btn_apply_advanced = QPushButton("Apply Advanced Leveling")
         self.btn_accept = QPushButton("Accept preview")
@@ -419,26 +459,29 @@ class AFMLoaderWidget(QWidget):
         center_col = QVBoxLayout()
         center_col.addWidget(self.label_preview)
 
-        # histogram sliders under preview (controls preview clipping only)
-        hist_controls = QVBoxLayout()
-        hist_controls.addWidget(QLabel("Histogram lower %"))
-        hist_controls.addWidget(self.slider_lower)
-        hist_controls.addWidget(QLabel("Histogram upper %"))
-        hist_controls.addWidget(self.slider_upper)
-        hist_controls.addWidget(self.checkbox_overlay)
-        hist_controls.addWidget(self.checkbox_overlay_frame)
-        hist_controls.addWidget(QLabel("Overlay text size"))
-        hist_controls.addWidget(self.combo_overlay_text_size)
-        hist_controls.addWidget(QLabel("Overlay text color"))
-        hist_controls.addWidget(self.combo_overlay_text_color)
-        hist_controls.addWidget(self.checkbox_scale_bar)
-        hist_controls.addWidget(QLabel("Scale bar color"))
-        hist_controls.addWidget(self.combo_scale_bar_color)
-        hist_controls.addWidget(QLabel("Video palette"))
-        hist_controls.addWidget(self.combo_color_palette)
-        hist_controls.addWidget(QLabel("Grayscale Z max (nm)"))
-        hist_controls.addWidget(self.z_grayscale_max_input)
-        center_col.addLayout(hist_controls)
+        # display options under the preview, in a compact grid
+        display_box = QGroupBox("Display")
+        hist_controls = QGridLayout(display_box)
+        hist_controls.addWidget(QLabel("Histogram lower %"), 0, 0)
+        hist_controls.addWidget(self.slider_lower, 0, 1, 1, 3)
+        hist_controls.addWidget(QLabel("Histogram upper %"), 1, 0)
+        hist_controls.addWidget(self.slider_upper, 1, 1, 1, 3)
+        hist_controls.addWidget(self.checkbox_overlay, 2, 0, 1, 2)
+        hist_controls.addWidget(self.checkbox_overlay_frame, 2, 2, 1, 2)
+        hist_controls.addWidget(self.checkbox_scale_bar, 3, 0, 1, 2)
+        hist_controls.addWidget(QLabel("Text size"), 4, 0)
+        hist_controls.addWidget(self.combo_overlay_text_size, 4, 1)
+        hist_controls.addWidget(QLabel("Text color"), 4, 2)
+        hist_controls.addWidget(self.combo_overlay_text_color, 4, 3)
+        hist_controls.addWidget(QLabel("Scale bar color"), 5, 0)
+        hist_controls.addWidget(self.combo_scale_bar_color, 5, 1)
+        hist_controls.addWidget(QLabel("Video palette"), 5, 2)
+        hist_controls.addWidget(self.combo_color_palette, 5, 3)
+        hist_controls.addWidget(QLabel("Grayscale Z max (nm)"), 6, 0, 1, 2)
+        hist_controls.addWidget(self.z_grayscale_max_input, 6, 2, 1, 2)
+        hist_controls.setColumnStretch(1, 1)
+        hist_controls.setColumnStretch(3, 1)
+        center_col.addWidget(display_box)
 
         play_row = QHBoxLayout()
         play_row.addWidget(self.btn_prev)
@@ -484,16 +527,15 @@ class AFMLoaderWidget(QWidget):
         # Rows to show
         self.meta_labels = {}
         rows = [
-            ("Num Imgs", "num_imgs"),
-            ("Pixel/nm", "pixel_size_nm"),
+           ("Num Imgs", "num_imgs"),
+            ("y pixels", "y_pixels"),
+            ("x pixels", "x_pixels"),
             ("X-Range (nm)", "x_range_nm"),
+            ("nm/pixel", "pixel_size_nm"),
             ("Z min (nm)", "z_display_min_nm"),
             ("Z max (nm)", "z_display_max_nm"),
             ("Line/s", "frame_rate"),
-            ("FPS", "real_fps"),
-            ("y pixels", "y_pixels"),
-            ("x pixels", "x_pixels"),
-           
+            ("FPS", "real_fps"),          
             ("Channel", "channel")
         ]
         for i, (label_text, key) in enumerate(rows, start=1):
@@ -503,7 +545,7 @@ class AFMLoaderWidget(QWidget):
             self.meta_labels[key] = val_label
 
         # Add metadata frame to right column
-        right_col.addWidget(QLabel("Metadata"))
+        right_col.addWidget(section_title("Metadata"))
         right_col.addWidget(self.meta_frame)
 
         main_layout = QHBoxLayout()
@@ -583,20 +625,8 @@ class AFMLoaderWidget(QWidget):
                 # ------------------------------------------------------------
                 result = load_asd(full, channel="TP")
                 frames = result[0]
-                meta   = result[2]
-
-                # 🔵 Normalizar metadatos usando alias del pipeline
-                # Guardar metadatos COMPLETOS del ASD
-                with open(out_json, "w") as f:
-                    json.dump(result[2], f, indent=2)
-
-                # Normalizar SOLO para el panel
+                meta = dict(result[2])
                 
-
-
-                # 🔵 Completar metadatos faltantes
-                
-
                 # Rango X/Y
                 if "x_range_nm" not in meta and "x_nm" in meta:
                     meta["x_range_nm"] = float(meta["x_nm"])
@@ -612,8 +642,15 @@ class AFMLoaderWidget(QWidget):
                     meta["real_fps"] = 1000.0 / meta["frame_time"]
                 # Debug print for real_fps
                 print(f"Debug: real_fps = {meta.get('real_fps', 'N/A')}")
-                if "channel" not in meta:
-                    meta["channel"] = "TP"
+                # y aquí usar 'meta' en lugar de 'result[2]'
+                with open(out_json, "w") as f:
+                    json.dump(meta, f, indent=2)
+                #Channel
+                if "channel1" not in meta:
+                    meta["channel1"] = "TP"
+                # 3) Guardar JSON COMPLETO + derivados
+                with open(out_json, "w") as f:
+                    json.dump(meta, f, indent=2)
 
                 # Asegurar frames 3D
                 if frames.ndim == 2:
@@ -631,7 +668,7 @@ class AFMLoaderWidget(QWidget):
                 # 5) Guardar JSON global
                 # ------------------------------------------------------------
                
-            meta = normalize_meta_with_aliases(result[2], self.meta_aliases)
+            meta = normalize_meta_with_aliases(meta, self.meta_aliases)
 
             # ------------------------------------------------------------
             # 6) Mostrar TIFFs en el panel
@@ -712,7 +749,8 @@ class AFMLoaderWidget(QWidget):
             return
 
         self.current_folder = path
-
+        self.current_file_or_folder = path
+        
         # ⭐ PANEL SUPERIOR: SOLO carpetas ⭐
         self.list_file_preview.clear()
         for name in os.listdir(path):
@@ -721,6 +759,12 @@ class AFMLoaderWidget(QWidget):
                 it = QListWidgetItem(name)
                 it.setData(Qt.UserRole, full)
                 self.list_file_preview.addItem(it)
+        # thumbnails
+        self._populate_from_file_list(tif_files)
+
+        # Seleccionar automáticamente el primer fichero si existe
+        if self.list_files.count() > 0:
+            self.list_files.setCurrentRow(0)
 
         # ⭐ PANEL INFERIOR: SOLO TIFF y AVI ⭐
         self.list_files.clear()
@@ -733,9 +777,22 @@ class AFMLoaderWidget(QWidget):
                 it.setData(Qt.UserRole, full)
                 self.list_files.addItem(it)
                 tif_files.append(full)
+       
 
-        # thumbnails
-        self._populate_from_file_list(tif_files)
+      
+    def go_up_one_level(self):
+        # Carpeta actual del explorador
+        base = getattr(self, "current_file_or_folder", os.getcwd())
+
+        # Subir un nivel
+        parent = os.path.dirname(base.rstrip(os.sep))
+
+        # Si existe y es carpeta, actualizar explorador
+        if parent and os.path.isdir(parent):
+            self.current_file_or_folder = parent
+            self.populate_parent_combo(parent)
+
+
 
     def open_folder_or_files(self):
         folder = QFileDialog.getExistingDirectory(self, "Select folder with AFM files")
@@ -1012,9 +1069,10 @@ class AFMLoaderWidget(QWidget):
                     meta.update(cantilever)
                     meta.update(feedback)
     
-                    if "channel" not in meta:
+                    if "channel" not in meta and "channel1" in meta:
+                        meta["channel"] = meta["channel1"]
+                    elif "channel" not in meta and "channel1" not in meta:
                         meta["channel"] = None
-    
                     return meta
     
             except Exception:
@@ -1363,7 +1421,6 @@ class AFMLoaderWidget(QWidget):
 
         # --- FPS reales ---
         real_fps = self.resolve_meta_value(self.meta, "real_fps")
-        frame_rate = self.resolve_meta_value(self.meta, "frame_rate")
 
         self.meta_labels["real_fps"].setText(f"{real_fps:.3f}" if real_fps is not None else "-")
 
@@ -1385,6 +1442,7 @@ class AFMLoaderWidget(QWidget):
         )
 
         # --- Frame rate (raw) ---
+        frame_rate = self.resolve_meta_value(self.meta, "frame_rate")
         self.meta_labels["frame_rate"].setText(str(frame_rate) if frame_rate is not None else "-")
 
         # --- Channel ---
@@ -1540,6 +1598,8 @@ class AFMLoaderWidget(QWidget):
             try:
                 if frame_rate is not None and y_pixels not in (None, 0):
                     self.meta["real_fps"] = float(frame_rate) / float(y_pixels)
+                elif frame_time is not None:
+                    self.meta["real_fps"] = 1000.0 / float(frame_time)
                 else:
                     fps_alias = self.resolve_meta_value(self.meta, "real_fps")
                     if fps_alias is not None:
@@ -1548,9 +1608,12 @@ class AFMLoaderWidget(QWidget):
                 pass
     
         finite_values = new_stack[np.isfinite(new_stack)]
+        
         if finite_values.size:
-            self.meta["z_display_min_nm"] = float(np.min(finite_values))
-            self.meta["z_display_max_nm"] = float(np.max(finite_values))
+            z_min = np.percentile(finite_values, 0)
+            z_max = np.percentile(finite_values, 98.5)
+            self.meta["z_display_min_nm"] = float(np.min(z_min))
+            self.meta["z_display_max_nm"] = float(np.max(z_max))
 
     
         self.spin_frame.setMaximum(len(self.current_stack) - 1)
@@ -1725,6 +1788,12 @@ class AFMLoaderWidget(QWidget):
         #self.update_histogram()
         self.update_metadata_panel()
         self.status_label.setText("Filters applied")
+    def _update_smooth_controls(self, *_):
+        method = self.combo_smooth.currentText()
+        self.spin_smooth_sigma.setEnabled(method == "Gaussian smooth")
+        self.spin_smooth_size.setEnabled(method in ("Kernel (mean) smooth", "Savitzky-Golay smooth"))
+        self.spin_smooth_order.setEnabled(method == "Savitzky-Golay smooth")
+
     def apply_advanced_pipeline(self, base_stack):
         if base_stack is None:
             self.status_label.setText("No stack loaded.")
@@ -1758,6 +1827,10 @@ class AFMLoaderWidget(QWidget):
                     k_sigma=float(self.spin_despike_sigma.value()),
                     neigh=self.spin_despike_neighborhood.value(),
                 )
+            frame = smooth_filter(
+                frame, self.combo_smooth.currentText(), sigma=self.spin_smooth_sigma.value(),
+                size=self.spin_smooth_size.value(), polyorder=self.spin_smooth_order.value(),
+            )
             stack[index] = frame
 
         self.processed_stack = stack.astype(np.float32)
@@ -1815,21 +1888,27 @@ class AFMLoaderWidget(QWidget):
         if self.current_stack is None:
             self.status_label.setText("No stack to play")
             return
+        interval = self._playback_interval_ms()
+        self._timer.start(interval)
+        self.status_label.setText("Playing")
+
+    def _playback_interval_ms(self):
         try:
             fps = float(self.meta.get("real_fps") or self.meta.get("frame_rate") or 10)
         except (TypeError, ValueError):
             fps = 10.0
-        interval = int(max(1, fps / self.speed_multiplier))
-        self._timer.start(interval)
-        self.status_label.setText("Playing")
+        return max(1, int(round(1000.0 / (fps * self.speed_multiplier))))
+
     def update_speed(self):
         try:
             m = float(self.speed_input.text())
             if m <= 0:
                 raise ValueError
             self.speed_multiplier = m
+            if self._timer.isActive():
+                self._timer.setInterval(self._playback_interval_ms())
             self.status_label.setText(f"Speed multiplier set to {m}")
-        except:
+        except ValueError:
             self.status_label.setText("Invalid speed multiplier")
 
     def stop_play(self):
@@ -1902,7 +1981,7 @@ class AFMLoaderWidget(QWidget):
             return
         try:
             stack = np.asarray(self.current_stack)
-            H, W = stack[0].shape
+            H, W = self._overlay_frame(stack[0], 0).shape[:2]
             fourcc = cv2.VideoWriter_fourcc(*"XVID")
             fps = self.meta.get("frame_rate", 10) or 10
             writer = cv2.VideoWriter(path, fourcc, float(fps), (W, H), True)

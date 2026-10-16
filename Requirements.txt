@@ -21,3 +21,4 @@ opencv-contrib-python
 AFMReader
 playNano
 tqdm
+networkx

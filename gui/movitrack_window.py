@@ -1,0 +1,573 @@
+"""MoviTrack tools (residence heatmap and motion vector field) for PreparAtrium.
+
+Works on an already drift-corrected stack, so no alignment is done here.
+"""
+import json
+
+import cv2
+import numpy as np
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.figure import Figure
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtWidgets import (
+    QCheckBox, QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QPushButton,
+    QSizePolicy, QSlider, QSpinBox, QSplitter, QVBoxLayout, QWidget,
+)
+
+from gui.styles.app_theme import section_title
+
+VECTOR_STEP = 20
+GRID_PRESETS = {"32 x 32": (32, 32), "64 x 64": (64, 64)}
+FLOW_FIRST_LAST = "First → last frame (total displacement)"
+FLOW_CONSECUTIVE = "Consecutive frames (mean per frame step)"
+
+
+def _new_figure():
+    fig = Figure(figsize=(5, 5))
+    FigureCanvasAgg(fig)
+    return fig, fig.add_subplot(111)
+
+
+def _to_uint8(stack):
+    arr = np.asarray(stack)
+    if arr.dtype == np.uint8:
+        return arr
+    arr = arr.astype(np.float32)
+    lo, hi = np.nanmin(arr), np.nanmax(arr)
+    return ((arr - lo) / ((hi - lo) or 1.0) * 255.0).astype(np.uint8)
+
+
+def sample_mask_otsu(frame):
+    blur = cv2.GaussianBlur(frame, (5, 5), 0)
+    _, mask = cv2.threshold(blur, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    return mask // 255
+
+
+def clean_mask(mask):
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
+    return cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
+
+
+def motion_vector_grid(flow, n_cols, n_rows, roi=None, mask=None, keep_empty=False):
+    """Average the flow in an n_cols x n_rows grid over roi=(x0, y0, x1, y1).
+
+    Returns rows of (x, y, dx, dy) in pixels. Cells without valid pixels are skipped, or kept
+    at the cell centre with NaN flow when keep_empty is set (fixed layout across calls).
+    """
+    H, W = flow.shape[:2]
+    x0, y0, x1, y1 = roi if roi else (0, 0, W, H)
+    x0, x1 = max(0, x0), min(W, x1)
+    y0, y1 = max(0, y0), min(H, y1)
+    xe = np.round(np.linspace(x0, x1, n_cols + 1)).astype(int)
+    ye = np.round(np.linspace(y0, y1, n_rows + 1)).astype(int)
+    vectors = []
+    for j in range(n_rows):
+        for i in range(n_cols):
+            ya, yb, xa, xb = ye[j], ye[j + 1], xe[i], xe[i + 1]
+            if yb <= ya or xb <= xa:
+                continue
+            block = flow[ya:yb, xa:xb]
+            if mask is None:
+                valid = np.ones(block.shape[:2], dtype=bool)
+            else:
+                valid = mask[ya:yb, xa:xb] > 0
+                if not np.any(valid):
+                    if keep_empty:
+                        vectors.append(((xa + xb) / 2, (ya + yb) / 2, np.nan, np.nan))
+                    continue
+            dx = block[..., 0][valid].mean()
+            dy = block[..., 1][valid].mean()
+            if mask is None or keep_empty:
+                cx, cy = (xa + xb) / 2, (ya + yb) / 2
+            else:
+                my, mx = np.nonzero(valid)
+                cx, cy = xa + mx.mean() + 0.5, ya + my.mean() + 0.5
+            vectors.append((cx, cy, dx, dy))
+    return np.asarray(vectors, dtype=np.float32).reshape(-1, 4)
+
+
+def _pixel_size_nm(meta, shape):
+    """Return (px_x_nm, px_y_nm) from metadata, or None if not calibrated."""
+    meta = meta or {}
+    H, W = shape
+    base = meta.get("pixel_size_nm") or meta.get("pixel_size") or meta.get("pixel_size_x")
+    px_x = float(base) if base else None
+    px_y = float(base) if base else None
+    # Scan range / original pixel count; the current stack may have been cropped by drift correction.
+    if meta.get("x_range_nm") and meta.get("x_pixels"):
+        px_x = float(meta["x_range_nm"]) / float(meta["x_pixels"])
+    if meta.get("y_range_nm") and meta.get("y_pixels"):
+        px_y = float(meta["y_range_nm"]) / float(meta["y_pixels"])
+    if px_x is None and meta.get("x_range_nm"):
+        px_x = float(meta["x_range_nm"]) / W
+    if px_y is None and meta.get("y_range_nm"):
+        px_y = float(meta["y_range_nm"]) / H
+    if px_x is None or px_y is None:
+        return None
+    return px_x, px_y
+
+
+class MoviTrackWindow(QWidget):
+    def __init__(self, stack, meta=None, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("PreparAtrium – MoviTrack")
+        self.resize(1500, 800)
+
+        self.stack = _to_uint8(stack)
+        self.raw_stack = np.asarray(stack, dtype=np.float32)
+        self.meta = dict(meta) if meta else {}
+        self.custom_mask = None
+        self._static_cache = None
+        self.roi = None
+        self.residence_last = None
+        self.residence_mask = None
+        self.vector_data = None
+        self.vector_filename = "vector_field.csv"
+        self._last_fig_pixmap = None
+
+        self.btn_heatmap = QPushButton("Heatmap")
+        self.btn_heatmap_masked = QPushButton("Heatmap (masked)")
+        self.btn_vectors = QPushButton("Vector field")
+        self.btn_vectors_masked = QPushButton("Vector field (masked)")
+        self.btn_export_heatmap = QPushButton("Export heatmap (PNG)")
+        self.btn_export_vectors = QPushButton("Export vector field (CSV)")
+        self.btn_export_heatmap.setEnabled(False)
+        self.btn_export_vectors.setEnabled(False)
+
+        self.display = QLabel("No result yet")
+        self.display.setAlignment(Qt.AlignCenter)
+        self.display.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        self.display.setMinimumSize(400, 400)
+        self.status_label = QLabel()
+
+        controls = QGridLayout()
+        for i, b in enumerate((self.btn_heatmap, self.btn_heatmap_masked,
+                               self.btn_vectors, self.btn_vectors_masked,
+                               self.btn_export_heatmap, self.btn_export_vectors)):
+            controls.addWidget(b, i // 2, i % 2)
+
+        self.btn_edit_mask = QPushButton("Edit mask / profiles...")
+        self.btn_clear_mask = QPushButton("Clear custom mask")
+        self.btn_clear_mask.setEnabled(False)
+        self.mask_label = QLabel("Mask: automatic (Otsu, first frame)")
+        mask_row = QHBoxLayout()
+        mask_row.addWidget(self.btn_edit_mask)
+        mask_row.addWidget(self.btn_clear_mask)
+
+        self.btn_save_masked = QPushButton("Save masked video...")
+        self.btn_load_masked = QPushButton("Load masked video...")
+        self.btn_save_masked.setEnabled(False)
+        mask_row.addWidget(self.btn_save_masked)
+        mask_row.addWidget(self.btn_load_masked)
+        video_row = QHBoxLayout()
+        video_row.addWidget(self.mask_label, 1)
+        self.combo_grid = QComboBox()
+        self.combo_grid.addItems(["Auto (20 px blocks)", *GRID_PRESETS, "Custom"])
+        self.spin_cols = QSpinBox()
+        self.spin_rows = QSpinBox()
+        for s in (self.spin_cols, self.spin_rows):
+            s.setRange(1, 512)
+            s.setValue(16)
+            s.setEnabled(False)
+        self.check_roi = QCheckBox("Restrict to region")
+        self.btn_roi = QPushButton("Select region...")
+        self.btn_roi.setEnabled(False)
+        self.roi_label = QLabel("Full frame")
+        grid_row = QHBoxLayout()
+        grid_row.addWidget(QLabel("Vector grid:"))
+        grid_row.addWidget(self.combo_grid)
+        grid_row.addWidget(QLabel("cols"))
+        grid_row.addWidget(self.spin_cols)
+        grid_row.addWidget(QLabel("rows"))
+        grid_row.addWidget(self.spin_rows)
+        grid_row.addWidget(self.check_roi)
+        grid_row.addWidget(self.btn_roi)
+        grid_row.addWidget(self.roi_label, 1)
+
+        self.combo_flow = QComboBox()
+        self.combo_flow.addItems([FLOW_FIRST_LAST, FLOW_CONSECUTIVE])
+        flow_row = QHBoxLayout()
+        flow_row.addWidget(QLabel("Vector flow:"))
+        flow_row.addWidget(self.combo_flow, 1)
+
+        layout = QVBoxLayout(self)
+        layout.addLayout(mask_row)
+        layout.addLayout(video_row)
+        layout.addLayout(grid_row)
+        layout.addLayout(flow_row)
+        layout.addLayout(controls)
+        layout.addWidget(self._build_video_area(), 1)
+        row = QHBoxLayout()
+        row.addWidget(self.status_label, 1)
+        layout.addLayout(row)
+
+        self.btn_heatmap.clicked.connect(lambda: self.compute_heatmap(False))
+        self.btn_heatmap_masked.clicked.connect(lambda: self.compute_heatmap(True))
+        self.btn_vectors.clicked.connect(lambda: self.compute_vectors(False))
+        self.btn_vectors_masked.clicked.connect(lambda: self.compute_vectors(True))
+        self.btn_export_heatmap.clicked.connect(self.export_heatmap)
+        self.btn_export_vectors.clicked.connect(self.export_vectors)
+        self.btn_edit_mask.clicked.connect(self.edit_mask)
+        self.btn_clear_mask.clicked.connect(self.clear_custom_mask)
+        self.btn_save_masked.clicked.connect(self.save_masked_video)
+        self.btn_load_masked.clicked.connect(self.load_masked_video)
+        self.combo_grid.currentTextChanged.connect(
+            lambda t: [s.setEnabled(t == "Custom") for s in (self.spin_cols, self.spin_rows)])
+        self.check_roi.toggled.connect(self.btn_roi.setEnabled)
+        self.check_roi.toggled.connect(self._update_roi_label)
+        self.btn_roi.clicked.connect(self.select_roi)
+        calib = _pixel_size_nm(self.meta, self.stack.shape[1:])
+        if calib:
+            self.status_label.setText(f"Calibration: {calib[0]:.3f} x {calib[1]:.3f} nm/px")
+        else:
+            self.status_label.setText("No XY calibration in metadata: magnitude_nm will be empty")
+
+    # ------------------------------------------------------------
+    def _static_mask(self):
+        """Otsu mask of the first frame, used when no per-frame masks were made."""
+        if self._static_cache is None:
+            self._static_cache = clean_mask(sample_mask_otsu(self.stack[0]))
+        return self._static_cache
+
+    def _mask_for(self, f):
+        if self.custom_mask is not None:
+            return self.custom_mask[f].astype(np.uint8)
+        return self._static_mask()
+
+    def save_masked_video(self):
+        """Save the stack with the background removed, plus its masks and calibration (.npz)."""
+        if self.custom_mask is None:
+            self.status_label.setText("Create the per-frame masks first (Edit mask / profiles)")
+            return
+        path = QFileDialog.getSaveFileName(
+            self, "Save masked video", "masked_video.npz", "Masked video (*.npz)")[0]
+        if not path:
+            return
+        if not path.lower().endswith(".npz"):
+            path += ".npz"
+        masked = np.where(self.custom_mask, self.raw_stack, self.raw_stack.min()).astype(np.float32)
+        try:
+            np.savez_compressed(path, frames=masked, masks=self.custom_mask,
+                                meta=json.dumps(self.meta, default=str))
+            # Lossy AVI preview only; analysis must use the .npz.
+            fps = float(self.meta.get("real_fps") or self.meta.get("fps") or 20.0)
+            h, w = self.stack.shape[1:]
+            out = cv2.VideoWriter(path[:-4] + "_preview.avi", cv2.VideoWriter_fourcc(*"XVID"),
+                                  fps, (w, h), False)
+            for f, m in zip(self.stack, self.custom_mask):
+                out.write(np.where(m, f, 0).astype(np.uint8))
+            out.release()
+        except OSError as exc:
+            self.status_label.setText(f"Could not save masked video: {exc}")
+            return
+        self.status_label.setText("Masked video saved (.npz for analysis, _preview.avi for viewing)")
+
+    def load_masked_video(self):
+        path = QFileDialog.getOpenFileName(
+            self, "Load masked video", "", "Masked video (*.npz)")[0]
+        if not path:
+            return
+        try:
+            with np.load(path, allow_pickle=False) as data:
+                frames, masks = data["frames"], data["masks"]
+                meta = json.loads(str(data["meta"]))
+        except (OSError, KeyError, ValueError) as exc:
+            self.status_label.setText(f"Not a valid masked video: {exc}")
+            return
+        self.raw_stack = np.asarray(frames, dtype=np.float32)
+        self.stack = _to_uint8(self.raw_stack)
+        self.meta = meta
+        self._static_cache = None
+        self.roi = None
+        self.residence_last = None
+        self.vector_data = None
+        self._set_custom_mask(masks)
+        self._update_roi_label()
+        self.status_label.setText(f"Loaded masked video: {len(frames)} frames. " + self._calibration_text())
+
+    def _calibration_text(self):
+        calib = _pixel_size_nm(self.meta, self.stack.shape[1:])
+        if calib:
+            return f"Calibration: {calib[0]:.3f} x {calib[1]:.3f} nm/px"
+        return "No XY calibration in metadata: magnitude_nm will be empty"
+
+    def _analysis_frame(self, f, masked):
+        """Frame with the background zeroed when masked analysis is requested."""
+        if masked and self.custom_mask is not None:
+            return np.where(self.custom_mask[f], self.stack[f], 0).astype(np.uint8)
+        return self.stack[f]
+
+    def _build_video_area(self):
+        """Result image on the left; original and masked video (synchronized) on the right."""
+        def video_label():
+            lab = QLabel()
+            lab.setAlignment(Qt.AlignCenter)
+            lab.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+            lab.setMinimumSize(240, 180)
+            return lab
+
+        self.video_label = video_label()
+        self.masked_label = video_label()
+        self.video_slider = QSlider(Qt.Horizontal)
+        self.btn_play = QPushButton("Play")
+        self.btn_play.setCheckable(True)
+        self.video_frame_label = QLabel("Frame 0")
+        self._video_timer = QTimer(self)
+        self.video_slider.valueChanged.connect(self._show_video_frame)
+        self.btn_play.toggled.connect(self._toggle_video)
+        self._video_timer.timeout.connect(self._next_video_frame)
+
+        controls = QHBoxLayout()
+        controls.addWidget(self.btn_play)
+        controls.addWidget(self.video_slider, 1)
+        controls.addWidget(self.video_frame_label)
+        video_col = QVBoxLayout()
+        video_col.addWidget(section_title("Video"))
+        video_col.addWidget(self.video_label, 1)
+        video_col.addWidget(section_title("Masked video"))
+        video_col.addWidget(self.masked_label, 1)
+        video_col.addLayout(controls)
+        video_w = QWidget()
+        video_w.setLayout(video_col)
+
+        result_col = QVBoxLayout()
+        result_col.addWidget(section_title("Heatmap / vector field"))
+        result_col.addWidget(self.display, 1)
+        result_w = QWidget()
+        result_w.setLayout(result_col)
+
+        splitter = QSplitter(Qt.Horizontal)
+        splitter.addWidget(result_w)
+        splitter.addWidget(video_w)
+        splitter.setSizes([800, 500])
+        self._refresh_video()
+        return splitter
+
+    def _video_interval_ms(self):
+        fps = self.meta.get("real_fps") or self.meta.get("fps") or self.meta.get("frame_rate_fps") or 10
+        try:
+            return max(20, int(round(1000.0 / float(fps))))
+        except (TypeError, ValueError, ZeroDivisionError):
+            return 100
+
+    def _toggle_video(self, on):
+        self.btn_play.setText("Pause" if on else "Play")
+        if on:
+            self._video_timer.start(self._video_interval_ms())
+        else:
+            self._video_timer.stop()
+
+    def _next_video_frame(self):
+        self.video_slider.setValue((self.video_slider.value() + 1) % len(self.stack))
+
+    def _refresh_video(self):
+        """Re-sync the player after the stack or the masks changed."""
+        self.video_slider.setRange(0, len(self.stack) - 1)
+        self._show_video_frame(self.video_slider.value())
+
+    def _show_video_frame(self, f):
+        f = max(0, min(int(f), len(self.stack) - 1))
+        original = self.stack[f]
+        masked = np.where(self._mask_for(f) > 0, original, 0).astype(np.uint8)
+        for label, gray in ((self.video_label, original), (self.masked_label, masked)):
+            g = np.ascontiguousarray(gray)
+            h, w = g.shape
+            qimg = QImage(g.data, w, h, w, QImage.Format_Grayscale8).copy()
+            label.setPixmap(QPixmap.fromImage(qimg).scaled(
+                label.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        self.video_frame_label.setText(f"Frame {f} / {len(self.stack) - 1}")
+
+    def edit_mask(self):
+        from gui.movitrack_mask_editor import MaskEditorDialog
+        calib = _pixel_size_nm(self.meta, self.stack.shape[1:])
+        z_amp = self.meta.get("z_display_max_nm") or self.meta.get("z_scale_max_nm")
+        fps = self.meta.get("real_fps") or self.meta.get("fps") or self.meta.get("frame_rate_fps")
+        dlg = MaskEditorDialog(
+            self.raw_stack,
+            px_x_nm=calib[0] if calib else None, px_y_nm=calib[1] if calib else None,
+            z_amp_nm=z_amp, mask=self.custom_mask, dt_s=1.0 / float(fps) if fps else None, parent=self)
+        dlg.mask_applied.connect(self._set_custom_mask)
+        dlg.exec()
+
+    def _set_custom_mask(self, masks):
+        self.custom_mask = np.asarray(masks, dtype=bool)
+        self.btn_clear_mask.setEnabled(True)
+        self.btn_save_masked.setEnabled(True)
+        area = self.custom_mask.reshape(len(self.custom_mask), -1).sum(axis=1)
+        self.mask_label.setText(
+            f"Mask: custom per frame (mean {area.mean():.0f} px, {area.min()}-{area.max()})")
+        self.combo_flow.setCurrentText(FLOW_CONSECUTIVE)
+        self._refresh_video()
+
+    def clear_custom_mask(self):
+        self.custom_mask = None
+        self.btn_clear_mask.setEnabled(False)
+        self.mask_label.setText("Mask: automatic (Otsu, first frame)")
+        self._refresh_video()
+
+    def select_roi(self):
+        from gui.movitrack_mask_editor import RoiPickerDialog
+        dlg = RoiPickerDialog(self.raw_stack.mean(axis=0), parent=self)
+        if dlg.exec() and dlg.roi:
+            self.roi = dlg.roi
+        self._update_roi_label()
+
+    def _update_roi_label(self, *_):
+        if self.check_roi.isChecked() and self.roi:
+            x0, y0, x1, y1 = self.roi
+            self.roi_label.setText(f"x {x0}-{x1}, y {y0}-{y1}")
+        else:
+            self.roi_label.setText("Full frame")
+
+    def _grid_shape(self):
+        H, W = self.stack.shape[1:]
+        roi = self.roi if self.check_roi.isChecked() else None
+        x0, y0, x1, y1 = roi if roi else (0, 0, W, H)
+        choice = self.combo_grid.currentText()
+        if choice in GRID_PRESETS:
+            cols, rows = GRID_PRESETS[choice]
+        elif choice == "Custom":
+            cols, rows = self.spin_cols.value(), self.spin_rows.value()
+        else:
+            cols = int(np.ceil((x1 - x0) / VECTOR_STEP))
+            rows = int(np.ceil((y1 - y0) / VECTOR_STEP))
+        return max(1, min(cols, x1 - x0)), max(1, min(rows, y1 - y0)), roi
+
+    def _show_figure(self, fig):
+        fig.canvas.draw()
+        w, h = fig.canvas.get_width_height()
+        img = np.asarray(fig.canvas.buffer_rgba()).reshape(h, w, 4)[:, :, :3].copy()
+        qimg = QImage(img.data, w, h, 3 * w, QImage.Format_RGB888).copy()
+        self._last_fig_pixmap = QPixmap.fromImage(qimg)
+        self._refresh_display()
+
+    def _refresh_display(self):
+        if self._last_fig_pixmap is not None:
+            self.display.setPixmap(self._last_fig_pixmap.scaled(
+                self.display.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._refresh_display()
+        self._show_video_frame(self.video_slider.value())
+
+    # ------------------------------------------------------------
+    def _heatmap_figure(self, residence, masked):
+        fig, ax = _new_figure()
+        im = ax.imshow(residence, cmap="inferno", vmin=0, vmax=1)
+        ax.set_title("Residence heatmap" + (" (masked)" if masked else ""))
+        fig.colorbar(im, ax=ax).set_label("Residence")
+        return fig
+
+    def compute_heatmap(self, masked):
+        if masked and self.custom_mask is not None:
+            # The per-frame masks are the segmentation: residence = fraction of frames covered.
+            residence = self.custom_mask.mean(axis=0).astype(np.float32)
+        else:
+            mask = self._static_mask() if masked else None
+            segs = []
+            for f in self.stack:
+                src = f * mask if masked else f
+                seg = (sample_mask_otsu(src) > 0).astype(np.float32)
+                if masked:
+                    seg[mask == 0] = 0
+                segs.append(seg)
+            residence = np.mean(segs, axis=0)
+        self.residence_last = residence
+        self._show_figure(self._heatmap_figure(residence, masked))
+        self.btn_export_heatmap.setEnabled(True)
+        self.status_label.setText("Masked heatmap computed" if masked else "Heatmap computed")
+
+    def export_heatmap(self):
+        if self.residence_last is None:
+            return
+        path = QFileDialog.getSaveFileName(self, "Save heatmap", "", "PNG Files (*.png)")[0]
+        if not path:
+            return
+        fig = self._heatmap_figure(self.residence_last, False)
+        fig.savefig(path, dpi=300, bbox_inches="tight")
+        self.status_label.setText("Heatmap exported")
+
+    # ------------------------------------------------------------
+    @staticmethod
+    def _farneback(a, b):
+        return cv2.calcOpticalFlowFarneback(
+            np.ascontiguousarray(a), np.ascontiguousarray(b), None, pyr_scale=0.5, levels=3,
+            winsize=21, iterations=5, poly_n=7, poly_sigma=1.5, flags=0)
+
+    def compute_vectors(self, masked):
+        if len(self.stack) < 2:
+            self.status_label.setText("At least two frames are required")
+            return
+        n = len(self.stack)
+        cols, rows, roi = self._grid_shape()
+        consecutive = self.combo_flow.currentText() == FLOW_CONSECUTIVE
+        if consecutive:
+            per_step = []
+            for f in range(n - 1):
+                flow = self._farneback(self._analysis_frame(f, masked), self._analysis_frame(f + 1, masked))
+                per_step.append(motion_vector_grid(
+                    flow, cols, rows, roi, self._mask_for(f) if masked else None, keep_empty=True))
+            stacked = np.stack(per_step)
+            with np.errstate(all="ignore"):
+                vectors = np.nanmean(stacked, axis=0)
+            vectors[:, :2] = stacked[0, :, :2]
+            vectors = vectors[np.isfinite(vectors[:, 2])]
+        else:
+            mask = self._mask_for(0) if masked else None
+            vectors = motion_vector_grid(
+                self._farneback(self._analysis_frame(0, masked), self._analysis_frame(n - 1, masked)),
+                cols, rows, roi, mask)
+        if len(vectors) == 0:
+            self.status_label.setText("No vectors inside the mask")
+            return
+
+        xs, ys, dx, dy = vectors.T
+        mag_px = np.hypot(dx, dy)
+        angle = np.degrees(np.arctan2(dy, dx))
+        calib = _pixel_size_nm(self.meta, self.stack.shape[1:])
+        if calib:
+            mag_nm = np.hypot(dx * calib[0], dy * calib[1])
+        else:
+            mag_nm = np.full_like(mag_px, np.nan)
+        self.vector_data = np.column_stack((xs, ys, dx, dy, mag_px, mag_nm, angle))
+        self.vector_filename = "masked_vector_field.csv" if masked else "vector_field.csv"
+        self.btn_export_vectors.setEnabled(True)
+
+        pano = np.mean(self.stack, axis=0).astype(np.uint8)
+        if masked:
+            region = (self.custom_mask.any(axis=0) if self.custom_mask is not None
+                      else self._static_mask() > 0)
+            pano = np.where(region, pano, 0)
+        fig, ax = _new_figure()
+        ax.imshow(pano, cmap="gray")
+        ax.set_title(("Masked vector field" if masked else "Vector field")
+                     + (" (per frame step)" if consecutive else ""))
+        if mag_px.max() > 1e-6:
+            ax.quiver(xs, ys, dx, dy, color="red", angles="xy", scale_units="xy",
+                      scale=mag_px.max() / (VECTOR_STEP * 0.7))
+        self._show_figure(fig)
+
+        unit = f"max |v| = {np.nanmax(mag_nm):.2f} nm" if calib else f"max |v| = {mag_px.max():.2f} px"
+        self.status_label.setText(f"Vector field computed ({unit})")
+
+    def export_vectors(self):
+        if self.vector_data is None:
+            return
+        path = QFileDialog.getSaveFileName(
+            self, "Save vector field", self.vector_filename, "CSV Files (*.csv)")[0]
+        if not path:
+            return
+        if not path.lower().endswith(".csv"):
+            path += ".csv"
+        try:
+            np.savetxt(
+                path, self.vector_data, delimiter=",", comments="", fmt="%.6f",
+                header="x_px,y_px,dx_px,dy_px,magnitude_px,magnitude_nm,angle_deg_clockwise_from_right")
+        except OSError as exc:
+            self.status_label.setText(f"Could not save vector output: {exc}")
+            return
+        self.status_label.setText("Vector field saved as CSV")

@@ -1,0 +1,2913 @@
+# size_o_matic.py
+# Size-o-Matic — simplified, integrated version
+# Requirements: numpy scipy scikit-image networkx napari matplotlib qtpy
+
+import sys
+import os
+import numpy as np
+import networkx as nx
+from scipy.ndimage import distance_transform_edt, map_coordinates, gaussian_filter
+from skimage.morphology import skeletonize, binary_closing, disk, closing
+from skimage.measure import label, regionprops
+from skimage.draw import line as skline
+from skimage.filters import threshold_otsu
+from skimage.exposure import equalize_adapthist
+from skimage.color import rgb2gray
+import matplotlib.pyplot as plt
+import importlib.util
+import re
+import tempfile
+import json
+from pathlib import Path
+
+import napari
+from napari.utils.notifications import show_info, show_warning
+from qtpy import QtWidgets, QtCore
+
+# -------------------------
+# Utility: parse WSxM-like metadata (very permissive)
+# -------------------------
+
+
+# size_o_matic.py
+# Size-o-Matic — simplified, integrated version
+# Requirements: numpy scipy scikit-image networkx napari matplotlib qtpy
+
+import sys
+import os
+import numpy as np
+import networkx as nx
+from scipy.ndimage import distance_transform_edt, map_coordinates, gaussian_filter
+from skimage.morphology import skeletonize, binary_closing, disk, closing
+from skimage.measure import label, regionprops
+from skimage.draw import line as skline
+from skimage.filters import threshold_otsu
+from skimage.exposure import equalize_adapthist
+from skimage.color import rgb2gray
+import matplotlib.pyplot as plt
+import importlib.util
+import re
+import tempfile
+import json
+from pathlib import Path
+
+import napari
+from napari.utils.notifications import show_info, show_warning
+from qtpy import QtWidgets, QtCore
+
+# -------------------------
+# Utility: parse WSxM-like metadata (very permissive)
+# -------------------------
+
+
+def parse_wsxm_metadata(filepath):
+    """
+    Extrae metadatos WSxM:
+    - X/Y/Z amplitudes y sus unidades
+    - Número de píxeles en X e Y
+    - Conversión correcta a nm
+    - Cálculo robusto de nm/px
+    """
+
+    def to_nm(val, unit):
+        unit = (unit or "").strip().lower()
+        v = float(val)
+        if unit in ("nm", "nanometer", "nanometers"):
+            return v
+        if unit in ("um", "µm", "micron", "microns"):
+            return v * 1000.0
+        if unit in ("mm", "millimeter", "millimetre"):
+            return v * 1e6
+        if unit in ("m", "meter", "meters"):
+            return v * 1e9
+        return v
+
+    try:
+        with open(filepath, "r", errors="ignore") as f:
+            text = f.read()
+    except Exception:
+        return None
+
+    def extract_amp(label):
+        m = re.search(
+            rf"{label}\s*:\s*([0-9.eE+-]+)\s*(nm|um|µm|mm|m)?",
+            text, flags=re.IGNORECASE
+        )
+        if not m:
+            return None, None
+        return float(m.group(1)), m.group(2)
+
+    x_val, x_unit = extract_amp("X Amplitude")
+    y_val, y_unit = extract_amp("Y Amplitude")
+    z_val, z_unit = extract_amp("Z Amplitude")
+
+    x_amp_nm = to_nm(x_val, x_unit) if x_val else None
+    y_amp_nm = to_nm(y_val, y_unit) if y_val else None
+    z_amp_nm = to_nm(z_val, z_unit) if z_val else None
+
+    cols = re.search(r"Number of columns:\s*([0-9]+)", text)
+    rows = re.search(r"Number of rows:\s*([0-9]+)", text)
+    n_cols = int(cols.group(1)) if cols else None
+    n_rows = int(rows.group(1)) if rows else None
+
+    nm_per_px_x = x_amp_nm / n_cols if (x_amp_nm and n_cols) else None
+    nm_per_px_y = y_amp_nm / n_rows if (y_amp_nm and n_rows) else None
+
+    if nm_per_px_x and nm_per_px_y:
+        nm_per_px = (nm_per_px_x + nm_per_px_y) / 2
+    else:
+        nm_per_px = nm_per_px_x or nm_per_px_y
+
+    return {
+        "x_amp_nm": x_amp_nm,
+        "y_amp_nm": y_amp_nm,
+        "z_amp_nm": z_amp_nm,
+        "x_unit": x_unit,
+        "y_unit": y_unit,
+        "z_unit": z_unit,
+        "n_cols": n_cols,
+        "n_rows": n_rows,
+        "nm_per_px_x": nm_per_px_x,
+        "nm_per_px_y": nm_per_px_y,
+        "nm_per_px": nm_per_px,
+    }
+# -------------------------
+def make_mask(viewer, sigma=1.0, closing_radius=2, min_size=20, use_alpha_as_mask=True, otsu_factor=1.0):
+    """
+    Robust mask generator:
+    - Accepts Image layers that are 2D, RGB (H,W,3) or RGBA (H,W,4).
+    - Converts to grayscale safely.
+    - If RGBA and use_alpha_as_mask=True, uses alpha to mask invalid pixels.
+    - Applies Otsu on the grayscale image and returns a 2D boolean mask.
+    - Adds/updates layers: 'AFM normalized', 'Máscara', 'Skeleton'.
+    """
+    # find first Image layer
+    Z = None
+    img_layer = None
+    for layer in viewer.layers:
+        if layer.__class__.__name__ == "Image":
+            Z = layer.data
+            img_layer = layer
+            break
+    if Z is None:
+        show_warning("No image layer found to generate mask.")
+        return
+
+    # Convert to float
+    Zf = Z.astype(float)
+
+    # If image has channels, convert to grayscale
+    if Zf.ndim == 3:
+        ch = Zf.shape[2]
+        if ch == 3 or ch == 4:
+            # If RGBA and we want to use alpha as mask, separate it
+            alpha = None
+            if ch == 4:
+                alpha = Zf[..., 3]
+                rgb = Zf[..., :3]
+            else:
+                rgb = Zf
+
+            # Convert RGB to grayscale using luminance
+            try:
+                gray = rgb2gray(rgb)  # returns float in 0..1
+                # If original rgb was not normalized, scale appropriately
+                if gray.max() <= 1.0 and rgb.max() > 1.0:
+                    # scale up to original dynamic range
+                    gray = gray * rgb.max()
+            except Exception:
+                # fallback: simple mean across channels
+                gray = np.mean(rgb, axis=2)
+
+            Z2 = gray
+            # If alpha exists and user wants to use it, mask out invalid pixels by setting them to min
+            if alpha is not None and use_alpha_as_mask:
+                # normalize alpha to 0..1 if needed
+                a = alpha.astype(float)
+                if a.max() > 1.0:
+                    a = a / a.max()
+                # set pixels with alpha near zero to minimum intensity so they won't be thresholded as foreground
+                Z2 = np.where(a > 0.01, Z2, Z2.min())
+        else:
+            # Unexpected channel count: collapse channels by mean
+            Z2 = np.mean(Zf, axis=2)
+    elif Zf.ndim == 2:
+        Z2 = Zf
+    else:
+        raise ValueError(f"Unsupported image ndim: {Zf.ndim}")
+
+    # Smooth
+    Zs = gaussian_filter(Z2, sigma=sigma)
+
+    # Otsu threshold (works on 2D grayscale), with a factor to make it more or less permissive
+    try:
+        th = float(threshold_otsu(Zs)) * max(0.05, float(otsu_factor))
+        mask = Zs > th
+    except Exception:
+        # fallback: simple global threshold at mean
+        th = Zs.mean() * max(0.05, float(otsu_factor))
+        mask = Zs > th
+
+    # morphological cleaning (ensure mask is 2D boolean)
+    mask = closing(mask.astype(bool), disk(closing_radius))
+
+    # optional: remove very small objects (simple area threshold)
+    if mask.sum() < min_size:
+        # if too few pixels, keep as is (avoid removing everything)
+        pass
+
+    # skeletonize and add/update layers (import skeletonize where needed)
+    skel = skeletonize(mask)
+
+    # add/update layers in viewer
+    if "AFM normalized" in viewer.layers:
+        viewer.layers["AFM normalized"].data = Zs
+    else:
+        viewer.add_image(Zs, name="AFM normalized")
+
+    if "Máscara" in viewer.layers:
+        viewer.layers["Máscara"].data = mask.astype(int)
+    else:
+        viewer.add_labels(mask.astype(int), name="Máscara")
+
+    if "Skeleton" in viewer.layers:
+        viewer.layers["Skeleton"].data = skel.astype(int)
+    else:
+        viewer.add_labels(skel.astype(int), name="Skeleton")
+
+    show_info("Mask and skeleton generated (Otsu).")
+
+def _load_stp_with_afmreader(path):
+    """Try to load an AFM image through AFMReader when available."""
+    if not os.path.exists(path):
+        raise FileNotFoundError(path)
+
+    module_names = [name for name in ("AFMReader", "afmreader") if importlib.util.find_spec(name) is not None]
+    for module_name in module_names:
+        try:
+            module = importlib.import_module(module_name)
+
+            if hasattr(module, "open"):
+                data = module.open(path)
+            elif hasattr(module, "read"):
+                data = module.read(path)
+            elif hasattr(module, "load"):
+                data = module.load(path)
+            else:
+                continue
+
+            if hasattr(data, "get_data"):
+                data = data.get_data()
+            elif hasattr(data, "data"):
+                data = data.data
+            elif isinstance(data, tuple):
+                data = data[0]
+
+            if data is None:
+                raise RuntimeError("AFMReader returned no data")
+            return np.asarray(data)
+        except Exception:
+            continue
+
+    return None
+
+
+def _load_stp_with_bioformats(path):
+    """
+    Best-effort importer for WSxM .stp files.
+    Tries to use Bio-Formats via jpype + bioformats if available; otherwise it
+    falls back to an XML/metadata-based placeholder to make the UI robust.
+    """
+    if not os.path.exists(path):
+        raise FileNotFoundError(path)
+
+    # First try Bio-Formats if installed.
+    if importlib.util.find_spec("bioformats") is not None:
+        try:
+            import bioformats
+            reader = bioformats.get_image_reader(path)
+            if reader is not None:
+                img = reader.read(series=0, rescale=False)
+                if isinstance(img, tuple):
+                    img = img[0]
+                return np.asarray(img)
+        except Exception:
+            pass
+
+    return None
+
+
+def _load_stp_with_tifffile(path):
+    """Try tifffile as a generic image-container fallback."""
+    if importlib.util.find_spec("tifffile") is not None:
+        try:
+            import tifffile
+            with tifffile.TiffFile(path) as tif:
+                data = tif.asarray()
+                if data is not None:
+                    return np.asarray(data)
+        except Exception:
+            pass
+
+    return None
+
+
+def _load_stp_as_text(path):
+    """Last resort: expose the file contents as text metadata preview."""
+    try:
+        with open(path, 'r', errors='ignore') as fh:
+            return fh.read(20000)
+    except Exception as exc:
+        raise RuntimeError(f"Unable to inspect {path}: {exc}") from exc
+
+
+def load_wsxm_image(path):
+    """
+    Load a WSxM image from .stp or related files into a numpy array.
+    Returns (array, metadata_dict, source_type).
+    """
+    if not path:
+        raise ValueError("No path supplied")
+
+    ext = os.path.splitext(path)[1].lower()
+    if ext in {".stp", ".tif", ".tiff", ".ome.tif", ".ome.tiff"}:
+        try:
+            arr = _load_stp_with_afmreader(path)
+            if arr is None:
+                arr = _load_stp_with_bioformats(path)
+            if arr is None:
+                arr = _load_stp_with_tifffile(path)
+
+            if arr is None:
+                text = _load_stp_as_text(path)
+                return None, {"text_preview": text[:4000]}, "text"
+
+            if isinstance(arr, str):
+                return None, {"text_preview": arr[:4000]}, "text"
+
+            arr = np.asarray(arr)
+            if arr.ndim == 0:
+                raise RuntimeError("Reader returned a scalar instead of an image")
+            return arr, {}, "image"
+        except Exception as exc:
+            raise RuntimeError(f"Unable to open {path}: {exc}") from exc
+
+    raise RuntimeError(f"Unsupported extension: {ext}")
+
+
+def get_base_image_from_viewer(viewer):
+    """
+    Return numpy array of the first Image layer (prefer 'Image' or 'AFM normalizado').
+    """
+    for layer in viewer.layers:
+        if layer.__class__.__name__ == "Image" and layer.name in ("Image", "AFM", "AFM normalizado"):
+            return layer.data
+    for layer in viewer.layers:
+        if layer.__class__.__name__ == "Image":
+            return layer.data
+    return None
+
+def sample_heights_from_image(Z, centerline, z_amp_nm=None, order=1):
+    """
+    Subpixel sampling of image Z along centerline (Nx2 array of (y,x)).
+    Returns (heights_px, heights_nm_or_None).
+
+    The AFM image values are often stored as raw height values in meters or as a
+    normalized intensity range. To obtain a physically meaningful height in nm,
+    we first inspect the image data range and then map that range to the supplied
+    Z amplitude from the WSxM metadata.
+    """
+    if Z is None or centerline is None or len(centerline) == 0:
+        return np.array([]), None
+
+    Z2 = np.asarray(Z)
+    if Z2.ndim == 3 and Z2.shape[2] in (3, 4):
+        if Z2.shape[2] == 4:
+            rgb = Z2[..., :3]
+            alpha = Z2[..., 3]
+            gray = np.mean(rgb, axis=2)
+            gray = np.where(alpha > 0, gray, np.nan)
+        else:
+            gray = np.mean(Z2, axis=2)
+        Z2 = gray.astype(float)
+    elif Z2.ndim > 2:
+        Z2 = Z2[..., 0]
+
+    coords = np.asarray(centerline, dtype=float)
+    ys = coords[:,0]
+    xs = coords[:,1]
+    sampled = map_coordinates(Z2, [ys, xs], order=order, mode='nearest')
+
+    if z_amp_nm is not None and z_amp_nm > 0:
+        valid = np.isfinite(sampled)
+        if np.any(valid):
+            values = sampled[valid]
+            abs_max = float(np.nanmax(np.abs(values))) if values.size > 0 else 0.0
+            if abs_max < 1e-6:
+                scaled = sampled * 1e9
+            else:
+                vmin = float(np.nanmin(values))
+                vmax = float(np.nanmax(values))
+                if np.isclose(vmax, vmin):
+                    scaled = np.full_like(sampled, np.nan, dtype=float)
+                    scaled[valid] = z_amp_nm
+                else:
+                    scaled = np.full_like(sampled, np.nan, dtype=float)
+                    scaled[valid] = (values - vmin) / (vmax - vmin) * z_amp_nm
+            return sampled, scaled
+        return sampled, None
+    else:
+        return sampled, None
+
+# -------------------------
+# Diameter measurement (simple, robust fallback)
+# -------------------------
+def measure_diameter(Z, centerline, max_width=40, n_samples=200):
+    """
+    For each point in centerline, sample a profile perpendicular to the local tangent,
+    estimate width as FWHM-like measure using half-maximum threshold.
+    Returns array of diameters in px (NaN where not measurable).
+    This is a simple, robust estimator (not a full Gaussian fit).
+    """
+    if Z is None or centerline is None or len(centerline) == 0:
+        return np.array([])
+
+    pts = np.asarray(centerline, dtype=float)
+    N = len(pts)
+    diameters = np.full(N, np.nan)
+
+    # precompute gradients (tangent) using finite differences
+    if N > 1:
+        tangents = np.zeros_like(pts)
+        tangents[0] = pts[1] - pts[0]
+        tangents[-1] = pts[-1] - pts[-2]
+        for i in range(1, N-1):
+            tangents[i] = pts[i+1] - pts[i-1]
+    else:
+        tangents = np.array([[1.0, 0.0]])
+
+    # sample distances along perpendicular up to max_width/2 each side
+    half = max_width / 2.0
+    # sample positions along profile
+    s = np.linspace(-half, half, n_samples)
+
+    Z2 = np.asarray(Z)
+    if Z2.ndim == 3 and Z2.shape[2] in (3, 4):
+        if Z2.shape[2] == 4:
+            rgb = Z2[..., :3]
+            alpha = Z2[..., 3]
+            gray = np.mean(rgb, axis=2)
+            gray = np.where(alpha > 0, gray, np.nan)
+        else:
+            gray = np.mean(Z2, axis=2)
+        Z2 = gray.astype(float)
+    elif Z2.ndim > 2:
+        Z2 = Z2[..., 0]
+
+    for i in range(N):
+        tx, ty = tangents[i][1], tangents[i][0]  # note: tangent vector (dx, dy) from (y,x)
+        # perpendicular vector (px, py) in (y,x) coords: (-dx, dy)
+        dx = tangents[i][1]
+        dy = tangents[i][0]
+        perp = np.array([-dx, dy], dtype=float)
+        norm = np.hypot(perp[0], perp[1])
+        if norm == 0:
+            continue
+        perp = perp / norm
+        # sample coordinates
+        ys = pts[i,0] + perp[0] * s
+        xs = pts[i,1] + perp[1] * s
+        # sample intensities
+        try:
+            profile = map_coordinates(Z2, [ys, xs], order=1, mode='nearest')
+        except Exception:
+            continue
+        if profile.size == 0:
+            continue
+        # estimate width: find positions where profile >= half max
+        vmax = profile.max()
+        vmin = profile.min()
+        if vmax <= vmin:
+            continue
+        halfv = vmin + 0.5 * (vmax - vmin)
+        mask = profile >= halfv
+        if not np.any(mask):
+            continue
+        # find contiguous region length in s
+        # find first and last True in mask
+        idxs = np.where(mask)[0]
+        width_px = abs(s[idxs[-1]] - s[idxs[0]])
+        diameters[i] = width_px
+    return diameters
+
+
+def compute_segmented_profile(values, centerline, n_segments=8):
+    """
+    Resample a series of values along a centerline into a fixed number of segments.
+    Returns a segment-averaged profile and a normalized position vector.
+    """
+    values = np.asarray(values, dtype=float)
+    pts = np.asarray(centerline, dtype=float)
+    if values.size == 0 or pts.size == 0:
+        return np.full(n_segments, np.nan), np.linspace(0.0, 1.0, n_segments)
+
+    if values.size != len(pts):
+        if values.size > len(pts):
+            values = values[:len(pts)]
+        else:
+            values = np.pad(values, (0, len(pts) - values.size), constant_values=np.nan)
+
+    valid = np.isfinite(values)
+    if not np.any(valid):
+        return np.full(n_segments, np.nan), np.linspace(0.0, 1.0, n_segments)
+
+    pts_valid = pts[valid]
+    vals_valid = values[valid]
+    if pts_valid.shape[0] < 2:
+        return np.full(n_segments, np.nan), np.linspace(0.0, 1.0, n_segments)
+
+    diffs = np.sqrt(np.sum(np.diff(pts_valid, axis=0) ** 2, axis=1))
+    cum = np.zeros(len(pts_valid), dtype=float)
+    if len(diffs) > 0:
+        cum[1:] = np.cumsum(diffs)
+    total = float(cum[-1]) if cum.size > 0 else 0.0
+    if total <= 0:
+        return np.full(n_segments, np.nan), np.linspace(0.0, 1.0, n_segments)
+
+    edges = np.linspace(0.0, total, n_segments + 1)
+    profile = np.full(n_segments, np.nan)
+    for i in range(n_segments):
+        start = edges[i]
+        end = edges[i + 1]
+        mask = (cum >= start) & (cum <= end)
+        vals = vals_valid[mask]
+        if vals.size > 0:
+            profile[i] = float(np.nanmean(vals))
+
+    return profile, np.linspace(0.0, 1.0, n_segments)
+
+
+def compute_segmented_diameter_profile(Z, centerline, max_width=40, n_samples=400, n_segments=8):
+    """
+    Resample the diameter estimate along a polymer into a fixed number of segments.
+    Returns a profile of segment-averaged diameters and a normalized position vector.
+    """
+    diam_px = measure_diameter(Z, centerline, max_width=max_width, n_samples=n_samples)
+    return compute_segmented_profile(diam_px, centerline, n_segments=n_segments)
+
+# -------------------------
+# Skeleton-based detection: longest path per component
+# -------------------------
+def detect_polymers_from_skeleton(mask, min_length_px=50, min_width_px=2, use_point_count=True):
+    """
+    For each connected component in mask:
+      - skeletonize
+      - build graph of skeleton pixels
+      - find approximate longest path (two BFS trick)
+      - remove the used skeleton pixels and repeat, so touching or nearby paths can be detected as separate polymers
+    Returns list of dicts: {'label','mask','centerline','length','mean_width'}
+    """
+    results = []
+    labels = label(mask)
+    props = regionprops(labels)
+    for p in props:
+        mask_i = labels == p.label
+        skel_i = skeletonize(mask_i)
+        if not np.any(skel_i):
+            continue
+
+        remaining = skel_i.astype(bool)
+        for _ in range(10):
+            if not np.any(remaining):
+                break
+
+            G = nx.Graph()
+            ys, xs = np.nonzero(remaining)
+            coords = set(zip(ys, xs))
+            for y, x in coords:
+                G.add_node((y, x))
+                for dy in (-1, 0, 1):
+                    for dx in (-1, 0, 1):
+                        if dy == dx == 0:
+                            continue
+                        nb = (y + dy, x + dx)
+                        if nb in coords:
+                            G.add_edge((y, x), nb)
+
+            if len(G) == 0:
+                break
+
+            start = next(iter(G.nodes))
+            lengths = nx.single_source_shortest_path_length(G, start)
+            far = max(lengths, key=lengths.get)
+            lengths2 = nx.single_source_shortest_path_length(G, far)
+            far2 = max(lengths2, key=lengths2.get)
+
+            try:
+                path_nodes = nx.shortest_path(G, source=far, target=far2)
+            except Exception:
+                path_nodes = list(G.nodes)
+
+            centerline = np.array([(pt[0], pt[1]) for pt in path_nodes], dtype=float)
+
+            if centerline.shape[0] > 1:
+                dists = np.sqrt(np.sum(np.diff(centerline, axis=0) ** 2, axis=1))
+                length_px = float(np.sum(dists))
+            else:
+                length_px = 0.0
+
+            dist = distance_transform_edt(mask_i)
+            coords_int = np.clip(np.round(centerline).astype(int), 0, np.array(mask_i.shape) - 1)
+            sampled = dist[coords_int[:, 0], coords_int[:, 1]]
+            mean_width = 2.0 * float(np.mean(sampled)) if sampled.size > 0 else 0.0
+
+            if use_point_count:
+                pass_condition = (len(path_nodes) >= int(min_length_px))
+            else:
+                pass_condition = (length_px >= float(min_length_px))
+
+            if not pass_condition or mean_width < min_width_px:
+                for node in path_nodes:
+                    remaining[node[0], node[1]] = False
+                if len(path_nodes) <= 1:
+                    break
+                continue
+
+            path_mask = draw_centerline_mask(mask_i.shape, centerline, width=2)
+            results.append({
+                "label": int(p.label),
+                "mask": path_mask,
+                "centerline": centerline,
+                "length": length_px,
+                "mean_width": mean_width
+            })
+
+            for node in path_nodes:
+                remaining[node[0], node[1]] = False
+
+    return results
+
+# -------------------------
+# Cut mask along centerline
+# -------------------------
+def cut_mask_along_centerline(mask, centerline, width=1):
+    mask2 = mask.copy()
+    H, W = mask.shape
+    coords = np.asarray(centerline)
+    if coords.shape[0] < 2:
+        return mask2
+    for k in range(len(coords)-1):
+        y0, x0 = int(round(coords[k][0])), int(round(coords[k][1]))
+        y1, x1 = int(round(coords[k+1][0])), int(round(coords[k+1][1]))
+        rr, cc = skline(y0, x0, y1, x1)
+        rr = np.clip(rr, 0, H-1)
+        cc = np.clip(cc, 0, W-1)
+        for w in range(-width, width+1):
+            rrw = np.clip(rr + w, 0, H-1)
+            ccw = np.clip(cc + w, 0, W-1)
+            mask2[rrw, ccw] = False
+    return mask2
+
+
+def draw_centerline_mask(shape, centerline, width=2):
+    mask = np.zeros(shape, dtype=bool)
+    H, W = shape
+    coords = np.asarray(centerline)
+    if coords.shape[0] < 2:
+        return mask
+    for k in range(len(coords)-1):
+        y0, x0 = int(round(coords[k][0])), int(round(coords[k][1]))
+        y1, x1 = int(round(coords[k+1][0])), int(round(coords[k+1][1]))
+        rr, cc = skline(y0, x0, y1, x1)
+        rr = np.clip(rr, 0, H-1)
+        cc = np.clip(cc, 0, W-1)
+        for w in range(-width, width+1):
+            rrw = np.clip(rr + w, 0, H-1)
+            ccw = np.clip(cc + w, 0, W-1)
+            mask[rrw, ccw] = True
+    return mask
+
+# -------------------------
+# Panel (UI) — English labels, Spanish assistant messages
+# -------------------------
+class SizeOMaticPanel(QtWidgets.QWidget):
+    def __init__(self, viewer):
+        super().__init__()
+        self.viewer = viewer
+
+        layout = QtWidgets.QVBoxLayout()
+
+        # sliders
+        self.min_length_slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+        self.min_length_slider.setMinimum(1)
+        self.min_length_slider.setMaximum(2000)
+        self.min_length_slider.setValue(50)
+        self.min_length_label = QtWidgets.QLabel("Min length (px): 50")
+        self.min_length_slider.valueChanged.connect(
+            lambda v: self.min_length_label.setText(f"Min length (px): {v}")
+        )
+        layout.addWidget(self.min_length_label)
+        layout.addWidget(self.min_length_slider)
+
+        self.min_width_slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+        self.min_width_slider.setMinimum(1)
+        self.min_width_slider.setMaximum(200)
+        self.min_width_slider.setValue(2)
+        self.min_width_label = QtWidgets.QLabel("Min width (px): 2")
+        self.min_width_slider.valueChanged.connect(
+            lambda v: self.min_width_label.setText(f"Min width (px): {v}")
+        )
+        layout.addWidget(self.min_width_label)
+        layout.addWidget(self.min_width_slider)
+
+        self.max_width_slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+        self.max_width_slider.setMinimum(5)
+        self.max_width_slider.setMaximum(200)
+        self.max_width_slider.setValue(40)
+        self.max_width_label = QtWidgets.QLabel("Max width (px): 40")
+        self.max_width_slider.valueChanged.connect(
+            lambda v: self.max_width_label.setText(f"Max width (px): {v}")
+        )
+        layout.addWidget(self.max_width_label)
+        layout.addWidget(self.max_width_slider)
+
+        self.otsu_factor_slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+        self.otsu_factor_slider.setMinimum(20)
+        self.otsu_factor_slider.setMaximum(200)
+        self.otsu_factor_slider.setValue(100)
+        self.otsu_factor_label = QtWidgets.QLabel("Otsu factor (lower = more permissive): 1.00")
+        self.otsu_factor_slider.valueChanged.connect(
+            lambda v: self.otsu_factor_label.setText(f"Otsu factor (lower = more permissive): {v/100.0:.2f}")
+        )
+        layout.addWidget(self.otsu_factor_label)
+        layout.addWidget(self.otsu_factor_slider)
+
+        self.n_segments_slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+        self.n_segments_slider.setMinimum(2)
+        self.n_segments_slider.setMaximum(24)
+        self.n_segments_slider.setValue(8)
+        self.n_segments_label = QtWidgets.QLabel("Sampling segments: 8")
+        self.n_segments_slider.valueChanged.connect(
+            lambda v: self.n_segments_label.setText(f"Sampling segments: {v}")
+        )
+        layout.addWidget(self.n_segments_label)
+        layout.addWidget(self.n_segments_slider)
+
+        # Buttons in requested order (English)
+        self.btn_generate_mask = QtWidgets.QPushButton("Generate mask (m)")
+        self.btn_generate_mask.clicked.connect(self._on_generate_mask)
+        layout.addWidget(self.btn_generate_mask)
+
+        self.detect_btn = QtWidgets.QPushButton("Detect polymers")
+        self.detect_btn.clicked.connect(self._on_detect)
+        layout.addWidget(self.detect_btn)
+
+        self.add_manual_btn = QtWidgets.QPushButton("Draw path / add polymer")
+        self.add_manual_btn.clicked.connect(self._on_add_manual_polymer)
+        layout.addWidget(self.add_manual_btn)
+
+        self.cut_btn = QtWidgets.QPushButton("Cut selected polymers")
+        self.cut_btn.clicked.connect(self._on_cut_selected)
+        layout.addWidget(self.cut_btn)
+
+        self.reset_btn = QtWidgets.QPushButton("Reset mask")
+        self.reset_btn.clicked.connect(self._on_reset_mask)
+        layout.addWidget(self.reset_btn)
+
+        self.join_btn = QtWidgets.QPushButton("Join polymers (selected 2)")
+        self.join_btn.clicked.connect(self._on_join_selected)
+        layout.addWidget(self.join_btn)
+
+        self.stats_btn = QtWidgets.QPushButton("Compute stats & histograms")
+        self.stats_btn.clicked.connect(self._on_stats)
+        layout.addWidget(self.stats_btn)
+
+        self.export_btn = QtWidgets.QPushButton("Export CSV (selected)")
+        self.export_btn.clicked.connect(self._on_export_csv)
+        layout.addWidget(self.export_btn)
+
+        # list of detected polymers with checkboxes for inclusion in stats
+        self.list_widget = QtWidgets.QListWidget()
+        self.list_widget.setSelectionMode(QtWidgets.QAbstractItemView.NoSelection)
+        self.list_widget.setUniformItemSizes(True)
+        layout.addWidget(self.list_widget)
+        self.polymer_checkboxes = []
+
+        self.selection_hint = QtWidgets.QLabel("Use the checkboxes to include/exclude polymers in the histograms.")
+        self.selection_hint.setWordWrap(True)
+        self.selection_hint.setStyleSheet("font-size: 8.5pt; color: #555;")
+        layout.addWidget(self.selection_hint)
+
+        # metadata labels (in English)
+        self.scale_label = QtWidgets.QLabel("XY scale: (not detected)")
+        layout.addWidget(self.scale_label)
+
+        self.zamp_label = QtWidgets.QLabel("Z scale: (not detected)")
+        layout.addWidget(self.zamp_label)
+
+        self.load_meta_btn = QtWidgets.QPushButton("Load WSxM metadata")
+        self.load_meta_btn.clicked.connect(self._on_load_metadata)
+        layout.addWidget(self.load_meta_btn)
+
+        self.load_image_btn = QtWidgets.QPushButton("Load WSxM .stp image")
+        self.load_image_btn.clicked.connect(self._on_load_stp_image)
+        layout.addWidget(self.load_image_btn)
+
+        # internal variables
+        self.detected = []
+        self.nm_per_px = None
+        self.z_amp_nm = None
+        self._mask_snapshot = None
+        self._manual_path_layer = None
+        self._manual_path_counter = 0
+        self._manual_path_waiting_confirmation = False
+
+        self.setLayout(layout)
+
+        self.loaded_filename = None
+
+
+    def _on_generate_mask(self):
+        factor = self.otsu_factor_slider.value() / 100.0
+        make_mask(self.viewer, otsu_factor=factor)
+        self._capture_mask_snapshot()
+
+    def _capture_mask_snapshot(self):
+        if "Máscara" in self.viewer.layers:
+            self._mask_snapshot = np.array(self.viewer.layers["Máscara"].data, copy=True)
+        else:
+            self._mask_snapshot = None
+
+    def _on_reset_mask(self):
+        if self._mask_snapshot is None:
+            QtWidgets.QMessageBox.information(self, "Size-o-Matic", "No mask snapshot available to reset to.")
+            return
+        try:
+            self.viewer.layers["Máscara"].data = self._mask_snapshot.astype(int)
+        except Exception:
+            self.viewer.add_labels(self._mask_snapshot.astype(int), name="Máscara")
+        skel2 = skeletonize(self._mask_snapshot.astype(bool))
+        if "Skeleton" in self.viewer.layers:
+            self.viewer.layers["Skeleton"].data = skel2.astype(int)
+        else:
+            self.viewer.add_labels(skel2.astype(int), name="Skeleton")
+        QtWidgets.QMessageBox.information(self, "Size-o-Matic", "Mask reset to the previous state.")
+
+    # -------------------------
+    # DETECT POLYMERS
+    # -------------------------
+    def _on_detect(self):
+        if "Máscara" not in self.viewer.layers:
+            QtWidgets.QMessageBox.warning(self, "Size-o-Matic", "Generate the mask first (press m).")
+            return
+
+        mask = self.viewer.layers["Máscara"].data.astype(bool)
+        self._capture_mask_snapshot()
+        min_len = self.min_length_slider.value()
+        min_w = self.min_width_slider.value()
+
+        self.detected = detect_polymers_from_skeleton(mask, min_length_px=min_len, min_width_px=min_w, use_point_count=True)
+
+        # remove previous Poly/Centerline/Label layers safely
+        for layer in list(self.viewer.layers):
+            lname = layer.name
+            if lname.startswith("Poly ") or lname.startswith("Centerline ") or lname.startswith("Label "):
+                try:
+                    self.viewer.layers.remove(lname)
+                except Exception:
+                    pass
+
+        self.list_widget.clear()
+        self.polymer_checkboxes = []
+
+        for i, d in enumerate(self.detected):
+            self._add_polymer_to_ui(d, i)
+
+        QtWidgets.QMessageBox.information(
+            self,
+            "Size-o-Matic",
+            f"{len(self.detected)} polymers detected."
+        )
+
+    def _get_checked_polymer_indices(self):
+        return [i for i, checkbox in enumerate(self.polymer_checkboxes) if checkbox.isChecked()]
+
+    def _add_polymer_to_ui(self, polymer, index):
+        colors = ["#e41a1c", "#377eb8", "#4daf4a", "#984ea3", "#ff7f00", "#ffff33", "#a65628", "#f781bf"]
+        color = colors[index % len(colors)]
+
+        item = QtWidgets.QListWidgetItem()
+        widget = QtWidgets.QWidget()
+        row_layout = QtWidgets.QHBoxLayout(widget)
+        row_layout.setContentsMargins(4, 2, 4, 2)
+
+        checkbox = QtWidgets.QCheckBox(f"Polymer {index} — length={polymer['length']:.1f}px mean_width={polymer['mean_width']:.2f}px")
+        checkbox.setChecked(True)
+        checkbox.setToolTip("Include this polymer in the statistics and histograms")
+        checkbox.setStyleSheet("QCheckBox { font-size: 9pt; }")
+        row_layout.addWidget(checkbox)
+        row_layout.addStretch(1)
+
+        self.polymer_checkboxes.append(checkbox)
+        self.list_widget.addItem(item)
+        self.list_widget.setItemWidget(item, widget)
+
+        layer_name = f"Poly {index}"
+        lbl_layer = self.viewer.add_labels(polymer["mask"].astype(int), name=layer_name)
+        try:
+            lbl_layer.color = color
+        except Exception:
+            try:
+                lbl_layer.color_cycle = [color]
+            except Exception:
+                pass
+
+        self.viewer.add_points(
+            polymer["centerline"],
+            name=f"Centerline {index}",
+            face_color=color,
+            size=4
+        )
+
+        if len(polymer["centerline"]) > 0:
+            self.viewer.add_points(
+                [polymer["centerline"][0]],
+                name=f"Label {index}",
+                face_color=color,
+                size=12,
+                text=f"{index}"
+            )
+
+    def _on_add_manual_polymer(self):
+        if self._manual_path_layer is None or self._manual_path_layer not in self.viewer.layers:
+            self._manual_path_layer = self.viewer.add_shapes(
+                data=[],
+                shape_type='path',
+                name='Manual path',
+                edge_width=3,
+                edge_color='cyan',
+                face_color='transparent',
+            )
+            self._manual_path_layer.events.data.connect(self._on_manual_path_changed)
+
+        self._manual_path_layer.data = []
+        self._manual_path_counter = 0
+        self._manual_path_waiting_confirmation = False
+        self._manual_path_layer.mode = 'add_path'
+        self.viewer.layers.selection.active = self._manual_path_layer
+        QtWidgets.QMessageBox.information(
+            self,
+            "Size-o-Matic",
+            "Draw a path on the image. After you finish, you will be asked whether to keep it as a new polymer."
+        )
+
+    def _on_manual_path_changed(self, event=None):
+        if self._manual_path_layer is None or self._manual_path_layer not in self.viewer.layers:
+            return
+        if getattr(self, '_manual_path_waiting_confirmation', False):
+            return
+        try:
+            data = list(self._manual_path_layer.data)
+        except Exception:
+            return
+        if not data:
+            return
+
+        latest = data[-1]
+        if len(latest) < 2:
+            return
+
+        if getattr(self, '_manual_path_counter', 0) >= len(data):
+            return
+        self._manual_path_counter = len(data)
+
+        centerline = np.asarray(latest, dtype=float)
+        if "Máscara" in self.viewer.layers:
+            mask_shape = self.viewer.layers["Máscara"].data.shape
+        else:
+            mask_shape = self.viewer.layers[0].data.shape if len(self.viewer.layers) > 0 else (1, 1)
+
+        mask = draw_centerline_mask(mask_shape, centerline, width=2)
+        if centerline.shape[0] > 1:
+            dists = np.sqrt(np.sum(np.diff(centerline, axis=0) ** 2, axis=1))
+            length_px = float(np.sum(dists))
+        else:
+            length_px = 0.0
+
+        self._manual_path_waiting_confirmation = True
+        reply = QtWidgets.QMessageBox.question(
+            self,
+            "Add polymer?",
+            "Do you want to keep this drawn path as a new polymer?",
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+        )
+        self._manual_path_waiting_confirmation = False
+
+        if reply != QtWidgets.QMessageBox.Yes:
+            self._manual_path_layer.data = []
+            self._manual_path_counter = 0
+            return
+
+        polymer = {
+            "label": len(self.detected),
+            "mask": mask,
+            "centerline": centerline,
+            "length": length_px,
+            "mean_width": 2.0,
+        }
+        self.detected.append(polymer)
+        self._add_polymer_to_ui(polymer, len(self.detected) - 1)
+        self._manual_path_layer.data = []
+        self._manual_path_counter = 0
+        QtWidgets.QMessageBox.information(self, "Size-o-Matic", "Manual path converted into a new polymer.")
+
+    # -------------------------
+    # CUT selected polymer (uses centerline)
+    # -------------------------
+    def _on_cut_selected(self):
+        selected = self._get_checked_polymer_indices()
+        if not selected:
+            QtWidgets.QMessageBox.warning(self, "Size-o-Matic", "Select one or more polymers to cut.")
+            return
+
+        self._capture_mask_snapshot()
+        mask = self.viewer.layers["Máscara"].data.astype(bool)
+        mask2 = mask.copy()
+        for idx in selected:
+            if idx >= len(self.detected):
+                continue
+            centerline = self.detected[idx]["centerline"]
+            if centerline is None or len(centerline) < 2:
+                continue
+            mask2 = cut_mask_along_centerline(mask2, centerline, width=2)
+
+        try:
+            self.viewer.layers["Máscara"].data = mask2.astype(int)
+        except Exception:
+            self.viewer.add_labels(mask2.astype(int), name="Máscara")
+        skel2 = skeletonize(mask2)
+        if "Skeleton" in self.viewer.layers:
+            self.viewer.layers["Skeleton"].data = skel2.astype(int)
+        else:
+            self.viewer.add_labels(skel2.astype(int), name="Skeleton")
+
+        QtWidgets.QMessageBox.information(self, "Size-o-Matic", "Mask cut along the selected centerlines. Re-run detection if needed.")
+
+    # -------------------------
+    # JOIN two selected polymers by closest endpoints
+    # -------------------------
+    def _on_join_selected(self):
+        selected = self._get_checked_polymer_indices()
+        if not selected or len(selected) < 2:
+            QtWidgets.QMessageBox.warning(self, "Size-o-Matic", "Select two polymers to join.")
+            return
+
+        idx1 = selected[0]
+        idx2 = selected[1]
+        if idx1 >= len(self.detected) or idx2 >= len(self.detected):
+            QtWidgets.QMessageBox.warning(self, "Size-o-Matic", "Invalid selection indices.")
+            return
+
+        c1 = self.detected[idx1]["centerline"]
+        c2 = self.detected[idx2]["centerline"]
+        if c1 is None or c2 is None or len(c1) < 1 or len(c2) < 1:
+            QtWidgets.QMessageBox.warning(self, "Size-o-Matic", "One of the selected centerlines is empty.")
+            return
+
+        endpoints1 = [tuple(c1[0]), tuple(c1[-1])]
+        endpoints2 = [tuple(c2[0]), tuple(c2[-1])]
+
+        dmin = np.inf
+        best_pair = None
+        for p in endpoints1:
+            for q in endpoints2:
+                d = (p[0]-q[0])**2 + (p[1]-q[1])**2
+                if d < dmin:
+                    dmin = d
+                    best_pair = (p, q)
+
+        if best_pair is None:
+            QtWidgets.QMessageBox.warning(self, "Size-o-Matic", "Could not find endpoints to join.")
+            return
+
+        p, q = best_pair
+        self._capture_mask_snapshot()
+        mask = self.viewer.layers["Máscara"].data.astype(bool)
+        H, W = mask.shape
+        rr, cc = skline(int(round(p[0])), int(round(p[1])), int(round(q[0])), int(round(q[1])))
+        rr = np.clip(rr, 0, H-1); cc = np.clip(cc, 0, W-1)
+        mask2 = mask.copy()
+        mask2[rr, cc] = True
+        mask2 = binary_closing(mask2, disk(2))
+
+        try:
+            self.viewer.layers["Máscara"].data = mask2.astype(int)
+        except Exception:
+            self.viewer.add_labels(mask2.astype(int), name="Máscara")
+        skel2 = skeletonize(mask2)
+        if "Skeleton" in self.viewer.layers:
+            self.viewer.layers["Skeleton"].data = skel2.astype(int)
+        else:
+            self.viewer.add_labels(skel2.astype(int), name="Skeleton")
+
+        QtWidgets.QMessageBox.information(self, "Size-o-Matic", "Polymers joined on mask. Re-run detection to update list.")
+
+    # -------------------------
+    # STATS & HISTOGRAMS (uses image base)
+    # -------------------------
+    def _on_stats(self):
+        selected = self._get_checked_polymer_indices()
+        if not selected:
+            QtWidgets.QMessageBox.warning(self, "Size-o-Matic", "Select one or more polymers to include in the histograms.")
+            return
+
+        Z = get_base_image_from_viewer(self.viewer)
+        if Z is None:
+            QtWidgets.QMessageBox.warning(self, "Size-o-Matic", "No Image layer found to sample heights.")
+            return
+    # Nombre base para PNG
+        if self.loaded_filename:
+            base = f"{self.loaded_filename}_analysis"
+        else:
+            base = "analysis"
+
+       # Carpeta donde guardar PNG
+        out_dir = QtWidgets.QFileDialog.getExistingDirectory(
+            self, "Select folder to save PNG histograms"
+    )
+        if not out_dir:
+            return
+
+        heights_all = []
+        diam_all = []
+
+        for idx in selected:
+            d = self.detected[idx]
+            centerline = d["centerline"]
+
+            # Alturas
+            heights_px, heights_nm = sample_heights_from_image(
+                Z, centerline, z_amp_nm=self.z_amp_nm
+            )
+            if heights_nm is None:
+                heights = heights_px
+            else:
+                heights = heights_nm
+
+            # Diámetros
+            diam_px = measure_diameter(Z, centerline, max_width=self.max_width_slider.value())
+            if self.nm_per_px:
+                diam_nm = diam_px * self.nm_per_px
+            else:
+                diam_nm = diam_px
+
+            heights_all.extend(heights[np.isfinite(heights)])
+            diam_all.extend(diam_nm[np.isfinite(diam_nm)])
+            # --- Histograma de alturas ---
+        plt.figure(figsize=(6,4))
+        plt.hist(heights_all, bins=40, color="steelblue")
+        plt.xlabel("Height (nm)")
+        plt.ylabel("Count")
+        plt.title("Height distribution")
+        png_path_h = os.path.join(out_dir, f"{base}_heights.png")
+        plt.savefig(png_path_h, dpi=300)
+        plt.close()
+
+        # --- Histograma de diámetros ---
+        plt.figure(figsize=(6,4))
+        plt.hist(diam_all, bins=40, color="darkorange")
+        plt.xlabel("Diameter (nm)")
+        plt.ylabel("Count")
+        plt.title("Diameter distribution")
+        png_path_d = os.path.join(out_dir, f"{base}_diameters.png")
+        plt.savefig(png_path_d, dpi=300)
+        plt.close()
+
+        QtWidgets.QMessageBox.information(
+            self,
+            "Size-o-Matic",
+            f"PNG histograms saved:\n\n{png_path_h}\n{png_path_d}"
+        )
+        polymer_stats = []
+        colors = ["#e41a1c", "#377eb8", "#4daf4a", "#984ea3", "#ff7f00", "#ffff33", "#a65628", "#f781bf"]
+        n_segments = max(2, int(self.n_segments_slider.value()))
+        height_unit = "nm" if (self.z_amp_nm is not None and self.z_amp_nm > 0) else "arb. units"
+        diam_unit = "nm" if (self.nm_per_px is not None and self.nm_per_px > 0) else "px"
+        length_unit = "nm" if (self.nm_per_px is not None and self.nm_per_px > 0) else "px"
+
+        for idx in selected:
+            if idx >= len(self.detected):
+                continue
+            d = self.detected[idx]
+            centerline = d.get("centerline", None)
+            if centerline is None or len(centerline) < 2:
+                continue
+
+            length_px = d.get("length", None)
+            if length_px is None:
+                pts = np.array(centerline, dtype=float)
+                if pts.shape[0] > 1:
+                    ordered = [tuple(pts[0])]
+                    pts_list = [tuple(p) for p in pts[1:]]
+                    while pts_list:
+                        last = ordered[-1]
+                        dists = [((last[0]-q[0])**2 + (last[1]-q[1])**2, q) for q in pts_list]
+                        dists.sort(key=lambda x: x[0])
+                        nearest = dists[0][1]
+                        ordered.append(nearest)
+                        pts_list.remove(nearest)
+                    ordered = np.array(ordered, dtype=float)
+                    segs = np.sqrt(np.sum(np.diff(ordered, axis=0)**2, axis=1))
+                    length_px = float(np.sum(segs))
+                else:
+                    length_px = 0.0
+
+            try:
+                diam_px = measure_diameter(Z, centerline, max_width=self.max_width_slider.value(), n_samples=400)
+            except Exception:
+                diam_px = np.full(len(centerline), np.nan)
+                if "mean_width" in d:
+                    diam_px[:] = d["mean_width"]
+
+            heights_px, heights_nm = sample_heights_from_image(Z, centerline, z_amp_nm=self.z_amp_nm)
+            if heights_nm is not None:
+                height_values = np.asarray(heights_nm, dtype=float)
+            else:
+                height_values = np.asarray(heights_px, dtype=float)
+
+            if self.nm_per_px is not None and self.nm_per_px > 0:
+                diam_profile_vals = np.asarray(diam_px, dtype=float) * self.nm_per_px if np.asarray(diam_px).size > 0 else np.array([])
+                mean_diam_nm = float(np.nanmean(diam_profile_vals[np.isfinite(diam_profile_vals)])) if np.asarray(diam_profile_vals).size > 0 else np.nan
+                length_nm = length_px * self.nm_per_px if np.isfinite(length_px) else np.nan
+                diameter_samples = diam_profile_vals[np.isfinite(diam_profile_vals)]
+            else:
+                diam_profile_vals = np.asarray(diam_px, dtype=float)
+                mean_diam_nm = float(np.nanmean(diam_profile_vals[np.isfinite(diam_profile_vals)])) if np.asarray(diam_profile_vals).size > 0 else np.nan
+                length_nm = length_px if np.isfinite(length_px) else np.nan
+                diameter_samples = diam_profile_vals[np.isfinite(diam_profile_vals)]
+
+            diameter_profile, _ = compute_segmented_profile(diam_profile_vals, centerline, n_segments=n_segments)
+            height_profile, _ = compute_segmented_profile(height_values, centerline, n_segments=n_segments)
+            valid_heights = height_profile[np.isfinite(height_profile)]
+            valid_diameters = diameter_profile[np.isfinite(diameter_profile)]
+            mean_height = float(np.nanmean(valid_heights)) if valid_heights.size > 0 else np.nan
+
+            polymer_stats.append({
+                "index": idx,
+                "label": f"Polymer {idx}",
+                "color": colors[idx % len(colors)],
+                "height": mean_height,
+                "diameter": mean_diam_nm,
+                "length": length_nm,
+                "height_samples": valid_heights,
+                "diameter_samples": valid_diameters,
+                "delta": float(diameter_profile[-1] - diameter_profile[0]) if diameter_profile.size > 1 and np.isfinite(diameter_profile[0]) and np.isfinite(diameter_profile[-1]) else np.nan,
+            })
+
+        if not polymer_stats:
+            QtWidgets.QMessageBox.information(self, "Size-o-Matic", "No usable polymer statistics could be computed.")
+            return
+
+        def summarize(values):
+            vals = np.asarray(values, dtype=float)
+            vals = vals[np.isfinite(vals)]
+            if vals.size == 0:
+                return {"n": 0, "mean": None, "median": None, "std": None}
+            return {"n": int(vals.size), "mean": float(np.mean(vals)), "median": float(np.median(vals)), "std": float(np.std(vals))}
+
+        height_values = [s["height"] for s in polymer_stats]
+        diam_values = [s["diameter"] for s in polymer_stats]
+        length_values = [s["length"] for s in polymer_stats]
+
+        stats_height = summarize(height_values)
+        stats_diam = summarize(diam_values)
+        stats_length = summarize(length_values)
+
+        plt.close('all')
+        fig, axes = plt.subplots(2, 2, figsize=(14, 8), constrained_layout=True)
+
+        def plot_overlaid_hist(ax, samples_by_polymer, labels, colors, metric_name, unit):
+            valid_series = []
+            for values in samples_by_polymer:
+                vals = np.asarray(values, dtype=float)
+                vals = vals[np.isfinite(vals)]
+                if vals.size > 0:
+                    valid_series.append(vals)
+
+            if not valid_series:
+                ax.text(0.5, 0.5, "No valid values", ha='center', va='center')
+                ax.set_axis_off()
+                return
+
+            all_vals = np.concatenate(valid_series)
+            vmin = float(np.nanmin(all_vals))
+            vmax = float(np.nanmax(all_vals))
+            if np.isclose(vmin, vmax):
+                vmin -= 0.5
+                vmax += 0.5
+            bins = np.linspace(vmin, vmax, 12)
+            if len(bins) < 2:
+                bins = np.linspace(vmin - 0.5, vmax + 0.5, 12)
+
+            for vals, label, color in zip(valid_series, labels, colors):
+                ax.hist(vals, bins=bins, alpha=0.55, color=color, edgecolor="black", label=label)
+
+            ax.set_xlabel(f"{metric_name} ({unit})")
+            ax.set_ylabel("Count")
+            ax.set_title(f"{metric_name} distribution by polymer")
+            ax.grid(alpha=0.25)
+            if len(valid_series) > 1:
+                ax.legend(fontsize=7, loc='upper right')
+
+        def plot_pooled_hist(ax, samples_by_polymer, metric_name, unit):
+            valid_series = []
+            for values in samples_by_polymer:
+                vals = np.asarray(values, dtype=float)
+                vals = vals[np.isfinite(vals)]
+                if vals.size > 0:
+                    valid_series.append(vals)
+
+            if not valid_series:
+                ax.text(0.5, 0.5, "No valid values", ha='center', va='center')
+                ax.set_axis_off()
+                return
+
+            pooled = np.concatenate(valid_series)
+            vmin = float(np.nanmin(pooled))
+            vmax = float(np.nanmax(pooled))
+            if np.isclose(vmin, vmax):
+                vmin -= 0.5
+                vmax += 0.5
+            bins = np.linspace(vmin, vmax, 12)
+            if len(bins) < 2:
+                bins = np.linspace(vmin - 0.5, vmax + 0.5, 12)
+
+            ax.hist(pooled, bins=bins, alpha=0.75, color="#1f77b4", edgecolor="black")
+            ax.set_xlabel(f"{metric_name} ({unit})")
+            ax.set_ylabel("Count")
+            ax.set_title(f"Pooled {metric_name} distribution")
+            ax.grid(alpha=0.25)
+
+        plot_overlaid_hist(axes[0, 0], [s["diameter_samples"] for s in polymer_stats], [s["label"] for s in polymer_stats], [s["color"] for s in polymer_stats], "Diameter", diam_unit)
+        plot_overlaid_hist(axes[0, 1], [s["height_samples"] for s in polymer_stats], [s["label"] for s in polymer_stats], [s["color"] for s in polymer_stats], "Height", height_unit)
+        plot_pooled_hist(axes[1, 0], [s["diameter_samples"] for s in polymer_stats], "Diameter", diam_unit)
+        plot_pooled_hist(axes[1, 1], [s["height_samples"] for s in polymer_stats], "Height", height_unit)
+
+        plt.show()
+
+        print("=== Size-o-Matic: Summary stats ===")
+        print("Diameter:", stats_diam)
+        print("Height:", stats_height)
+        print("Length:", stats_length)
+        print("Diameter deltas along polymer:")
+        for stat in polymer_stats:
+            print(f"  {stat['label']}: delta={stat['delta']:.3f} {diam_unit}")
+
+    # -------------------------
+    # EXPORT CSV
+    # -------------------------
+    def _on_export_csv(self):
+        selected = self._get_checked_polymer_indices()
+        if not selected:
+            QtWidgets.QMessageBox.warning(self, "Size-o-Matic", "Select one or more polymers.")
+            return
+
+        Z = get_base_image_from_viewer(self.viewer)
+        if Z is None:
+            QtWidgets.QMessageBox.warning(self, "Size-o-Matic", "No image active.")
+            return
+
+        # Nombre automático basado en metadatos
+        if self.loaded_filename:
+            default_name = f"{self.loaded_filename}_analysis.csv"
+        else:
+            default_name = "analysis.csv"
+
+        filepath, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self, "Save CSV", default_name, "CSV files (*.csv)"
+        )
+        if not filepath:
+            return
+
+        import csv
+
+        # Construcción de columnas dinámicas
+        # Cada polímero tendrá sus propias columnas: PolyX_height, PolyX_diameter, PolyX_length
+        fieldnames = ["position_index"]
+        for idx in selected:
+            fieldnames.append(f"Poly{idx}_height_nm")
+            fieldnames.append(f"Poly{idx}_diameter_nm")
+            fieldnames.append(f"Poly{idx}_length_nm")
+
+        with open(filepath, "w", newline="") as fh:
+            writer = csv.DictWriter(fh, fieldnames=fieldnames)
+            writer.writeheader()
+
+            # Para cada polímero, obtenemos alturas y diámetros
+            polymer_data = {}
+            max_len = 0
+
+            for idx in selected:
+                d = self.detected[idx]
+                centerline = d["centerline"]
+
+                # Alturas
+                heights_px, heights_nm = sample_heights_from_image(
+                    Z, centerline, z_amp_nm=self.z_amp_nm
+                )
+                if heights_nm is None:
+                    heights = heights_px
+                else:
+                    heights = heights_nm
+
+                # Diámetros
+                diam_px = measure_diameter(Z, centerline, max_width=self.max_width_slider.value())
+                if self.nm_per_px:
+                    diam_nm = diam_px * self.nm_per_px
+                else:
+                    diam_nm = diam_px
+
+                # Longitud total
+                length_nm = d["length"] * self.nm_per_px if self.nm_per_px else d["length"]
+
+                polymer_data[idx] = {
+                    "heights": heights,
+                    "diameters": diam_nm,
+                    "length": length_nm
+                }
+
+                max_len = max(max_len, len(heights))
+
+            # Escritura fila por fila, cada polímero en su columna
+            for pos in range(max_len):
+                row = {"position_index": pos}
+                for idx in selected:
+                    pdata = polymer_data[idx]
+
+                    # Altura
+                    if pos < len(pdata["heights"]) and np.isfinite(pdata["heights"][pos]):
+                        row[f"Poly{idx}_height_nm"] = pdata["heights"][pos]
+                    else:
+                        row[f"Poly{idx}_height_nm"] = ""
+
+                    # Diámetro
+                    if pos < len(pdata["diameters"]) and np.isfinite(pdata["diameters"][pos]):
+                        row[f"Poly{idx}_diameter_nm"] = pdata["diameters"][pos]
+                    else:
+                        row[f"Poly{idx}_diameter_nm"] = ""
+
+                    # Longitud (solo una vez por polímero)
+                    row[f"Poly{idx}_length_nm"] = pdata["length"]
+
+                writer.writerow(row)
+
+        QtWidgets.QMessageBox.information(self, "Size-o-Matic", "CSV exported successfully.")
+
+
+    # -------------------------
+    # Load metadata
+    # -------------------------
+    def _pick_wsxm_image_path(self):
+        options = QtWidgets.QFileDialog.Options()
+        filepath, _ = QtWidgets.QFileDialog.getOpenFileName(
+            None,
+            "Select WSxM .stp image",
+            os.getcwd(),
+            "WSxM images (*.stp *.tif *.tiff *.ome.tif *.ome.tiff);;All files (*)",
+            options=options,
+        )
+        return filepath or ""
+
+    def _on_load_stp_image(self):
+        filepath = self._pick_wsxm_image_path()
+        self.loaded_filename = os.path.splitext(os.path.basename(filepath))[0]
+
+        if not filepath:
+            return
+        try:
+            arr, meta, source = load_wsxm_image(filepath)
+        except Exception as exc:
+            QtWidgets.QMessageBox.warning(self, "Size-o-Matic", f"Could not open image: {exc}")
+            return
+
+        if source == "text":
+            QtWidgets.QMessageBox.information(self, "Size-o-Matic", "The file looks like a text/metadata container rather than a readable image. The metadata preview is available in the console.")
+            print("[Size-o-Matic] STP metadata preview:")
+            print(meta.get("text_preview", ""))
+            return
+
+        if arr is None:
+            QtWidgets.QMessageBox.warning(self, "Size-o-Matic", "No image array returned from the loader.")
+            return
+
+        try:
+            self.viewer.add_image(arr, name=os.path.basename(filepath))
+        except Exception as exc:
+            QtWidgets.QMessageBox.warning(self, "Size-o-Matic", f"Failed to display image: {exc}")
+            return
+
+        try:
+            parsed_meta = parse_wsxm_metadata(filepath)
+            if parsed_meta.get("nm_per_px") is not None:
+                self.nm_per_px = float(parsed_meta["nm_per_px"])
+                self.scale_label.setText(f"XY scale: {self.nm_per_px:.3f} nm/px")
+            if parsed_meta.get("z_amp_nm") is not None:
+                self.z_amp_nm = float(parsed_meta["z_amp_nm"])
+                self.zamp_label.setText(f"Z scale: {self.z_amp_nm:.3f} nm")
+        except Exception:
+            pass
+
+        try:
+            if self.viewer.layers:
+                self.viewer.layers.selection.active = self.viewer.layers[os.path.basename(filepath)]
+        except Exception:
+            pass
+
+    def _on_load_metadata(self):
+        filepath, _ = QtWidgets.QFileDialog.getOpenFileName(
+            self, "Select WSxM file", "", "WSxM files (*.txt *.stp *.dat);;All files (*)"
+        )
+        if not filepath:
+            return
+
+        meta = parse_wsxm_metadata(filepath)
+
+        if meta["nm_per_px"] is not None:
+            self.nm_per_px = meta["nm_per_px"]
+            self.scale_label.setText(f"XY scale: {self.nm_per_px:.3f} nm/px")
+
+        if meta["z_amp_nm"] is not None:
+            self.z_amp_nm = meta["z_amp_nm"]
+            self.zamp_label.setText(f"Z scale: {self.z_amp_nm:.3f} nm")
+
+        details = []
+        if meta.get("x_amp_nm") is not None:
+            details.append(f"X Amplitude: {meta['x_amp_nm']:.6g} nm")
+        if meta.get("y_amp_nm") is not None:
+            details.append(f"Y Amplitude: {meta['y_amp_nm']:.6g} nm")
+        if meta.get("z_amp_nm") is not None:
+            details.append(f"Z Amplitude: {meta['z_amp_nm']:.6g} nm")
+
+        message = "Metadata loaded successfully."
+        if details:
+            message = "Metadata loaded successfully.\n" + "\n".join(details)
+
+        QtWidgets.QMessageBox.information(self, "WSxM metadata", message)
+
+# -------------------------
+# Napari plugin bootstrap
+# -------------------------
+def add_sizeomatic_panel(viewer):
+    panel = SizeOMaticPanel(viewer)
+    viewer.window.add_dock_widget(panel, area='right', name='Size-o-Matic Controls')
+    # store reference for convenience
+    viewer.window._sizeomatic_panel = panel
+    print("[Size-o-Matic] Panel added.")
+
+# -------------------------
+# Run as script
+# -------------------------
+def main():
+    viewer = napari.Viewer(title="Size‑o‑Matic — AFM Polymer Analyzer")
+    add_sizeomatic_panel(viewer)
+    napari.run()
+
+if __name__ == "__main__":
+    main()
+
+# -------------------------
+def make_mask(viewer, sigma=1.0, closing_radius=2, min_size=20, use_alpha_as_mask=True, otsu_factor=1.0):
+    """
+    Robust mask generator:
+    - Accepts Image layers that are 2D, RGB (H,W,3) or RGBA (H,W,4).
+    - Converts to grayscale safely.
+    - If RGBA and use_alpha_as_mask=True, uses alpha to mask invalid pixels.
+    - Applies Otsu on the grayscale image and returns a 2D boolean mask.
+    - Adds/updates layers: 'AFM normalized', 'Máscara', 'Skeleton'.
+    """
+    # find first Image layer
+    Z = None
+    img_layer = None
+    for layer in viewer.layers:
+        if layer.__class__.__name__ == "Image":
+            Z = layer.data
+            img_layer = layer
+            break
+    if Z is None:
+        show_warning("No image layer found to generate mask.")
+        return
+
+    # Convert to float
+    Zf = Z.astype(float)
+
+    # If image has channels, convert to grayscale
+    if Zf.ndim == 3:
+        ch = Zf.shape[2]
+        if ch == 3 or ch == 4:
+            # If RGBA and we want to use alpha as mask, separate it
+            alpha = None
+            if ch == 4:
+                alpha = Zf[..., 3]
+                rgb = Zf[..., :3]
+            else:
+                rgb = Zf
+
+            # Convert RGB to grayscale using luminance
+            try:
+                gray = rgb2gray(rgb)  # returns float in 0..1
+                # If original rgb was not normalized, scale appropriately
+                if gray.max() <= 1.0 and rgb.max() > 1.0:
+                    # scale up to original dynamic range
+                    gray = gray * rgb.max()
+            except Exception:
+                # fallback: simple mean across channels
+                gray = np.mean(rgb, axis=2)
+
+            Z2 = gray
+            # If alpha exists and user wants to use it, mask out invalid pixels by setting them to min
+            if alpha is not None and use_alpha_as_mask:
+                # normalize alpha to 0..1 if needed
+                a = alpha.astype(float)
+                if a.max() > 1.0:
+                    a = a / a.max()
+                # set pixels with alpha near zero to minimum intensity so they won't be thresholded as foreground
+                Z2 = np.where(a > 0.01, Z2, Z2.min())
+        else:
+            # Unexpected channel count: collapse channels by mean
+            Z2 = np.mean(Zf, axis=2)
+    elif Zf.ndim == 2:
+        Z2 = Zf
+    else:
+        raise ValueError(f"Unsupported image ndim: {Zf.ndim}")
+
+    # Smooth
+    Zs = gaussian_filter(Z2, sigma=sigma)
+
+    # Otsu threshold (works on 2D grayscale), with a factor to make it more or less permissive
+    try:
+        th = float(threshold_otsu(Zs)) * max(0.05, float(otsu_factor))
+        mask = Zs > th
+    except Exception:
+        # fallback: simple global threshold at mean
+        th = Zs.mean() * max(0.05, float(otsu_factor))
+        mask = Zs > th
+
+    # morphological cleaning (ensure mask is 2D boolean)
+    mask = closing(mask.astype(bool), disk(closing_radius))
+
+    # optional: remove very small objects (simple area threshold)
+    if mask.sum() < min_size:
+        # if too few pixels, keep as is (avoid removing everything)
+        pass
+
+    # skeletonize and add/update layers (import skeletonize where needed)
+    skel = skeletonize(mask)
+
+    # add/update layers in viewer
+    if "AFM normalized" in viewer.layers:
+        viewer.layers["AFM normalized"].data = Zs
+    else:
+        viewer.add_image(Zs, name="AFM normalized")
+
+    if "Máscara" in viewer.layers:
+        viewer.layers["Máscara"].data = mask.astype(int)
+    else:
+        viewer.add_labels(mask.astype(int), name="Máscara")
+
+    if "Skeleton" in viewer.layers:
+        viewer.layers["Skeleton"].data = skel.astype(int)
+    else:
+        viewer.add_labels(skel.astype(int), name="Skeleton")
+
+    show_info("Mask and skeleton generated (Otsu).")
+
+def _load_stp_with_afmreader(path):
+    """Try to load an AFM image through AFMReader when available."""
+    if not os.path.exists(path):
+        raise FileNotFoundError(path)
+
+    module_names = [name for name in ("AFMReader", "afmreader") if importlib.util.find_spec(name) is not None]
+    for module_name in module_names:
+        try:
+            module = importlib.import_module(module_name)
+
+            if hasattr(module, "open"):
+                data = module.open(path)
+            elif hasattr(module, "read"):
+                data = module.read(path)
+            elif hasattr(module, "load"):
+                data = module.load(path)
+            else:
+                continue
+
+            if hasattr(data, "get_data"):
+                data = data.get_data()
+            elif hasattr(data, "data"):
+                data = data.data
+            elif isinstance(data, tuple):
+                data = data[0]
+
+            if data is None:
+                raise RuntimeError("AFMReader returned no data")
+            return np.asarray(data)
+        except Exception:
+            continue
+
+    return None
+
+
+def _load_stp_with_bioformats(path):
+    """
+    Best-effort importer for WSxM .stp files.
+    Tries to use Bio-Formats via jpype + bioformats if available; otherwise it
+    falls back to an XML/metadata-based placeholder to make the UI robust.
+    """
+    if not os.path.exists(path):
+        raise FileNotFoundError(path)
+
+    # First try Bio-Formats if installed.
+    if importlib.util.find_spec("bioformats") is not None:
+        try:
+            import bioformats
+            reader = bioformats.get_image_reader(path)
+            if reader is not None:
+                img = reader.read(series=0, rescale=False)
+                if isinstance(img, tuple):
+                    img = img[0]
+                return np.asarray(img)
+        except Exception:
+            pass
+
+    return None
+
+
+def _load_stp_with_tifffile(path):
+    """Try tifffile as a generic image-container fallback."""
+    if importlib.util.find_spec("tifffile") is not None:
+        try:
+            import tifffile
+            with tifffile.TiffFile(path) as tif:
+                data = tif.asarray()
+                if data is not None:
+                    return np.asarray(data)
+        except Exception:
+            pass
+
+    return None
+
+
+def _load_stp_as_text(path):
+    """Last resort: expose the file contents as text metadata preview."""
+    try:
+        with open(path, 'r', errors='ignore') as fh:
+            return fh.read(20000)
+    except Exception as exc:
+        raise RuntimeError(f"Unable to inspect {path}: {exc}") from exc
+
+
+def load_wsxm_image(path):
+    """
+    Load a WSxM image from .stp or related files into a numpy array.
+    Returns (array, metadata_dict, source_type).
+    """
+    if not path:
+        raise ValueError("No path supplied")
+
+    ext = os.path.splitext(path)[1].lower()
+    if ext in {".stp", ".tif", ".tiff", ".ome.tif", ".ome.tiff"}:
+        try:
+            arr = _load_stp_with_afmreader(path)
+            if arr is None:
+                arr = _load_stp_with_bioformats(path)
+            if arr is None:
+                arr = _load_stp_with_tifffile(path)
+
+            if arr is None:
+                text = _load_stp_as_text(path)
+                return None, {"text_preview": text[:4000]}, "text"
+
+            if isinstance(arr, str):
+                return None, {"text_preview": arr[:4000]}, "text"
+
+            arr = np.asarray(arr)
+            if arr.ndim == 0:
+                raise RuntimeError("Reader returned a scalar instead of an image")
+            return arr, {}, "image"
+        except Exception as exc:
+            raise RuntimeError(f"Unable to open {path}: {exc}") from exc
+
+    raise RuntimeError(f"Unsupported extension: {ext}")
+
+
+def get_base_image_from_viewer(viewer):
+    """
+    Return numpy array of the first Image layer (prefer 'Image' or 'AFM normalizado').
+    """
+    for layer in viewer.layers:
+        if layer.__class__.__name__ == "Image" and layer.name in ("Image", "AFM", "AFM normalizado"):
+            return layer.data
+    for layer in viewer.layers:
+        if layer.__class__.__name__ == "Image":
+            return layer.data
+    return None
+
+def sample_heights_from_image(Z, centerline, z_amp_nm=None, order=1):
+    """
+    Subpixel sampling of image Z along centerline (Nx2 array of (y,x)).
+    Returns (heights_px, heights_nm_or_None).
+
+    The AFM image values are often stored as raw height values in meters or as a
+    normalized intensity range. To obtain a physically meaningful height in nm,
+    we first inspect the image data range and then map that range to the supplied
+    Z amplitude from the WSxM metadata.
+    """
+    if Z is None or centerline is None or len(centerline) == 0:
+        return np.array([]), None
+
+    Z2 = np.asarray(Z)
+    if Z2.ndim == 3 and Z2.shape[2] in (3, 4):
+        if Z2.shape[2] == 4:
+            rgb = Z2[..., :3]
+            alpha = Z2[..., 3]
+            gray = np.mean(rgb, axis=2)
+            gray = np.where(alpha > 0, gray, np.nan)
+        else:
+            gray = np.mean(Z2, axis=2)
+        Z2 = gray.astype(float)
+    elif Z2.ndim > 2:
+        Z2 = Z2[..., 0]
+
+    coords = np.asarray(centerline, dtype=float)
+    ys = coords[:,0]
+    xs = coords[:,1]
+    sampled = map_coordinates(Z2, [ys, xs], order=order, mode='nearest')
+
+    if z_amp_nm is not None and z_amp_nm > 0:
+        valid = np.isfinite(sampled)
+        if np.any(valid):
+            values = sampled[valid]
+            abs_max = float(np.nanmax(np.abs(values))) if values.size > 0 else 0.0
+            if abs_max < 1e-6:
+                scaled = sampled * 1e9
+            else:
+                vmin = float(np.nanmin(values))
+                vmax = float(np.nanmax(values))
+                if np.isclose(vmax, vmin):
+                    scaled = np.full_like(sampled, np.nan, dtype=float)
+                    scaled[valid] = z_amp_nm
+                else:
+                    scaled = np.full_like(sampled, np.nan, dtype=float)
+                    scaled[valid] = (values - vmin) / (vmax - vmin) * z_amp_nm
+            return sampled, scaled
+        return sampled, None
+    else:
+        return sampled, None
+
+# -------------------------
+# Diameter measurement (simple, robust fallback)
+# -------------------------
+def measure_diameter(Z, centerline, max_width=40, n_samples=200):
+    """
+    For each point in centerline, sample a profile perpendicular to the local tangent,
+    estimate width as FWHM-like measure using half-maximum threshold.
+    Returns array of diameters in px (NaN where not measurable).
+    This is a simple, robust estimator (not a full Gaussian fit).
+    """
+    if Z is None or centerline is None or len(centerline) == 0:
+        return np.array([])
+
+    pts = np.asarray(centerline, dtype=float)
+    N = len(pts)
+    diameters = np.full(N, np.nan)
+
+    # precompute gradients (tangent) using finite differences
+    if N > 1:
+        tangents = np.zeros_like(pts)
+        tangents[0] = pts[1] - pts[0]
+        tangents[-1] = pts[-1] - pts[-2]
+        for i in range(1, N-1):
+            tangents[i] = pts[i+1] - pts[i-1]
+    else:
+        tangents = np.array([[1.0, 0.0]])
+
+    # sample distances along perpendicular up to max_width/2 each side
+    half = max_width / 2.0
+    # sample positions along profile
+    s = np.linspace(-half, half, n_samples)
+
+    Z2 = np.asarray(Z)
+    if Z2.ndim == 3 and Z2.shape[2] in (3, 4):
+        if Z2.shape[2] == 4:
+            rgb = Z2[..., :3]
+            alpha = Z2[..., 3]
+            gray = np.mean(rgb, axis=2)
+            gray = np.where(alpha > 0, gray, np.nan)
+        else:
+            gray = np.mean(Z2, axis=2)
+        Z2 = gray.astype(float)
+    elif Z2.ndim > 2:
+        Z2 = Z2[..., 0]
+
+    for i in range(N):
+        tx, ty = tangents[i][1], tangents[i][0]  # note: tangent vector (dx, dy) from (y,x)
+        # perpendicular vector (px, py) in (y,x) coords: (-dx, dy)
+        dx = tangents[i][1]
+        dy = tangents[i][0]
+        perp = np.array([-dx, dy], dtype=float)
+        norm = np.hypot(perp[0], perp[1])
+        if norm == 0:
+            continue
+        perp = perp / norm
+        # sample coordinates
+        ys = pts[i,0] + perp[0] * s
+        xs = pts[i,1] + perp[1] * s
+        # sample intensities
+        try:
+            profile = map_coordinates(Z2, [ys, xs], order=1, mode='nearest')
+        except Exception:
+            continue
+        if profile.size == 0:
+            continue
+        # estimate width: find positions where profile >= half max
+        vmax = profile.max()
+        vmin = profile.min()
+        if vmax <= vmin:
+            continue
+        halfv = vmin + 0.5 * (vmax - vmin)
+        mask = profile >= halfv
+        if not np.any(mask):
+            continue
+        # find contiguous region length in s
+        # find first and last True in mask
+        idxs = np.where(mask)[0]
+        width_px = abs(s[idxs[-1]] - s[idxs[0]])
+        diameters[i] = width_px
+    return diameters
+
+
+def compute_segmented_profile(values, centerline, n_segments=8):
+    """
+    Resample a series of values along a centerline into a fixed number of segments.
+    Returns a segment-averaged profile and a normalized position vector.
+    """
+    values = np.asarray(values, dtype=float)
+    pts = np.asarray(centerline, dtype=float)
+    if values.size == 0 or pts.size == 0:
+        return np.full(n_segments, np.nan), np.linspace(0.0, 1.0, n_segments)
+
+    if values.size != len(pts):
+        if values.size > len(pts):
+            values = values[:len(pts)]
+        else:
+            values = np.pad(values, (0, len(pts) - values.size), constant_values=np.nan)
+
+    valid = np.isfinite(values)
+    if not np.any(valid):
+        return np.full(n_segments, np.nan), np.linspace(0.0, 1.0, n_segments)
+
+    pts_valid = pts[valid]
+    vals_valid = values[valid]
+    if pts_valid.shape[0] < 2:
+        return np.full(n_segments, np.nan), np.linspace(0.0, 1.0, n_segments)
+
+    diffs = np.sqrt(np.sum(np.diff(pts_valid, axis=0) ** 2, axis=1))
+    cum = np.zeros(len(pts_valid), dtype=float)
+    if len(diffs) > 0:
+        cum[1:] = np.cumsum(diffs)
+    total = float(cum[-1]) if cum.size > 0 else 0.0
+    if total <= 0:
+        return np.full(n_segments, np.nan), np.linspace(0.0, 1.0, n_segments)
+
+    edges = np.linspace(0.0, total, n_segments + 1)
+    profile = np.full(n_segments, np.nan)
+    for i in range(n_segments):
+        start = edges[i]
+        end = edges[i + 1]
+        mask = (cum >= start) & (cum <= end)
+        vals = vals_valid[mask]
+        if vals.size > 0:
+            profile[i] = float(np.nanmean(vals))
+
+    return profile, np.linspace(0.0, 1.0, n_segments)
+
+
+def compute_segmented_diameter_profile(Z, centerline, max_width=40, n_samples=400, n_segments=8):
+    """
+    Resample the diameter estimate along a polymer into a fixed number of segments.
+    Returns a profile of segment-averaged diameters and a normalized position vector.
+    """
+    diam_px = measure_diameter(Z, centerline, max_width=max_width, n_samples=n_samples)
+    return compute_segmented_profile(diam_px, centerline, n_segments=n_segments)
+
+# -------------------------
+# Skeleton-based detection: longest path per component
+# -------------------------
+def detect_polymers_from_skeleton(mask, min_length_px=50, min_width_px=2, use_point_count=True):
+    """
+    For each connected component in mask:
+      - skeletonize
+      - build graph of skeleton pixels
+      - find approximate longest path (two BFS trick)
+      - remove the used skeleton pixels and repeat, so touching or nearby paths can be detected as separate polymers
+    Returns list of dicts: {'label','mask','centerline','length','mean_width'}
+    """
+    results = []
+    labels = label(mask)
+    props = regionprops(labels)
+    for p in props:
+        mask_i = labels == p.label
+        skel_i = skeletonize(mask_i)
+        if not np.any(skel_i):
+            continue
+
+        remaining = skel_i.astype(bool)
+        for _ in range(10):
+            if not np.any(remaining):
+                break
+
+            G = nx.Graph()
+            ys, xs = np.nonzero(remaining)
+            coords = set(zip(ys, xs))
+            for y, x in coords:
+                G.add_node((y, x))
+                for dy in (-1, 0, 1):
+                    for dx in (-1, 0, 1):
+                        if dy == dx == 0:
+                            continue
+                        nb = (y + dy, x + dx)
+                        if nb in coords:
+                            G.add_edge((y, x), nb)
+
+            if len(G) == 0:
+                break
+
+            start = next(iter(G.nodes))
+            lengths = nx.single_source_shortest_path_length(G, start)
+            far = max(lengths, key=lengths.get)
+            lengths2 = nx.single_source_shortest_path_length(G, far)
+            far2 = max(lengths2, key=lengths2.get)
+
+            try:
+                path_nodes = nx.shortest_path(G, source=far, target=far2)
+            except Exception:
+                path_nodes = list(G.nodes)
+
+            centerline = np.array([(pt[0], pt[1]) for pt in path_nodes], dtype=float)
+
+            if centerline.shape[0] > 1:
+                dists = np.sqrt(np.sum(np.diff(centerline, axis=0) ** 2, axis=1))
+                length_px = float(np.sum(dists))
+            else:
+                length_px = 0.0
+
+            dist = distance_transform_edt(mask_i)
+            coords_int = np.clip(np.round(centerline).astype(int), 0, np.array(mask_i.shape) - 1)
+            sampled = dist[coords_int[:, 0], coords_int[:, 1]]
+            mean_width = 2.0 * float(np.mean(sampled)) if sampled.size > 0 else 0.0
+
+            if use_point_count:
+                pass_condition = (len(path_nodes) >= int(min_length_px))
+            else:
+                pass_condition = (length_px >= float(min_length_px))
+
+            if not pass_condition or mean_width < min_width_px:
+                for node in path_nodes:
+                    remaining[node[0], node[1]] = False
+                if len(path_nodes) <= 1:
+                    break
+                continue
+
+            path_mask = draw_centerline_mask(mask_i.shape, centerline, width=2)
+            results.append({
+                "label": int(p.label),
+                "mask": path_mask,
+                "centerline": centerline,
+                "length": length_px,
+                "mean_width": mean_width
+            })
+
+            for node in path_nodes:
+                remaining[node[0], node[1]] = False
+
+    return results
+
+# -------------------------
+# Cut mask along centerline
+# -------------------------
+def cut_mask_along_centerline(mask, centerline, width=1):
+    mask2 = mask.copy()
+    H, W = mask.shape
+    coords = np.asarray(centerline)
+    if coords.shape[0] < 2:
+        return mask2
+    for k in range(len(coords)-1):
+        y0, x0 = int(round(coords[k][0])), int(round(coords[k][1]))
+        y1, x1 = int(round(coords[k+1][0])), int(round(coords[k+1][1]))
+        rr, cc = skline(y0, x0, y1, x1)
+        rr = np.clip(rr, 0, H-1)
+        cc = np.clip(cc, 0, W-1)
+        for w in range(-width, width+1):
+            rrw = np.clip(rr + w, 0, H-1)
+            ccw = np.clip(cc + w, 0, W-1)
+            mask2[rrw, ccw] = False
+    return mask2
+
+
+def draw_centerline_mask(shape, centerline, width=2):
+    mask = np.zeros(shape, dtype=bool)
+    H, W = shape
+    coords = np.asarray(centerline)
+    if coords.shape[0] < 2:
+        return mask
+    for k in range(len(coords)-1):
+        y0, x0 = int(round(coords[k][0])), int(round(coords[k][1]))
+        y1, x1 = int(round(coords[k+1][0])), int(round(coords[k+1][1]))
+        rr, cc = skline(y0, x0, y1, x1)
+        rr = np.clip(rr, 0, H-1)
+        cc = np.clip(cc, 0, W-1)
+        for w in range(-width, width+1):
+            rrw = np.clip(rr + w, 0, H-1)
+            ccw = np.clip(cc + w, 0, W-1)
+            mask[rrw, ccw] = True
+    return mask
+
+# -------------------------
+# Panel (UI) — English labels, Spanish assistant messages
+# -------------------------
+class SizeOMaticPanel(QtWidgets.QWidget):
+    def __init__(self, viewer):
+        super().__init__()
+        self.viewer = viewer
+
+        layout = QtWidgets.QVBoxLayout()
+
+        # sliders
+        self.min_length_slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+        self.min_length_slider.setMinimum(1)
+        self.min_length_slider.setMaximum(2000)
+        self.min_length_slider.setValue(50)
+        self.min_length_label = QtWidgets.QLabel("Min length (px): 50")
+        self.min_length_slider.valueChanged.connect(
+            lambda v: self.min_length_label.setText(f"Min length (px): {v}")
+        )
+        layout.addWidget(self.min_length_label)
+        layout.addWidget(self.min_length_slider)
+
+        self.min_width_slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+        self.min_width_slider.setMinimum(1)
+        self.min_width_slider.setMaximum(200)
+        self.min_width_slider.setValue(2)
+        self.min_width_label = QtWidgets.QLabel("Min width (px): 2")
+        self.min_width_slider.valueChanged.connect(
+            lambda v: self.min_width_label.setText(f"Min width (px): {v}")
+        )
+        layout.addWidget(self.min_width_label)
+        layout.addWidget(self.min_width_slider)
+
+        self.max_width_slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+        self.max_width_slider.setMinimum(5)
+        self.max_width_slider.setMaximum(200)
+        self.max_width_slider.setValue(40)
+        self.max_width_label = QtWidgets.QLabel("Max width (px): 40")
+        self.max_width_slider.valueChanged.connect(
+            lambda v: self.max_width_label.setText(f"Max width (px): {v}")
+        )
+        layout.addWidget(self.max_width_label)
+        layout.addWidget(self.max_width_slider)
+
+        self.otsu_factor_slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+        self.otsu_factor_slider.setMinimum(20)
+        self.otsu_factor_slider.setMaximum(200)
+        self.otsu_factor_slider.setValue(100)
+        self.otsu_factor_label = QtWidgets.QLabel("Otsu factor (lower = more permissive): 1.00")
+        self.otsu_factor_slider.valueChanged.connect(
+            lambda v: self.otsu_factor_label.setText(f"Otsu factor (lower = more permissive): {v/100.0:.2f}")
+        )
+        layout.addWidget(self.otsu_factor_label)
+        layout.addWidget(self.otsu_factor_slider)
+
+        self.n_segments_slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+        self.n_segments_slider.setMinimum(2)
+        self.n_segments_slider.setMaximum(24)
+        self.n_segments_slider.setValue(8)
+        self.n_segments_label = QtWidgets.QLabel("Sampling segments: 8")
+        self.n_segments_slider.valueChanged.connect(
+            lambda v: self.n_segments_label.setText(f"Sampling segments: {v}")
+        )
+        layout.addWidget(self.n_segments_label)
+        layout.addWidget(self.n_segments_slider)
+
+        # Buttons in requested order (English)
+        self.btn_generate_mask = QtWidgets.QPushButton("Generate mask (m)")
+        self.btn_generate_mask.clicked.connect(self._on_generate_mask)
+        layout.addWidget(self.btn_generate_mask)
+
+        self.detect_btn = QtWidgets.QPushButton("Detect polymers")
+        self.detect_btn.clicked.connect(self._on_detect)
+        layout.addWidget(self.detect_btn)
+
+        self.add_manual_btn = QtWidgets.QPushButton("Draw path / add polymer")
+        self.add_manual_btn.clicked.connect(self._on_add_manual_polymer)
+        layout.addWidget(self.add_manual_btn)
+
+        self.cut_btn = QtWidgets.QPushButton("Cut selected polymers")
+        self.cut_btn.clicked.connect(self._on_cut_selected)
+        layout.addWidget(self.cut_btn)
+
+        self.reset_btn = QtWidgets.QPushButton("Reset mask")
+        self.reset_btn.clicked.connect(self._on_reset_mask)
+        layout.addWidget(self.reset_btn)
+
+        self.join_btn = QtWidgets.QPushButton("Join polymers (selected 2)")
+        self.join_btn.clicked.connect(self._on_join_selected)
+        layout.addWidget(self.join_btn)
+
+        self.stats_btn = QtWidgets.QPushButton("Compute stats & histograms")
+        self.stats_btn.clicked.connect(self._on_stats)
+        layout.addWidget(self.stats_btn)
+
+        self.export_btn = QtWidgets.QPushButton("Export CSV (selected)")
+        self.export_btn.clicked.connect(self._on_export_csv)
+        layout.addWidget(self.export_btn)
+
+        # list of detected polymers with checkboxes for inclusion in stats
+        self.list_widget = QtWidgets.QListWidget()
+        self.list_widget.setSelectionMode(QtWidgets.QAbstractItemView.NoSelection)
+        self.list_widget.setUniformItemSizes(True)
+        layout.addWidget(self.list_widget)
+        self.polymer_checkboxes = []
+
+        self.selection_hint = QtWidgets.QLabel("Use the checkboxes to include/exclude polymers in the histograms.")
+        self.selection_hint.setWordWrap(True)
+        self.selection_hint.setStyleSheet("font-size: 8.5pt; color: #555;")
+        layout.addWidget(self.selection_hint)
+
+        # metadata labels (in English)
+        self.scale_label = QtWidgets.QLabel("XY scale: (not detected)")
+        layout.addWidget(self.scale_label)
+
+        self.zamp_label = QtWidgets.QLabel("Z scale: (not detected)")
+        layout.addWidget(self.zamp_label)
+
+        self.load_meta_btn = QtWidgets.QPushButton("Load WSxM metadata")
+        self.load_meta_btn.clicked.connect(self._on_load_metadata)
+        layout.addWidget(self.load_meta_btn)
+
+        self.load_image_btn = QtWidgets.QPushButton("Load WSxM .stp image")
+        self.load_image_btn.clicked.connect(self._on_load_stp_image)
+        layout.addWidget(self.load_image_btn)
+
+        # internal variables
+        self.detected = []
+        self.nm_per_px = None
+        self.z_amp_nm = None
+        self._mask_snapshot = None
+        self._manual_path_layer = None
+        self._manual_path_counter = 0
+        self._manual_path_waiting_confirmation = False
+
+        self.setLayout(layout)
+
+    def _on_generate_mask(self):
+        factor = self.otsu_factor_slider.value() / 100.0
+        make_mask(self.viewer, otsu_factor=factor)
+        self._capture_mask_snapshot()
+
+    def _capture_mask_snapshot(self):
+        if "Máscara" in self.viewer.layers:
+            self._mask_snapshot = np.array(self.viewer.layers["Máscara"].data, copy=True)
+        else:
+            self._mask_snapshot = None
+
+    def _on_reset_mask(self):
+        if self._mask_snapshot is None:
+            QtWidgets.QMessageBox.information(self, "Size-o-Matic", "No mask snapshot available to reset to.")
+            return
+        try:
+            self.viewer.layers["Máscara"].data = self._mask_snapshot.astype(int)
+        except Exception:
+            self.viewer.add_labels(self._mask_snapshot.astype(int), name="Máscara")
+        skel2 = skeletonize(self._mask_snapshot.astype(bool))
+        if "Skeleton" in self.viewer.layers:
+            self.viewer.layers["Skeleton"].data = skel2.astype(int)
+        else:
+            self.viewer.add_labels(skel2.astype(int), name="Skeleton")
+        QtWidgets.QMessageBox.information(self, "Size-o-Matic", "Mask reset to the previous state.")
+
+    # -------------------------
+    # DETECT POLYMERS
+    # -------------------------
+    def _on_detect(self):
+        if "Máscara" not in self.viewer.layers:
+            QtWidgets.QMessageBox.warning(self, "Size-o-Matic", "Generate the mask first (press m).")
+            return
+
+        mask = self.viewer.layers["Máscara"].data.astype(bool)
+        self._capture_mask_snapshot()
+        min_len = self.min_length_slider.value()
+        min_w = self.min_width_slider.value()
+
+        self.detected = detect_polymers_from_skeleton(mask, min_length_px=min_len, min_width_px=min_w, use_point_count=True)
+
+        # remove previous Poly/Centerline/Label layers safely
+        for layer in list(self.viewer.layers):
+            lname = layer.name
+            if lname.startswith("Poly ") or lname.startswith("Centerline ") or lname.startswith("Label "):
+                try:
+                    self.viewer.layers.remove(lname)
+                except Exception:
+                    pass
+
+        self.list_widget.clear()
+        self.polymer_checkboxes = []
+
+        for i, d in enumerate(self.detected):
+            self._add_polymer_to_ui(d, i)
+
+        QtWidgets.QMessageBox.information(
+            self,
+            "Size-o-Matic",
+            f"{len(self.detected)} polymers detected."
+        )
+
+    def _get_checked_polymer_indices(self):
+        return [i for i, checkbox in enumerate(self.polymer_checkboxes) if checkbox.isChecked()]
+
+    def _add_polymer_to_ui(self, polymer, index):
+        colors = ["#e41a1c", "#377eb8", "#4daf4a", "#984ea3", "#ff7f00", "#ffff33", "#a65628", "#f781bf"]
+        color = colors[index % len(colors)]
+
+        item = QtWidgets.QListWidgetItem()
+        widget = QtWidgets.QWidget()
+        row_layout = QtWidgets.QHBoxLayout(widget)
+        row_layout.setContentsMargins(4, 2, 4, 2)
+
+        checkbox = QtWidgets.QCheckBox(f"Polymer {index} — length={polymer['length']:.1f}px mean_width={polymer['mean_width']:.2f}px")
+        checkbox.setChecked(True)
+        checkbox.setToolTip("Include this polymer in the statistics and histograms")
+        checkbox.setStyleSheet("QCheckBox { font-size: 9pt; }")
+        row_layout.addWidget(checkbox)
+        row_layout.addStretch(1)
+
+        self.polymer_checkboxes.append(checkbox)
+        self.list_widget.addItem(item)
+        self.list_widget.setItemWidget(item, widget)
+
+        layer_name = f"Poly {index}"
+        lbl_layer = self.viewer.add_labels(polymer["mask"].astype(int), name=layer_name)
+        try:
+            lbl_layer.color = color
+        except Exception:
+            try:
+                lbl_layer.color_cycle = [color]
+            except Exception:
+                pass
+
+        self.viewer.add_points(
+            polymer["centerline"],
+            name=f"Centerline {index}",
+            face_color=color,
+            size=4
+        )
+
+        if len(polymer["centerline"]) > 0:
+            self.viewer.add_points(
+                [polymer["centerline"][0]],
+                name=f"Label {index}",
+                face_color=color,
+                size=12,
+                text=f"{index}"
+            )
+
+    def _on_add_manual_polymer(self):
+        if self._manual_path_layer is None or self._manual_path_layer not in self.viewer.layers:
+            self._manual_path_layer = self.viewer.add_shapes(
+                data=[],
+                shape_type='path',
+                name='Manual path',
+                edge_width=3,
+                edge_color='cyan',
+                face_color='transparent',
+            )
+            self._manual_path_layer.events.data.connect(self._on_manual_path_changed)
+
+        self._manual_path_layer.data = []
+        self._manual_path_counter = 0
+        self._manual_path_waiting_confirmation = False
+        self._manual_path_layer.mode = 'add_path'
+        self.viewer.layers.selection.active = self._manual_path_layer
+        QtWidgets.QMessageBox.information(
+            self,
+            "Size-o-Matic",
+            "Draw a path on the image. After you finish, you will be asked whether to keep it as a new polymer."
+        )
+
+    def _on_manual_path_changed(self, event=None):
+        if self._manual_path_layer is None or self._manual_path_layer not in self.viewer.layers:
+            return
+        if getattr(self, '_manual_path_waiting_confirmation', False):
+            return
+        try:
+            data = list(self._manual_path_layer.data)
+        except Exception:
+            return
+        if not data:
+            return
+
+        latest = data[-1]
+        if len(latest) < 2:
+            return
+
+        if getattr(self, '_manual_path_counter', 0) >= len(data):
+            return
+        self._manual_path_counter = len(data)
+
+        centerline = np.asarray(latest, dtype=float)
+        if "Máscara" in self.viewer.layers:
+            mask_shape = self.viewer.layers["Máscara"].data.shape
+        else:
+            mask_shape = self.viewer.layers[0].data.shape if len(self.viewer.layers) > 0 else (1, 1)
+
+        mask = draw_centerline_mask(mask_shape, centerline, width=2)
+        if centerline.shape[0] > 1:
+            dists = np.sqrt(np.sum(np.diff(centerline, axis=0) ** 2, axis=1))
+            length_px = float(np.sum(dists))
+        else:
+            length_px = 0.0
+
+        self._manual_path_waiting_confirmation = True
+        reply = QtWidgets.QMessageBox.question(
+            self,
+            "Add polymer?",
+            "Do you want to keep this drawn path as a new polymer?",
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+        )
+        self._manual_path_waiting_confirmation = False
+
+        if reply != QtWidgets.QMessageBox.Yes:
+            self._manual_path_layer.data = []
+            self._manual_path_counter = 0
+            return
+
+        polymer = {
+            "label": len(self.detected),
+            "mask": mask,
+            "centerline": centerline,
+            "length": length_px,
+            "mean_width": 2.0,
+        }
+        self.detected.append(polymer)
+        self._add_polymer_to_ui(polymer, len(self.detected) - 1)
+        self._manual_path_layer.data = []
+        self._manual_path_counter = 0
+        QtWidgets.QMessageBox.information(self, "Size-o-Matic", "Manual path converted into a new polymer.")
+
+    # -------------------------
+    # CUT selected polymer (uses centerline)
+    # -------------------------
+    def _on_cut_selected(self):
+        selected = self._get_checked_polymer_indices()
+        if not selected:
+            QtWidgets.QMessageBox.warning(self, "Size-o-Matic", "Select one or more polymers to cut.")
+            return
+
+        self._capture_mask_snapshot()
+        mask = self.viewer.layers["Máscara"].data.astype(bool)
+        mask2 = mask.copy()
+        for idx in selected:
+            if idx >= len(self.detected):
+                continue
+            centerline = self.detected[idx]["centerline"]
+            if centerline is None or len(centerline) < 2:
+                continue
+            mask2 = cut_mask_along_centerline(mask2, centerline, width=2)
+
+        try:
+            self.viewer.layers["Máscara"].data = mask2.astype(int)
+        except Exception:
+            self.viewer.add_labels(mask2.astype(int), name="Máscara")
+        skel2 = skeletonize(mask2)
+        if "Skeleton" in self.viewer.layers:
+            self.viewer.layers["Skeleton"].data = skel2.astype(int)
+        else:
+            self.viewer.add_labels(skel2.astype(int), name="Skeleton")
+
+        QtWidgets.QMessageBox.information(self, "Size-o-Matic", "Mask cut along the selected centerlines. Re-run detection if needed.")
+
+    # -------------------------
+    # JOIN two selected polymers by closest endpoints
+    # -------------------------
+    def _on_join_selected(self):
+        selected = self._get_checked_polymer_indices()
+        if not selected or len(selected) < 2:
+            QtWidgets.QMessageBox.warning(self, "Size-o-Matic", "Select two polymers to join.")
+            return
+
+        idx1 = selected[0]
+        idx2 = selected[1]
+        if idx1 >= len(self.detected) or idx2 >= len(self.detected):
+            QtWidgets.QMessageBox.warning(self, "Size-o-Matic", "Invalid selection indices.")
+            return
+
+        c1 = self.detected[idx1]["centerline"]
+        c2 = self.detected[idx2]["centerline"]
+        if c1 is None or c2 is None or len(c1) < 1 or len(c2) < 1:
+            QtWidgets.QMessageBox.warning(self, "Size-o-Matic", "One of the selected centerlines is empty.")
+            return
+
+        endpoints1 = [tuple(c1[0]), tuple(c1[-1])]
+        endpoints2 = [tuple(c2[0]), tuple(c2[-1])]
+
+        dmin = np.inf
+        best_pair = None
+        for p in endpoints1:
+            for q in endpoints2:
+                d = (p[0]-q[0])**2 + (p[1]-q[1])**2
+                if d < dmin:
+                    dmin = d
+                    best_pair = (p, q)
+
+        if best_pair is None:
+            QtWidgets.QMessageBox.warning(self, "Size-o-Matic", "Could not find endpoints to join.")
+            return
+
+        p, q = best_pair
+        self._capture_mask_snapshot()
+        mask = self.viewer.layers["Máscara"].data.astype(bool)
+        H, W = mask.shape
+        rr, cc = skline(int(round(p[0])), int(round(p[1])), int(round(q[0])), int(round(q[1])))
+        rr = np.clip(rr, 0, H-1); cc = np.clip(cc, 0, W-1)
+        mask2 = mask.copy()
+        mask2[rr, cc] = True
+        mask2 = binary_closing(mask2, disk(2))
+
+        try:
+            self.viewer.layers["Máscara"].data = mask2.astype(int)
+        except Exception:
+            self.viewer.add_labels(mask2.astype(int), name="Máscara")
+        skel2 = skeletonize(mask2)
+        if "Skeleton" in self.viewer.layers:
+            self.viewer.layers["Skeleton"].data = skel2.astype(int)
+        else:
+            self.viewer.add_labels(skel2.astype(int), name="Skeleton")
+
+        QtWidgets.QMessageBox.information(self, "Size-o-Matic", "Polymers joined on mask. Re-run detection to update list.")
+
+    # -------------------------
+    # STATS & HISTOGRAMS (uses image base)
+    # -------------------------
+    def _on_stats(self):
+        selected = self._get_checked_polymer_indices()
+        if not selected:
+            QtWidgets.QMessageBox.warning(self, "Size-o-Matic", "Select one or more polymers to include in the histograms.")
+            return
+
+        Z = get_base_image_from_viewer(self.viewer)
+        if Z is None:
+            QtWidgets.QMessageBox.warning(self, "Size-o-Matic", "No Image layer found to sample heights.")
+            return
+
+        polymer_stats = []
+        colors = ["#e41a1c", "#377eb8", "#4daf4a", "#984ea3", "#ff7f00", "#ffff33", "#a65628", "#f781bf"]
+        n_segments = max(2, int(self.n_segments_slider.value()))
+        height_unit = "nm" if (self_nm is not None and self.z_amp_nm > 0) else "arb. units"
+        diam_unit = "nm" if (self.nm_per_px is not None and self.nm_per_px > 0) else "px"
+        length_unit = "nm" if (self.nm_per_px is not None and self.nm_per_px > 0) else "px"
+
+        for idx in selected:
+            if idx >= len(self.detected):
+                continue
+            d = self.detected[idx]
+            centerline = d.get("centerline", None)
+            if centerline is None or len(centerline) < 2:
+                continue
+
+            length_px = d.get("length", None)
+            if length_px is None:
+                pts = np.array(centerline, dtype=float)
+                if pts.shape[0] > 1:
+                    ordered = [tuple(pts[0])]
+                    pts_list = [tuple(p) for p in pts[1:]]
+                    while pts_list:
+                        last = ordered[-1]
+                        dists = [((last[0]-q[0])**2 + (last[1]-q[1])**2, q) for q in pts_list]
+                        dists.sort(key=lambda x: x[0])
+                        nearest = dists[0][1]
+                        ordered.append(nearest)
+                        pts_list.remove(nearest)
+                    ordered = np.array(ordered, dtype=float)
+                    segs = np.sqrt(np.sum(np.diff(ordered, axis=0)**2, axis=1))
+                    length_px = float(np.sum(segs))
+                else:
+                    length_px = 0.0
+
+            try:
+                diam_px = measure_diameter(Z, centerline, max_width=self.max_width_slider.value(), n_samples=400)
+            except Exception:
+                diam_px = np.full(len(centerline), np.nan)
+                if "mean_width" in d:
+                    diam_px[:] = d["mean_width"]
+
+            heights_px, heights_nm = sample_heights_from_image(Z, centerline, z_amp_nm=self.z_amp_nm)
+            if heights_nm is not None:
+                height_values = np.asarray(heights_nm, dtype=float)
+            else:
+                height_values = np.asarray(heights_px, dtype=float)
+
+            if self.nm_per_px is not None and self.nm_per_px > 0:
+                diam_profile_vals = np.asarray(diam_px, dtype=float) * self.nm_per_px if np.asarray(diam_px).size > 0 else np.array([])
+                mean_diam_nm = float(np.nanmean(diam_profile_vals[np.isfinite(diam_profile_vals)])) if np.asarray(diam_profile_vals).size > 0 else np.nan
+                length_nm = length_px * self.nm_per_px if np.isfinite(length_px) else np.nan
+                diameter_samples = diam_profile_vals[np.isfinite(diam_profile_vals)]
+            else:
+                diam_profile_vals = np.asarray(diam_px, dtype=float)
+                mean_diam_nm = float(np.nanmean(diam_profile_vals[np.isfinite(diam_profile_vals)])) if np.asarray(diam_profile_vals).size > 0 else np.nan
+                length_nm = length_px if np.isfinite(length_px) else np.nan
+                diameter_samples = diam_profile_vals[np.isfinite(diam_profile_vals)]
+
+            diameter_profile, _ = compute_segmented_profile(diam_profile_vals, centerline, n_segments=n_segments)
+            height_profile, _ = compute_segmented_profile(height_values, centerline, n_segments=n_segments)
+            valid_heights = height_profile[np.isfinite(height_profile)]
+            valid_diameters = diameter_profile[np.isfinite(diameter_profile)]
+            mean_height = float(np.nanmean(valid_heights)) if valid_heights.size > 0 else np.nan
+
+            polymer_stats.append({
+                "index": idx,
+                "label": f"Polymer {idx}",
+                "color": colors[idx % len(colors)],
+                "height": mean_height,
+                "diameter": mean_diam_nm,
+                "length": length_nm,
+                "height_samples": valid_heights,
+                "diameter_samples": valid_diameters,
+                "delta": float(diameter_profile[-1] - diameter_profile[0]) if diameter_profile.size > 1 and np.isfinite(diameter_profile[0]) and np.isfinite(diameter_profile[-1]) else np.nan,
+            })
+
+        if not polymer_stats:
+            QtWidgets.QMessageBox.information(self, "Size-o-Matic", "No usable polymer statistics could be computed.")
+            return
+
+        def summarize(values):
+            vals = np.asarray(values, dtype=float)
+            vals = vals[np.isfinite(vals)]
+            if vals.size == 0:
+                return {"n": 0, "mean": None, "median": None, "std": None}
+            return {"n": int(vals.size), "mean": float(np.mean(vals)), "median": float(np.median(vals)), "std": float(np.std(vals))}
+
+        height_values = [s["height"] for s in polymer_stats]
+        diam_values = [s["diameter"] for s in polymer_stats]
+        length_values = [s["length"] for s in polymer_stats]
+
+        stats_height = summarize(height_values)
+        stats_diam = summarize(diam_values)
+        stats_length = summarize(length_values)
+
+        plt.close('all')
+        fig, axes = plt.subplots(2, 2, figsize=(14, 8), constrained_layout=True)
+
+        def plot_overlaid_hist(ax, samples_by_polymer, labels, colors, metric_name, unit):
+            valid_series = []
+            for values in samples_by_polymer:
+                vals = np.asarray(values, dtype=float)
+                vals = vals[np.isfinite(vals)]
+                if vals.size > 0:
+                    valid_series.append(vals)
+
+            if not valid_series:
+                ax.text(0.5, 0.5, "No valid values", ha='center', va='center')
+                ax.set_axis_off()
+                return
+
+            all_vals = np.concatenate(valid_series)
+            vmin = float(np.nanmin(all_vals))
+            vmax = float(np.nanmax(all_vals))
+            if np.isclose(vmin, vmax):
+                vmin -= 0.5
+                vmax += 0.5
+            bins = np.linspace(vmin, vmax, 12)
+            if len(bins) < 2:
+                bins = np.linspace(vmin - 0.5, vmax + 0.5, 12)
+
+            for vals, label, color in zip(valid_series, labels, colors):
+                ax.hist(vals, bins=bins, alpha=0.55, color=color, edgecolor="black", label=label)
+
+            ax.set_xlabel(f"{metric_name} ({unit})")
+            ax.set_ylabel("Count")
+            ax.set_title(f"{metric_name} distribution by polymer")
+            ax.grid(alpha=0.25)
+            if len(valid_series) > 1:
+                ax.legend(fontsize=7, loc='upper right')
+
+        def plot_pooled_hist(ax, samples_by_polymer, metric_name, unit):
+            valid_series = []
+            for values in samples_by_polymer:
+                vals = np.asarray(values, dtype=float)
+                vals = vals[np.isfinite(vals)]
+                if vals.size > 0:
+                    valid_series.append(vals)
+
+            if not valid_series:
+                ax.text(0.5, 0.5, "No valid values", ha='center', va='center')
+                ax.set_axis_off()
+                return
+
+            pooled = np.concatenate(valid_series)
+            vmin = float(np.nanmin(pooled))
+            vmax = float(np.nanmax(pooled))
+            if np.isclose(vmin, vmax):
+                vmin -= 0.5
+                vmax += 0.5
+            bins = np.linspace(vmin, vmax, 12)
+            if len(bins) < 2:
+                bins = np.linspace(vmin - 0.5, vmax + 0.5, 12)
+
+            ax.hist(pooled, bins=bins, alpha=0.75, color="#1f77b4", edgecolor="black")
+            ax.set_xlabel(f"{metric_name} ({unit})")
+            ax.set_ylabel("Count")
+            ax.set_title(f"Pooled {metric_name} distribution")
+            ax.grid(alpha=0.25)
+
+        plot_overlaid_hist(axes[0, 0], [s["diameter_samples"] for s in polymer_stats], [s["label"] for s in polymer_stats], [s["color"] for s in polymer_stats], "Diameter", diam_unit)
+        plot_overlaid_hist(axes[0, 1], [s["height_samples"] for s in polymer_stats], [s["label"] for s in polymer_stats], [s["color"] for s in polymer_stats], "Height", height_unit)
+        plot_pooled_hist(axes[1, 0], [s["diameter_samples"] for s in polymer_stats], "Diameter", diam_unit)
+        plot_pooled_hist(axes[1, 1], [s["height_samples"] for s in polymer_stats], "Height", height_unit)
+
+        plt.show()
+
+        print("=== Size-o-Matic: Summary stats ===")
+        print("Diameter:", stats_diam)
+        print("Height:", stats_height)
+        print("Length:", stats_length)
+        print("Diameter deltas along polymer:")
+        for stat in polymer_stats:
+            print(f"  {stat['label']}: delta={stat['delta']:.3f} {diam_unit}")
+
+    # -------------------------
+    # EXPORT CSV
+    # -------------------------
+    def _on_export_csv(self):
+        dlg = QtWidgets.QFileDialog(self)
+        dlg.setAcceptMode(QtWidgets.QFileDialog.AcceptSave)
+        dlg.setNameFilter("CSV files (*.csv)")
+        if dlg.exec_():
+            files = dlg.selectedFiles()
+            if not files:
+                return
+            out_path = files[0]
+        else:
+            return
+
+        selected_polys = [
+            poly for poly, checkbox in zip(self.detected, self.polymer_checkboxes)
+            if checkbox.isChecked()
+        ]
+
+        if not selected_polys:
+            show_warning("No polymers selected.")
+            return
+
+        import csv
+        with open(out_path, "w", newline="") as fh:
+            fieldnames = [
+                "polymer_index",
+                "length_px",
+                "mean_width_px",
+                "nm_per_px",
+                "z_amp_nm",
+                "n_cols",
+                "n_rows",
+                "physical_size_nm_x",
+                "physical_size_nm_y",
+                "document_title",
+                "image_processes",
+            ]
+            writer = csv.DictWriter(fh, fieldnames=fieldnames)
+            writer.writeheader()
+
+            for i, poly in enumerate(selected_polys):
+                row = {
+                    "polymer_index": i + 1,
+                    "length_px": poly["length"],
+                    "mean_width_px": poly["mean_width"],
+                    "nm_per_px": self.nm_per_px,
+                    "z_amp_nm": self.z_amp_nm,
+                    "n_cols": self.n_cols,
+                    "n_rows": self.n_rows,
+                    "physical_size_nm_x": self.n_cols * self.nm_per_px if self.nm_per_px else None,
+                    "physical_size_nm_y": self.n_rows * self.nm_per_px if self.nm_per_px else None,
+                    "document_title": self.doc_title,
+                    "image_processes": self.image_processes,
+                }
+                writer.writerow(row)
+
+        show_info(f"CSV exported: {out_path}")
+
+
+    # -------------------------
+    # Load metadata
+    # -------------------------
+    def _pick_wsxm_image_path(self):
+        options = QtWidgets.QFileDialog.Options()
+        filepath, _ = QtWidgets.QFileDialog.getOpenFileName(
+            None,
+            "Select WSxM .stp image",
+            os.getcwd(),
+            "WSxM images (*.stp *.tif *.tiff *.ome.tif *.ome.tiff);;All files (*)",
+            options=options,
+        )
+        return filepath or ""
+
+    def _on_load_stp_image(self):
+        filepath = self._pick_wsxm_image_path()
+        if not filepath:
+            return
+        try:
+            arr, meta, source = load_wsxm_image(filepath)
+        except Exception as exc:
+            QtWidgets.QMessageBox.warning(self, "Size-o-Matic", f"Could not open image: {exc}")
+            return
+
+        if source == "text":
+            QtWidgets.QMessageBox.information(self, "Size-o-Matic", "The file looks like a text/metadata container rather than a readable image. The metadata preview is available in the console.")
+            print("[Size-o-Matic] STP metadata preview:")
+            print(meta.get("text_preview", ""))
+            return
+
+        if arr is None:
+            QtWidgets.QMessageBox.warning(self, "Size-o-Matic", "No image array returned from the loader.")
+            return
+
+        try:
+            self.viewer.add_image(arr, name=os.path.basename(filepath))
+        except Exception as exc:
+            QtWidgets.QMessageBox.warning(self, "Size-o-Matic", f"Failed to display image: {exc}")
+            return
+
+        try:
+            parsed_meta = parse_wsxm_metadata(filepath)
+            if parsed_meta.get("nm_per_px") is not None:
+                self.nm_per_px = float(parsed_meta["nm_per_px"])
+                self.scale_label.setText(f"XY scale: {self.nm_per_px:.3f} nm/px")
+            if parsed_meta.get("z_amp_nm") is not None:
+                self.z_amp_nm = float(parsed_meta["z_amp_nm"])
+                self.zamp_label.setText(f"Z scale: {self.z_amp_nm:.3f} nm")
+        except Exception:
+            pass
+
+        try:
+            if self.viewer.layers:
+                self.viewer.layers.selection.active = self.viewer.layers[os.path.basename(filepath)]
+        except Exception:
+            pass
+
+    def _on_load_metadata(self):
+        filepath, _ = QtWidgets.QFileDialog.getOpenFileName(
+            self, "Select WSxM file", "", "WSxM files (*.txt *.stp *.dat);;All files (*)"
+        )
+        if not filepath:
+            return
+
+        meta = parse_wsxm_metadata(filepath)
+
+        if meta["nm_per_px"] is not None:
+            self.nm_per_px = meta["nm_per_px"]
+            self.scale_label.setText(f"XY scale: {self.nm_per_px:.3f} nm/px")
+
+        if meta["z_amp_nm"] is not None:
+            self.z_amp_nm = meta["z_amp_nm"]
+            self.zamp_label.setText(f"Z scale: {self.z_amp_nm:.3f} nm")
+
+        details = []
+        if meta.get("x_amp_nm") is not None:
+            details.append(f"X Amplitude: {meta['x_amp_nm']:.6g} nm")
+        if meta.get("y_amp_nm") is not None:
+            details.append(f"Y Amplitude: {meta['y_amp_nm']:.6g} nm")
+        if meta.get("z_amp_nm") is not None:
+            details.append(f"Z Amplitude: {meta['z_amp_nm']:.6g} nm")
+
+        message = "Metadata loaded successfully."
+        if details:
+            message = "Metadata loaded successfully.\n" + "\n".join(details)
+
+        QtWidgets.QMessageBox.information(self, "WSxM metadata", message)
+
+# -------------------------
+# Napari plugin bootstrap
+# -------------------------
+def add_sizeomatic_panel(viewer):
+    panel = SizeOMaticPanel(viewer)
+    viewer.window.add_dock_widget(panel, area='right', name='Size-o-Matic Controls')
+    # store reference for convenience
+    viewer.window._sizeomatic_panel = panel
+    print("[Size-o-Matic] Panel added.")
+
+# -------------------------
+# Run as script
+# -------------------------
+def main():
+    viewer = napari.Viewer(title="Size‑o‑Matic — AFM Polymer Analyzer")
+    add_sizeomatic_panel(viewer)
+    napari.run()
+
+if __name__ == "__main__":
+    main()

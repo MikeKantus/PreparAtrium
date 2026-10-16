@@ -477,8 +477,43 @@ class KymoManager:
         self.controller.apply_smoothing()
         self.fig.canvas.draw_idle()
 
-    def export_lines(self, event=None):
-        pass
+    def export_lines(self, event):
+        base = os.path.dirname(self.controller.path) if self.controller.path else "."
+
+        # Export normal slopes
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        out_path = os.path.join(base, f"kymo_slopes_{timestamp}.csv")
+
+        print(f"Exporting slopes to: {out_path}")
+        self.ax_controls.text(0.5, 0.02, "Saved successfully", ha='center', color='green', fontsize=10)
+        self.fig.canvas.draw_idle()
+
+        with open(out_path, "w", newline="") as f:
+            w = csv.writer(f, delimiter='\t')
+            w.writerow(["id", "type", "phase", "slope", "intercept", "r",
+                        "t0", "t1", "x0", "x1", "kymo"])
+            for e in self.lines:
+                w.writerow([
+                    e["id"], e["tipo"], e["phase"], e["slope"], e["intercept"], e["r"],
+                    e["t0"], e["t1"], e["x0"], e["x1"], e["kymo"]
+                ])
+        # Export saved slopes
+        if self.pinned_values:
+            out_path2 = os.path.join(base, f"saved_slopes_{timestamp}.csv")
+            print(f"Exporting saved slopes to: {out_path2}")
+            self.ax_controls.text(0.5, 0.02, "Saved successfully", ha='center', color='green', fontsize=10)
+            self.fig.canvas.draw_idle()
+
+            with open(out_path2, "w", newline="") as f:
+                w = csv.writer(f, delimiter=';')
+                w.writerow(["id", "type", "phase", "slope", "intercept", "r",
+                            "t0", "t1", "x0", "x1", "kymo"])
+                for e in self.pinned_values:
+                    w.writerow([
+                        e["id"], e["tipo"], e["phase"], e["slope"], e["intercept"], e["r"],
+                        e["t0"], e["t1"], e["x0"], e["x1"], e["kymo"]
+                    ])
+
 
     def refresh_plots(self):
         if self.controller.kymo_roi is not None:
@@ -534,4 +569,29 @@ class KymoManager:
         self.fig.canvas.draw_idle()
 
     def on_pick(self, event):
-        pass
+        artist = event.artist
+        gid = None
+        if hasattr(artist, "get_gid"):
+            gid = artist.get_gid()
+        if gid is None:
+            return
+
+        if gid.startswith("del_"):
+            line_id = int(gid.split("_")[1])
+            self.delete_line(line_id)
+        elif gid.startswith("pin_"):
+            line_id = int(gid.split("_")[1])
+            self.pin_values(line_id)
+
+    def update_boxplot(self):
+        self.ax_boxplot.clear()
+        self.ax_boxplot.set_title("Slope distribution", fontsize=10)
+
+        if len(self.pinned_values) > 0:
+            slopes = [e["slope"] for e in self.pinned_values]
+            self.ax_boxplot.boxplot(slopes, vert=False)
+        else:
+            self.ax_boxplot.text(0.5, 0.5, "No data", ha='center', va='center')
+
+        self.ax_boxplot.set_yticks([])
+        self.ax_boxplot.figure.canvas.draw_idle()

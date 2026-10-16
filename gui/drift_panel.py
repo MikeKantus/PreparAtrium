@@ -22,6 +22,7 @@ from scipy.ndimage import shift as nd_shift
 
 from core.ui_utils import frame_to_qimage_safe
 from core.video_annotations import annotate_frame
+from gui.styles.app_theme import section_title
 from core.drift_tools import (
     sample_mask_otsu,
     clean_mask,
@@ -146,7 +147,8 @@ class DriftWindow(QWidget):
         self.ecc_masks = None
 
         self.setWindowTitle("PreparAtrium – Drift and ECC Alignment")
-        self.setFixedSize(1536, 1024)
+        self.setMinimumSize(1100, 700)
+        self.resize(1536, 1024)
 
         # ============================================================
         #                   CREATE ALL WIDGETS
@@ -172,6 +174,7 @@ class DriftWindow(QWidget):
         self.btn_discard_preview = QPushButton("Discard preview")
         self.btn_save_fine_ecc = QPushButton("Save aligned Fine ECC video")
         self.btn_open_kymo = QPushButton("Open Kymograph Panel")
+        self.btn_open_movitrack = QPushButton("Go to MoviTrack")
         self.checkbox_overlay = QCheckBox("Overlay timestamp (s)")
         self.checkbox_overlay_frame = QCheckBox("Overlay frame #")
         self.combo_overlay_text_size = QComboBox()
@@ -233,8 +236,8 @@ class DriftWindow(QWidget):
         grid.setContentsMargins(8, 8, 8, 8)
         # Keep the right-side viewers at 60% of the width and reserve 30%
         # of the height for the processing controls.
-        grid.setColumnStretch(0, 1)
-        grid.setColumnStretch(1, 4)
+        grid.setColumnStretch(0, 3)
+        grid.setColumnStretch(1, 3)
         grid.setRowStretch(0, 1)
         grid.setRowStretch(1, 1)
 
@@ -259,13 +262,12 @@ class DriftWindow(QWidget):
                     w.setFixedHeight(18)
                 else:
                     w.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
-                controls_row.addWidget(w)
-            controls_row.addStretch()
+                controls_row.addWidget(w, 1 if isinstance(w, QSlider) else 0)
             v.addLayout(controls_row)
             return container
 
         # A1 — ORIGINAL VIDEO PANEL
-        title_A1 = QLabel("Original")
+        title_A1 = section_title("Original")
         title_A1.setAlignment(Qt.AlignCenter)
         panel_A1 = _make_panel(title_A1, self.label_original,
                             [self.btn_load, self.slider_original])
@@ -274,9 +276,9 @@ class DriftWindow(QWidget):
         trim_row = QHBoxLayout()
         trim_row.setSpacing(6)
         trim_row.addWidget(QLabel("Start"))
-        trim_row.addWidget(self.trim_start)
+        trim_row.addWidget(self.trim_start, 1)
         trim_row.addWidget(QLabel("End"))
-        trim_row.addWidget(self.trim_end)
+        trim_row.addWidget(self.trim_end, 1)
         trim_row.addWidget(self.btn_trim)
         trim_row.addWidget(self.btn_restore)
         # append trim_row to panel_A1 layout
@@ -285,20 +287,20 @@ class DriftWindow(QWidget):
         grid.addWidget(panel_A1, 0, 0)
 
         # B1 — CURRENT STACK
-        title_B1 = QLabel("Current stack")
+        title_B1 = section_title("Current stack")
         title_B1.setAlignment(Qt.AlignCenter)
         panel_B1 = _make_panel(title_B1, self.label_current, [self.slider_current])
         grid.addWidget(panel_B1, 0, 1)
 
         # C1 — PROCESSING CONTROLS
-        title_C1 = QLabel("Processing controls")
+        title_C1 = section_title("Processing controls")
         title_C1.setAlignment(Qt.AlignCenter)
         processing_buttons = [
             self.btn_align_initial_ecc, self.btn_align_initial_ecc_seq,
             self.btn_align_tm, self.btn_align_tm_seq, self.btn_drift_plot,
             self.btn_align_fine_ecc, self.btn_accept_preview,
             self.btn_discard_preview, self.btn_save_fine_ecc,
-            self.btn_open_kymo,
+            self.btn_open_kymo, self.btn_open_movitrack,
         ]
         panel_C1 = QWidget()
         controls_layout = QVBoxLayout(panel_C1)
@@ -328,7 +330,7 @@ class DriftWindow(QWidget):
         grid.addWidget(panel_C1, 1, 0)
 
         # A2 — PROCESSED STACK
-        title_A2 = QLabel("Processed stack preview")
+        title_A2 = section_title("Processed stack preview")
         title_A2.setAlignment(Qt.AlignCenter)
         panel_A2 = _make_panel(title_A2, self.label_processed, [self.slider_processed])
         grid.addWidget(panel_A2, 1, 1)
@@ -378,6 +380,7 @@ class DriftWindow(QWidget):
         self.btn_discard_preview.clicked.connect(self.discard_preview)
         self.btn_save_fine_ecc.clicked.connect(self.save_fine_aligned_video)
         self.btn_open_kymo.clicked.connect(self.open_kymo_panel)
+        self.btn_open_movitrack.clicked.connect(self.open_movitrack)
         for control in (self.checkbox_overlay, self.checkbox_overlay_frame, self.checkbox_scale_bar):
             control.toggled.connect(self._refresh_annotation_previews)
         self.combo_overlay_text_size.currentTextChanged.connect(self._refresh_annotation_previews)
@@ -446,6 +449,15 @@ class DriftWindow(QWidget):
         self.kymo_window = KymoPanel(stack=self.current_stack, meta=self.meta)
         self.kymo_window.show()
 
+
+    def open_movitrack(self):
+        if self.current_stack is None:
+            self.status_label.setText("No current stack available")
+            return
+
+        from gui.movitrack_window import MoviTrackWindow
+        self.movitrack_window = MoviTrackWindow(stack=self.current_stack, meta=self.meta)
+        self.movitrack_window.show()
 
     def load_video(self):
         path = QFileDialog.getOpenFileName(
@@ -1239,8 +1251,7 @@ class DriftWindow(QWidget):
         video_path = Path(path).with_suffix(".avi")
         metadata_path = video_path.with_suffix(".json")
         fps = float((self.meta or {}).get("fps") or (self.meta or {}).get("frame_rate") or 20.0)
-        height = int(frames_uint8.shape[1])
-        width = int(frames_uint8.shape[2])
+        height, width = self._annotate_frame(frames_uint8[0], 0).shape[:2]
         writer = cv2.VideoWriter(
             str(video_path), cv2.VideoWriter_fourcc(*"MJPG"), fps, (width, height), True
         )

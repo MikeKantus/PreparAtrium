@@ -3,6 +3,8 @@ import cv2
 
 
 TEXT_SCALES = {"Small": 0.45, "Medium": 0.7, "Large": 1.0}
+# Header band height as a fraction of the image height, per text size.
+BAND_FRACTIONS = {"Small": 0.05, "Medium": 0.07, "Large": 0.10}
 TEXT_COLORS = {
     "White": (255, 255, 255),
     "Black": (0, 0, 0),
@@ -58,11 +60,11 @@ def annotate_frame(frame, index, metadata=None, *, show_timestamp=False,
     height, width = image.shape
     margin = max(8, int(round(min(height, width) * 0.025)))
 
-    # Calibrate Hershey font scale so timestamp/frame glyphs are 1/10 of canvas height.
-    target_text_height = max(1, int(round(height / 10)))
+    # Timestamp and frame labels go in a header band above the video, not over it.
     _, reference_height = cv2.getTextSize("Hg", font, 1.0, 1)[0]
-    overlay_text_scale = target_text_height / max(1, reference_height)
-    overlay_text_thickness = max(1, int(round(overlay_text_scale * 2)))
+    band_height = max(14, int(round(height * BAND_FRACTIONS.get(text_size, BAND_FRACTIONS["Medium"]))))
+    overlay_text_scale = 0.6 * band_height / max(1, reference_height)
+    overlay_text_thickness = max(1, int(round(overlay_text_scale * 1.5)))
     scale_bar_thickness = max(1, int(round(scale_bar_text_scale * 2)))
 
     labels = []
@@ -74,13 +76,6 @@ def annotate_frame(frame, index, metadata=None, *, show_timestamp=False,
             pass
     if show_frame_number:
         labels.append(f"Frame {index}")
-
-    y = margin
-    for label in labels:
-        (_, text_height), baseline = cv2.getTextSize(label, font, overlay_text_scale, overlay_text_thickness)
-        y += text_height
-        cv2.putText(bgr, label, (margin, y), font, overlay_text_scale, color, overlay_text_thickness, cv2.LINE_AA)
-        y += baseline + margin // 2
 
     if show_scale_bar:
         bar_width = max(1, width // 5)
@@ -102,5 +97,16 @@ def annotate_frame(frame, index, metadata=None, *, show_timestamp=False,
                 font, scale_bar_text_scale, scale_color, scale_bar_thickness, cv2.LINE_AA)
         except (KeyError, TypeError, ValueError):
             pass
+
+    if labels:
+        band_color = (235, 235, 235) if text_color == "Black" else (24, 24, 24)
+        band = np.full((band_height, width, 3), band_color, dtype=np.uint8)
+        x = margin
+        for label in labels:
+            (text_width, text_height), _ = cv2.getTextSize(label, font, overlay_text_scale, overlay_text_thickness)
+            cv2.putText(band, label, (x, (band_height + text_height) // 2), font, overlay_text_scale,
+                        color, overlay_text_thickness, cv2.LINE_AA)
+            x += text_width + 2 * margin
+        bgr = np.vstack([band, bgr])
 
     return bgr

@@ -728,6 +728,8 @@ class MainWindow(QWidget):
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
+    from gui.styles.app_theme import apply_theme
+    apply_theme(app)
     win = MainWindow()
     win.show()
     sys.exit(app.exec())

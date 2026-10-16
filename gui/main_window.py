@@ -119,6 +119,7 @@ class MainWindow(QMainWindow):
         # ============================================================
 
         container = QWidget()
+        container.setObjectName("veil")
         container_layout = QVBoxLayout(container)
 
         container_layout.addWidget(self.splitter_main, stretch=8)
@@ -172,17 +173,10 @@ class MainWindow(QMainWindow):
 
 
         self.setStyleSheet(self.styleSheet() + """
-            QLabel, QPushButton {
+            QWidget#veil { background-color: rgba(18, 19, 24, 190); }
+            QLabel {
                 color: white;
                 font-weight: bold;
-                font-size: 14px;
-            }
-
-            QPushButton {
-                background-color: rgba(40,40,40,180);
-                border: 1px solid rgba(255,255,255,120);
-                padding: 6px;
-                border-radius: 6px;
             }
         """)
 

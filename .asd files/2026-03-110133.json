@@ -39,5 +39,9 @@
   "z_piezo_extension": 21.969999313354492,
   "z_piezo_gain": 2.0,
   "user_name": "Anonymous",
-  "comment_without_null": "N added at "
+  "comment_without_null": "N added at ",
+  "x_range_nm": 139.0,
+  "y_range_nm": 139.0,
+  "pixel_size_nm": 1.7375,
+  "real_fps": 5.0
 }
