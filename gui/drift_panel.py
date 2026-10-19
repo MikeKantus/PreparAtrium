@@ -227,74 +227,47 @@ class DriftWindow(QWidget):
         self.slider_initial_ecc = self.slider_processed
         self.slider_drift = self.slider_processed
         self.slider_fine_ecc = self.slider_processed
+        # ============================================================
+        #                   BUILD NEW 2x1 GRID LAYOUT (FIXED)
+        # ============================================================
 
-        # ============================================================
-        #                   BUILD 2x2 GRID WITH CONTAINERS
-        # ============================================================
         grid = QGridLayout()
-        grid.setSpacing(8)
-        grid.setContentsMargins(8, 8, 8, 8)
-        # Keep the right-side viewers at 60% of the width and reserve 30%
-        # of the height for the processing controls.
-        grid.setColumnStretch(0, 3)
+        grid.setSpacing(0)
+        grid.setContentsMargins(0, 0, 0, 0)
+
+        # Two columns: left = controls, right = videos
+        grid.setColumnStretch(0, 1)
         grid.setColumnStretch(1, 3)
         grid.setRowStretch(0, 1)
-        grid.setRowStretch(1, 1)
 
-        # Helper to create a panel: preview on top, controls row below
-        def _make_panel(title_widget, preview_label, controls_widgets):
-            container = QWidget()
-            v = QVBoxLayout(container)
-            v.setContentsMargins(6, 6, 6, 6)
-            v.setSpacing(6)
-            # title (optional)
-            if title_widget is not None:
-                v.addWidget(title_widget, 0)
-            # preview (expanding)
-            v.addWidget(preview_label, 1)
-            # controls row
-            controls_row = QHBoxLayout()
-            controls_row.setSpacing(6)
-            for w in controls_widgets:
-                # ensure sliders/buttons don't expand vertically
-                if isinstance(w, QSlider):
-                    w.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-                    w.setFixedHeight(18)
-                else:
-                    w.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
-                controls_row.addWidget(w, 1 if isinstance(w, QSlider) else 0)
-            v.addLayout(controls_row)
-            return container
+        # ------------------------------------------------------------
+        # LEFT COLUMN — ALL CONTROLS
+        # ------------------------------------------------------------
 
-        # A1 — ORIGINAL VIDEO PANEL
-        title_A1 = section_title("Original")
-        title_A1.setAlignment(Qt.AlignCenter)
-        panel_A1 = _make_panel(title_A1, self.label_original,
-                            [self.btn_load, self.slider_original])
-        # add trim controls below preview inside same panel
-        # create a small row for trim sliders/buttons
+        left_panel = QWidget()
+        left_layout = QVBoxLayout(left_panel)
+        left_layout.setContentsMargins(0, 0, 0, 0)
+        left_layout.setSpacing(0)
+
+        # LOAD + TRIM CONTROLS
+        load_trim_box = QVBoxLayout()
+        load_trim_box.addWidget(self.btn_load)
+
         trim_row = QHBoxLayout()
-        trim_row.setSpacing(6)
         trim_row.addWidget(QLabel("Start"))
         trim_row.addWidget(self.trim_start, 1)
         trim_row.addWidget(QLabel("End"))
         trim_row.addWidget(self.trim_end, 1)
         trim_row.addWidget(self.btn_trim)
         trim_row.addWidget(self.btn_restore)
-        # append trim_row to panel_A1 layout
-        panel_A1.layout().addLayout(trim_row)
+        load_trim_box.addLayout(trim_row)
 
-        grid.addWidget(panel_A1, 0, 0)
+        left_layout.addLayout(load_trim_box)
 
-        # B1 — CURRENT STACK
-        title_B1 = section_title("Current stack")
-        title_B1.setAlignment(Qt.AlignCenter)
-        panel_B1 = _make_panel(title_B1, self.label_current, [self.slider_current])
-        grid.addWidget(panel_B1, 0, 1)
+        # PROCESSING CONTROLS (ECC, TM, etc.)
+        processing_box = QVBoxLayout()
+        processing_box.addWidget(section_title("Processing controls"))
 
-        # C1 — PROCESSING CONTROLS
-        title_C1 = section_title("Processing controls")
-        title_C1.setAlignment(Qt.AlignCenter)
         processing_buttons = [
             self.btn_align_initial_ecc, self.btn_align_initial_ecc_seq,
             self.btn_align_tm, self.btn_align_tm_seq, self.btn_drift_plot,
@@ -302,17 +275,16 @@ class DriftWindow(QWidget):
             self.btn_discard_preview, self.btn_save_fine_ecc,
             self.btn_open_kymo, self.btn_open_movitrack,
         ]
-        panel_C1 = QWidget()
-        controls_layout = QVBoxLayout(panel_C1)
-        controls_layout.setContentsMargins(6, 6, 6, 6)
-        controls_layout.setSpacing(6)
-        controls_layout.addWidget(title_C1)
+
         controls_grid = QGridLayout()
-        controls_grid.setSpacing(6)
+        controls_grid.setSpacing(0)
         for index, button in enumerate(processing_buttons):
             button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             controls_grid.addWidget(button, index // 2, index % 2)
-        controls_layout.addLayout(controls_grid)
+
+        processing_box.addLayout(controls_grid)
+
+        # Annotation controls
         annotation_layout = QGridLayout()
         annotation_layout.addWidget(self.checkbox_overlay, 0, 0)
         annotation_layout.addWidget(self.checkbox_overlay_frame, 0, 1)
@@ -325,31 +297,80 @@ class DriftWindow(QWidget):
         annotation_layout.addWidget(self.combo_scale_bar_color, 4, 1)
         annotation_layout.addWidget(QLabel("Video palette"), 5, 0)
         annotation_layout.addWidget(self.combo_color_palette, 5, 1)
-        controls_layout.addLayout(annotation_layout)
-        controls_layout.addStretch()
-        grid.addWidget(panel_C1, 1, 0)
 
-        # A2 — PROCESSED STACK
-        title_A2 = section_title("Processed stack preview")
-        title_A2.setAlignment(Qt.AlignCenter)
-        panel_A2 = _make_panel(title_A2, self.label_processed, [self.slider_processed])
-        grid.addWidget(panel_A2, 1, 1)
+        processing_box.addLayout(annotation_layout)
+        left_layout.addLayout(processing_box)
 
-        # BOTTOM STATUS
-        bottom_panel = QWidget()
-        bottom_v = QVBoxLayout(bottom_panel)
-        bottom_v.setContentsMargins(6, 6, 6, 6)
-        bottom_v.setSpacing(6)
-        bottom_v.addWidget(self.progress)
-        bottom_v.addWidget(self.status_label)
+        # Progress + Status
+        left_layout.addWidget(self.progress)
+        left_layout.addWidget(self.status_label)
+
+        grid.addWidget(left_panel, 0, 0)
+
+        # ------------------------------------------------------------
+        # RIGHT COLUMN — VIDEOS STACKED VERTICALLY
+        # ------------------------------------------------------------
+
+        right_panel = QWidget()
+        right_panel.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        right_layout = QVBoxLayout(right_panel)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.setSpacing(0)
+
+        # CURRENT STACK PANEL
+        title_current = section_title("Current stack")
+        title_current.setAlignment(Qt.AlignCenter)
+
+        current_panel = QWidget()
+        
+        current_v = QVBoxLayout(current_panel)
+        current_v.setSpacing(0)
+        current_v.addWidget(title_current)
+        current_v.addWidget(self.label_current)
+        current_v.setStretch(1, 1)
+
+        slider_row_current = QHBoxLayout()
+        slider_row_current.addWidget(self.slider_current)
+        current_v.addLayout(slider_row_current)
+
+        right_layout.addWidget(current_panel)
+        right_layout.setStretch(0, 1)
+
+        # PROCESSED STACK PANEL
+        title_processed = section_title("Processed stack preview")
+        title_processed.setAlignment(Qt.AlignCenter)
+
+        processed_panel = QWidget()
+        
+        processed_v = QVBoxLayout(processed_panel)
+        processed_v.setSpacing(0)
+        processed_v.addWidget(title_processed)
+        processed_v.addWidget(self.label_processed)
+        processed_v.setStretch(1, 1)
+
+        slider_row_processed = QHBoxLayout()
+        slider_row_processed.addWidget(self.slider_processed)
+        processed_v.addLayout(slider_row_processed)
+
+        right_layout.addWidget(processed_panel)
+        right_layout.setStretch(1, 1)
+
+        grid.addWidget(right_panel, 0, 1)
+        grid.setRowStretch(0, 1)
+        grid.setColumnStretch(1, 10)
+
+
+        # ------------------------------------------------------------
+        # APPLY LAYOUT TO MAIN WINDOW
+        # ------------------------------------------------------------
 
         main_container = QVBoxLayout()
-        main_container.setContentsMargins(6, 6, 6, 6)
-        main_container.setSpacing(8)
+        main_container.setContentsMargins(0, 0, 0, 0)
+        main_container.setSpacing(0)
         main_container.addLayout(grid, 1)
-        main_container.addWidget(bottom_panel, 0)
 
         self.setLayout(main_container)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
         # ============================================================
         #                   CONNECT SIGNALS
@@ -387,7 +408,6 @@ class DriftWindow(QWidget):
         self.combo_overlay_text_color.currentTextChanged.connect(self._refresh_annotation_previews)
         self.combo_scale_bar_color.currentTextChanged.connect(self._refresh_annotation_previews)
         self.combo_color_palette.currentTextChanged.connect(self._refresh_annotation_previews)
-
 
         # ============================================================
         #                   LOAD STACK IF PROVIDED
