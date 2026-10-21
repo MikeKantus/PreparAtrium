@@ -589,8 +589,46 @@ class AFMLoaderWidget(QWidget):
             self.status_label.setText(f"Preview folder: {os.path.basename(path)}")
             return
 
-                # --- ASD ---
-       # --- ASD ---
+        # --- JPK-QI-IMAGE ---
+        qi_files = [f for f in os.listdir(path) if f.lower().endswith(".jpk-qi-image")]
+        if qi_files:
+            generated_tiffs = []
+
+            for fname in qi_files:
+                full = os.path.join(path, fname)
+                base = os.path.splitext(full)[0]
+                out_json = base + ".json"
+
+                # 1) Comprobar si ya existen TIFFs y JSON
+                tiffs = sorted([
+                    os.path.join(path, f)
+                    for f in os.listdir(path)
+                    if f.startswith(os.path.basename(base) + "_frame") and f.lower().endswith(".tif")
+                ])
+
+                if os.path.exists(out_json) and tiffs:
+                    # Ya está todo generado → usar TIFFs existentes
+                    generated_tiffs.extend(tiffs)
+                    continue
+
+                # 2) Convertir usando _read_file_to_frames
+                try:
+                    frames, meta = self._read_file_to_frames(full)
+                except Exception as e:
+                    print(f"Error preprocesando {fname}: {e}")
+                    continue
+
+                # 3) Guardar TIFFs generados
+                for i, frame in enumerate(frames):
+                    tif_path = f"{base}_frame{i:04d}.tif"
+                    generated_tiffs.append(tif_path)
+
+            # 4) Mostrar TIFFs en el panel inferior
+            self._populate_from_file_list(generated_tiffs)
+            self.status_label.setText(f"Preview folder: {os.path.basename(path)}")
+            return
+
+        # --- ASD ---
         asd_files = [f for f in os.listdir(path) if f.lower().endswith(".asd")]
         if asd_files:
             generated_tiffs = []
@@ -746,6 +784,39 @@ class AFMLoaderWidget(QWidget):
 
         self.status_label.setText(f"Preview folder: {os.path.basename(path)}")
 
+    def _preprocess_folder_if_needed(self, folder):
+        supported = [
+            f for f in os.listdir(folder)
+            if f.lower().endswith((".asd", ".jpk-qi-image"))
+        ]
+
+        if not supported:
+            return
+
+        import random
+        sample = random.choice(supported)
+        sample_path = os.path.join(folder, sample)
+        base = os.path.splitext(sample_path)[0]
+
+        json_path = base + ".json"
+        tif_path = base + "_frame0000.tif"
+
+        already_converted = os.path.exists(json_path) and os.path.exists(tif_path)
+
+        if already_converted:
+            print("Carpeta ya preprocesada. No se convierten más archivos.")
+            return
+
+        print("Carpeta NO preprocesada. Convirtiendo todos los archivos soportados...")
+
+        for fname in supported:
+            full_path = os.path.join(folder, fname)
+            try:
+                frames, meta = self._read_file_to_frames(full_path)
+            except Exception as e:
+                print(f"Error preprocesando {fname}: {e}")
+
+
 
     def enter_folder(self, item):
         path = item.data(Qt.UserRole)
@@ -755,8 +826,11 @@ class AFMLoaderWidget(QWidget):
 
         self.current_folder = path
         self.current_file_or_folder = path
-        
-        #Superior panel: ONLY folders
+
+        # ⭐ PREPROCESADO AUTOMÁTICO AL SELECCIONAR LA CARPETA
+        self._preprocess_folder_if_needed(path)
+
+        # ⭐ PANEL SUPERIOR: SOLO carpetas
         self.list_file_preview.clear()
         for name in os.listdir(path):
             full = os.path.join(path, name)
@@ -764,14 +838,8 @@ class AFMLoaderWidget(QWidget):
                 it = QListWidgetItem(name)
                 it.setData(Qt.UserRole, full)
                 self.list_file_preview.addItem(it)
-        # thumbnails
-        self._populate_from_file_list(tif_files)
 
-        # Seleccionar automáticamente el primer fichero si existe
-        if self.list_files.count() > 0:
-            self.list_files.setCurrentRow(0)
-
-        # ⭐ PANEL INFERIOR: SOLO TIFF y AVI ⭐
+        # ⭐ PANEL INFERIOR: SOLO TIFF y AVI
         self.list_files.clear()
         tif_files = []
 
@@ -782,7 +850,14 @@ class AFMLoaderWidget(QWidget):
                 it.setData(Qt.UserRole, full)
                 self.list_files.addItem(it)
                 tif_files.append(full)
-       
+
+        # ⭐ thumbnails
+        self._populate_from_file_list(tif_files)
+
+        # Seleccionar automáticamente el primer fichero si existe
+        if self.list_files.count() > 0:
+            self.list_files.setCurrentRow(0)
+
 
       
     def go_up_one_level(self):
@@ -847,15 +922,36 @@ class AFMLoaderWidget(QWidget):
         self._populate_from_file_list(paths)
 
     def _populate_from_folder(self, folder):
-        valid_exts = (".tif", ".avi", ".mp4", ".mov", ".h5", ".hdf5", ".npy", ".npz", ".asd", ".stp", ".stm")
-        files = []
-        for fname in sorted(os.listdir(folder)):
-            if fname.lower().endswith(valid_exts):
-                files.append(os.path.join(folder, fname))
-        if not files:
-            self.status_label.setText("No AFM files found in folder.")
+        """
+        Al seleccionar una carpeta en el panel superior:
+        - Preprocesa .asd y .jpk-qi-image si es necesario
+        - Llena el panel inferior con TIFF/AVI
+        - Genera thumbnails
+        """
+        if not os.path.isdir(folder):
             return
-        self._populate_from_file_list(files)
+
+        # ⭐ PREPROCESADO AUTOMÁTICO
+        self._preprocess_folder_if_needed(folder)
+
+        # ⭐ PANEL INFERIOR: SOLO TIFF y AVI
+        self.list_files.clear()
+        tif_files = []
+
+        for name in sorted(os.listdir(folder)):
+            full = os.path.join(folder, name)
+            if os.path.isfile(full) and name.lower().endswith((".tif", ".avi")):
+                it = QListWidgetItem(name)
+                it.setData(Qt.UserRole, full)
+                self.list_files.addItem(it)
+                tif_files.append(full)
+
+        # ⭐ thumbnails
+        self._populate_from_file_list(tif_files)
+
+        if self.list_files.count() > 0:
+            self.list_files.setCurrentRow(0)
+
 
     def _populate_from_file_list(self, paths):
         paths = [p for p in paths if not p.lower().endswith(".jpk")]
@@ -979,6 +1075,7 @@ class AFMLoaderWidget(QWidget):
         self.status_label.setText(
             f"Found {len(self._file_index)} files. Select one or more to build the video."
         )
+
 
     def resolve_meta_value(self, dict, key):
         """
@@ -1187,92 +1284,69 @@ class AFMLoaderWidget(QWidget):
         return frame, meta
 
     def _read_file_to_frames(self, p):
-        """
-        Return (frames_array, file_meta). Robust extraction of common metadata keys.
-        If playnano is available, try many attribute names. If HDF5, inspect attrs.
-        """
-        # --- LECTURA DE VIDEOS AVI CON METADATOS INCRUSTADOS ---
         ext = os.path.splitext(p)[1].lower()
+
         # ------------------------------------------------------------
-        # STP / SPM files (Bruker) — MODE A: TIFF PER FRAME
+        # Rutas especiales que se mantienen
         # ------------------------------------------------------------
-        if p.lower().endswith((".stp", ".spm", ".stm")):
-            from AFMReader.stp import load_spm
+        if ext == ".asd":
+            return self._load_asd(p)
 
-            base = os.path.splitext(p)[0]
-            out_json = base + ".json"
+        if ext in (".stp", ".spm", ".stm"):
+            return self._load_stp_spm(p)
 
-            # Si ya existe JSON y TIFF → no reprocesar
-            if os.path.exists(out_json):
-                with open(out_json, "r") as f:
-                    meta = json.load(f)
+        if ext in (".h5", ".hdf5"):
+            return self._load_hdf5(p)
 
-                tiffs = sorted([f for f in os.listdir(os.path.dirname(p))
-                                if f.startswith(os.path.basename(base) + "_frame") and f.lower().endswith(".tif")])
-                if len(tiffs) == 1:
-                    frames = [tifffile.imread(os.path.join(os.path.dirname(p), t)) for t in tiffs]
-                    frames = np.stack(frames, axis=0)
-                    if "z_scale_max_nm" not in meta:
-                        meta = _persist_z_scale_metadata(meta, frames, out_json)
-                    return frames, meta
+        if ext == ".avi":
+            return self._load_avi(p)
 
-            # Decodificar STP
-            image, px_nm = load_spm(p, channel="Height")
-            frames = image[np.newaxis, ...]
-
-            meta = {
-                "pixel_size_nm": px_nm,
-                "x_pixels": frames.shape[2],
-                "y_pixels": frames.shape[1],
-                "x_range_nm": frames.shape[2] * px_nm,
-                "y_range_nm": frames.shape[1] * px_nm,
-                "frame_rate": None,
-                "channel": "Height",
-                "num_imgs": frames.shape[0]
-            }
-            meta = _persist_z_scale_metadata(meta, frames, out_json)
-
-            # Guardar TIFF por frame
-            for i, frame in enumerate(frames):
-                tif_path = f"{base}_frame{i}.tif"
-                if not os.path.exists(tif_path):
-                    tifffile.imwrite(tif_path, frame.astype(np.float32))
-
-            return frames, meta
         # ------------------------------------------------------------
-        # ASD files (Asylum Research) — MODE A: TIFF PER FRAME
+        # RUTA ESPECIAL PARA .jpk-qi-image → convertir a TIFF + JSON
         # ------------------------------------------------------------
-        if p.lower().endswith(".asd"):
-            from AFMReader.asd import load_asd
-
-
+        if p.lower().endswith(".jpk-qi-image"):
             base = os.path.splitext(p)[0]
             out_json = base + ".json"
 
             # Si ya existe JSON y TIFFs → no reprocesar
             if os.path.exists(out_json):
-                # cargar metadatos
                 with open(out_json, "r") as f:
                     meta = json.load(f)
 
-                # cargar todos los TIFF generados
-                tiffs = sorted([f for f in os.listdir(os.path.dirname(p))
-                                if f.startswith(os.path.basename(base) + "_frame") and f.lower().endswith(".tif")])
-                expected_frames = meta.get("num_imgs")
-                if tiffs and (expected_frames is None or len(tiffs) == expected_frames):
+                tiffs = sorted([
+                    f for f in os.listdir(os.path.dirname(p))
+                    if f.startswith(os.path.basename(base) + "_frame")
+                    and f.lower().endswith(".tif")
+                ])
+                if tiffs:
                     frames = [tifffile.imread(os.path.join(os.path.dirname(p), t)) for t in tiffs]
-                    meta = dict(meta)
-                    meta["_source_format"] = "asd"
                     return np.stack(frames, axis=0), meta
 
-            # Decodificar ASD
-            obj = load_asd(p)
-            frames = obj.data
-            meta = obj.metadata or {}
+            # Leer metadatos primero
+            meta = self._read_metadata_jpk(p)
+            meta["_source_format"] = "jpk"
 
-            # Normalizar
-            if frames.ndim == 2:
-                frames = frames[np.newaxis, ...]
+            # Selección automática del canal útil
+            best_frames = []
+            best_variation = -1
+
+            with tifffile.TiffFile(p) as tif:
+                for page in tif.pages:
+                    try:
+                        arr = page.asarray().astype(np.float32)
+                    except Exception:
+                        continue
+
+                    var = float(np.nanstd(arr))
+                    if var > best_variation:
+                        best_variation = var
+                        best_frames = [arr]
+
+            if not best_frames:
+                with tifffile.TiffFile(p) as tif:
+                    best_frames = [page.asarray().astype(np.float32) for page in tif.pages]
+
+            frames = np.stack(best_frames, axis=0)
 
             # Guardar TIFF por frame
             for i, frame in enumerate(frames):
@@ -1284,134 +1358,23 @@ class AFMLoaderWidget(QWidget):
             with open(out_json, "w") as f:
                 json.dump(meta, f, indent=2)
 
-            meta = dict(meta)
-            meta["_source_format"] = "asd"
             return frames, meta
 
-        # TIFF: load the image and its JSON/JPK metadata.
-        if ext == ".jpk":
-            raise ValueError("Direct JPK loading is disabled. Use TIFF+JSON preloader.")
 
-        if ext == ".tif":
-            frame, meta = self.load_tiff_with_metadata(p)
+        # ------------------------------------------------------------
+        # RUTA MINIMALISTA UNIFICADA PARA TIFF / JPK
+        # ------------------------------------------------------------
+        if ext in (".tif", ".jpk"):
+            frame = tifffile.imread(p)
+            meta = self._read_metadata_jpk(p)
             return np.array([frame]), meta
 
-        if p.lower().endswith(".avi"):
-            cap = cv2.VideoCapture(p)
-            ok, first_frame = cap.read()
+        # ------------------------------------------------------------
+        # Formato no soportado
+        # ------------------------------------------------------------
+        raise ValueError("Unsupported file format")
 
-            if not ok:
-                raise ValueError("Cannot read AVI file")
 
-            # Detectar si el primer frame es metadatos
-            if self._is_metadata_frame(first_frame):
-                meta = self._parse_metadata_frame(first_frame)
-
-                # Leer frames reales
-                frames = []
-                while True:
-                    ok, f = cap.read()
-                    if not ok:
-                        break
-                    frames.append(f)
-
-                cap.release()
-
-                # Convertir a numpy
-                frames = np.array(frames)
-
-                # Devolver frames + metadatos reconstruidos
-                return frames, meta
-
-            else:
-                # AVI normal sin metadatos incrustados
-                frames = []
-                while True:
-                    ok, f = cap.read()
-                    if not ok:
-                        break
-                    frames.append(f)
-
-                cap.release()
-
-                return np.array(frames), {"source_file": p}
-        try:
-
-            with h5py.File(p, "r") as f:
-                # find dataset
-                def find_dataset(group):
-                    for k, v in group.items():
-                        if isinstance(v, h5py.Dataset):
-                            if v.ndim in (2, 3):
-                                return v
-                        elif isinstance(v, h5py.Group):
-                            res = find_dataset(v)
-                            if res is not None:
-                                return res
-                    return None
-                ds = find_dataset(f)
-                if ds is None:
-                    raise ValueError("No image dataset found in HDF5")
-                arr = np.asarray(ds)
-                frames = arr if arr.ndim == 3 else arr[np.newaxis, ...]
-
-                # collect attrs
-                attrs = {}
-                try:
-                    attrs.update({k: v for k, v in f.attrs.items()})
-                except Exception:
-                    pass
-                # flatten group attrs too (first level)
-                for name, grp in f.items():
-                    try:
-                        if hasattr(grp, "attrs"):
-                            for k, v in grp.attrs.items():
-                                if k not in attrs:
-                                    attrs[k] = v
-                    except Exception:
-                        pass
-
-                def pick_first(values, keys):
-                    for key in keys:
-                        if key in values:
-                            value = values[key]
-                            if isinstance(value, bytes):
-                                value = value.decode("utf-8", errors="replace")
-                            return value
-                    return None
-
-                # Pick known metadata keys.
-                file_meta = {}
-                file_meta["pixel_size_nm"] = pick_first(attrs, ["pixel_size_nm", "pixel_size", "pixel_size_x"])
-                file_meta["frame_rate"] = pick_first(attrs, ["frame_rate", "fps"])
-                file_meta["x_range_nm"] = pick_first(attrs, ["x_range_nm", "x_range"])
-                file_meta["y_range_nm"] = pick_first(attrs, ["y_range_nm", "y_range"])
-                file_meta["pixels"] = (frames.shape[2], frames.shape[1])
-                file_meta["channel"] = pick_first(attrs, ["channel", "channel_name"]) or "unknown"
-                file_meta["line_rate"] = pick_first(attrs, ["line_rate", "lines_per_second"])
-                file_meta["source_file"] = p
-
-                return np.asarray(frames), file_meta
-        except Exception:
-            pass
-        
-        cap = cv2.VideoCapture(p)
-        if cap.isOpened():
-            frames_list = []
-            while True:
-                ret, frame = cap.read()
-                if not ret:
-                    break
-                gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-                frames_list.append(gray)
-            cap.release()
-            if len(frames_list) == 0:
-                raise ValueError("No frames in video")
-            frames = np.stack(frames_list, axis=0)
-            file_meta = {"pixel_size_nm": None, "frame_rate": None, "source_file": p, "channel": "unknown"}
-            
-            return frames, file_meta
-        raise ValueError("Unsupported file format or missing playnano/h5py")
         
     def _make_thumbnail(self, frame, thumb_w=160, thumb_h=160):
         """
@@ -1559,6 +1522,9 @@ class AFMLoaderWidget(QWidget):
             self.list_file_preview.clear()
             return
 
+        # ⭐ PREPROCESADO AUTOMÁTICO AL SELECCIONAR LA CARPETA EN EL COMBO
+        self._preprocess_folder_if_needed(folder)
+
         self.list_file_preview.clear()
 
         for entry in sorted(os.listdir(folder)):
@@ -1569,6 +1535,25 @@ class AFMLoaderWidget(QWidget):
             item = QListWidgetItem(icon, entry)
             item.setData(Qt.UserRole, full_path)
             self.list_file_preview.addItem(item)
+
+        # ⭐ PANEL INFERIOR: rellenar con TIFF/AVI del folder
+        self.list_files.clear()
+        tif_files = []
+
+        for entry in sorted(os.listdir(folder)):
+            full_path = os.path.join(folder, entry)
+            if os.path.isfile(full_path) and entry.lower().endswith((".tif", ".avi")):
+                it = QListWidgetItem(entry)
+                it.setData(Qt.UserRole, full_path)
+                self.list_files.addItem(it)
+                tif_files.append(full_path)
+
+        # thumbnails
+        self._populate_from_file_list(tif_files)
+
+        if self.list_files.count() > 0:
+            self.list_files.setCurrentRow(0)
+
 
     # -------------------------
     # Selection handler (now implemented)

@@ -147,7 +147,7 @@ class DriftWindow(QWidget):
         self.ecc_masks = None
 
         self.setWindowTitle("PreparAtrium – Drift and ECC Alignment")
-        self.setMinimumSize(1536, 1024)
+        self.setMinimumSize(1366, 1024)
         self.resize(1536, 1024)
 
         # ============================================================
