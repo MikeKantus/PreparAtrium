@@ -147,7 +147,7 @@ class DriftWindow(QWidget):
         self.ecc_masks = None
 
         self.setWindowTitle("PreparAtrium – Drift and ECC Alignment")
-        self.setMinimumSize(1100, 700)
+        self.setMinimumSize(1536, 1024)
         self.resize(1536, 1024)
 
         # ============================================================
@@ -486,12 +486,41 @@ class DriftWindow(QWidget):
         if not path:
             return
 
+        # -------------------------
+        # Load video frames
+        # -------------------------
         self.frames = read_avi_frames(path)
         self.original_frames = self.frames.copy()
         self.current_stack = self.frames.copy()
         self.processed_stack = None
         self.tm_drifts = None
 
+        # -------------------------
+        # Try to load metadata JSON
+        # -------------------------
+        metadata_path = os.path.splitext(path)[0] + "_metadata.json"
+        if os.path.exists(metadata_path):
+            try:
+                with open(metadata_path, "r", encoding="utf-8") as f:
+                    self.meta = json.load(f)
+                self.status_label.setText(
+                    f"Video loaded ({len(self.frames)} frames) + metadata"
+                )
+            except Exception as e:
+                self.meta = {}
+                self.status_label.setText(
+                    f"Video loaded ({len(self.frames)} frames), but metadata failed: {e}"
+                )
+        else:
+            # No metadata file found
+            self.meta = {}
+            self.status_label.setText(
+                f"Video loaded ({len(self.frames)} frames), no metadata file found"
+            )
+
+        # -------------------------
+        # Update UI sliders
+        # -------------------------
         self.slider_original.setMaximum(len(self.frames) - 1)
         self.slider_current.setMaximum(len(self.current_stack) - 1)
         self.slider_drift.setMaximum(0)
@@ -502,10 +531,13 @@ class DriftWindow(QWidget):
         self.trim_end.setMaximum(len(self.frames) - 1)
         self.trim_end.setValue(len(self.frames) - 1)
 
+        # -------------------------
+        # Update preview frames
+        # -------------------------
         self.update_original_frame(0)
         self.update_current_frame(0)
         self.label_processed.setText("Processed stack not available")
-        self.status_label.setText(f"Video loaded: {len(self.frames)} frames")
+
     
     def update_original_frame(self, idx):
         if self.frames is None:
@@ -1238,17 +1270,20 @@ class DriftWindow(QWidget):
             self.status_label.setText("No current stack to save")
             return
 
+        # Ask user for output path
         path = QFileDialog.getSaveFileName(
             self, "Save aligned video", "", "AVI Files (*.avi)"
         )[0]
         if not path:
             return
 
+        # Convert stack to array
         frames = np.asarray(self.current_stack)
         if frames.ndim != 3 or frames.shape[0] == 0:
             self.status_label.setText("Current stack must contain grayscale frames")
             return
 
+        # --- Robust normalization to uint8 ---
         finite = np.isfinite(frames)
         if not finite.any():
             self.status_label.setText("Current stack has no finite pixel values")
@@ -1256,40 +1291,73 @@ class DriftWindow(QWidget):
 
         source_min = float(np.min(frames[finite]))
         source_max = float(np.max(frames[finite]))
+
+        # If already uint8, keep as-is
         if frames.dtype == np.uint8:
             frames_uint8 = frames
+
+        # If range is valid, normalize safely
         elif source_max > source_min:
+            safe_frames = np.nan_to_num(
+                frames,
+                nan=source_min,
+                posinf=source_max,
+                neginf=source_min
+            )
             frames_uint8 = np.clip(
-                (np.nan_to_num(frames, nan=source_min, posinf=source_max, neginf=source_min) - source_min)
-                * 255.0 / (source_max - source_min),
-                0,
-                255,
+                (safe_frames - source_min) * 255.0 / (source_max - source_min),
+                0, 255
             ).astype(np.uint8)
+
         else:
+            # Degenerate case → produce black frames
             frames_uint8 = np.zeros(frames.shape, dtype=np.uint8)
 
+        # --- Determine final frame size using annotated frame ---
+        sample_frame = self._annotate_frame(frames_uint8[0], 0)
+        height, width = sample_frame.shape[:2]
+
+        # --- Use XVID for maximum compatibility ---
         video_path = Path(path).with_suffix(".avi")
         metadata_path = video_path.with_suffix(".json")
-        fps = float((self.meta or {}).get("fps") or (self.meta or {}).get("frame_rate") or 20.0)
-        height, width = self._annotate_frame(frames_uint8[0], 0).shape[:2]
-        writer = cv2.VideoWriter(
-            str(video_path), cv2.VideoWriter_fourcc(*"MJPG"), fps, (width, height), True
+
+        fps = float(
+            (self.meta or {}).get("real_fps")
+            or (self.meta or {}).get("frame_rate")
+            or 20.0
         )
+
+        writer = cv2.VideoWriter(
+            str(video_path),
+            cv2.VideoWriter_fourcc(*"XVID"),
+            fps,
+            (width, height),
+            True  # Always write RGB frames
+        )
+
         if not writer.isOpened():
-            self.status_label.setText("Could not open video writer for MJPEG AVI")
+            self.status_label.setText("Could not open video writer for XVID AVI")
             return
 
+        # --- Write frames ---
         try:
             for index, frame in enumerate(frames_uint8):
-                writer.write(self._annotate_frame(frame, index))
+                rgb_frame = self._annotate_frame(frame, index)
+
+                # Ensure RGB (3 channels)
+                if rgb_frame.ndim == 2:
+                    rgb_frame = cv2.cvtColor(rgb_frame, cv2.COLOR_GRAY2RGB)
+
+                writer.write(rgb_frame)
         finally:
             writer.release()
 
+        # --- Save metadata safely ---
         export_metadata = {
             "source_metadata": self.meta or {},
             "export": {
                 "video_file": video_path.name,
-                "codec": "MJPG",
+                "codec": "XVID",
                 "fps": fps,
                 "frame_count": int(frames_uint8.shape[0]),
                 "frame_width": int(width),
@@ -1309,14 +1377,16 @@ class DriftWindow(QWidget):
                 },
             },
         }
+
         try:
             with metadata_path.open("w", encoding="utf-8") as metadata_file:
                 json.dump(export_metadata, metadata_file, indent=2, default=self._json_default)
-        except (OSError, TypeError) as error:
+        except Exception as error:
             self.status_label.setText(f"Video saved, but metadata failed: {error}")
             return
 
         self.status_label.setText(f"Aligned video and metadata saved: {video_path.name}")
+
 
     @staticmethod
     def _json_default(value):

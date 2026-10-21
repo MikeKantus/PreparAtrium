@@ -97,6 +97,10 @@ class MsdPanel(QWidget):
             b = QPushButton(text)
             b.clicked.connect(fn)
             btns.addWidget(b)
+        # Add-all button
+        b_all = QPushButton("Add all")
+        b_all.clicked.connect(self._add_all)
+        btns.addWidget(b_all)
 
         self.summary = QLabel("")
         self.summary.setWordWrap(True)
@@ -312,6 +316,10 @@ class MsdPanel(QWidget):
         ids = self.selected_ids()
         self.tracks = [t for t in self.tracks if t["id"] not in ids]
         self._reanalyze()
+    def _add_all(self):
+        """Select all rows in the table."""
+        self.table.selectAll()
+        self._on_selection()   # fuerza actualización de gráficos y señal changed
 
     def _export(self):
         if not (self.res_obj or self.res_tr):

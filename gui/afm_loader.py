@@ -324,12 +324,17 @@ class AFMLoaderWidget(QWidget):
         # Set initial sizes (top smaller than bottom)
         self.left_splitter.setSizes([800, 1200])
         self.left_splitter.setMaximumWidth(500)
+        # Allow mixed sizes
+        self.chk_allow_mixed_sizes = QCheckBox("Allow mixed images")
+        self.chk_allow_mixed_sizes.setChecked(False)
+        self.chk_allow_mixed_sizes.toggled.connect(self._on_toggle_mixed_sizes)
 
         self.group_advanced = QGroupBox("Advanced Leveling / Flattening")
        
         # Now create the left_col layout and add the splitter and the leveling controls below
         left_col = QVBoxLayout()
         left_col.addWidget(self.left_splitter, 1)
+        left_col.addWidget(self.chk_allow_mixed_sizes)
         level_grid = QGridLayout()
         level_grid.addWidget(QLabel("Leveling"), 0, 0)
         level_grid.addWidget(self.combo_level, 0, 1)
@@ -751,7 +756,7 @@ class AFMLoaderWidget(QWidget):
         self.current_folder = path
         self.current_file_or_folder = path
         
-        # ⭐ PANEL SUPERIOR: SOLO carpetas ⭐
+        #Superior panel: ONLY folders
         self.list_file_preview.clear()
         for name in os.listdir(path):
             full = os.path.join(path, name)
@@ -791,8 +796,6 @@ class AFMLoaderWidget(QWidget):
         if parent and os.path.isdir(parent):
             self.current_file_or_folder = parent
             self.populate_parent_combo(parent)
-
-
 
     def open_folder_or_files(self):
         folder = QFileDialog.getExistingDirectory(self, "Select folder with AFM files")
@@ -860,12 +863,58 @@ class AFMLoaderWidget(QWidget):
         self.list_files.clear()
         self._file_index = []
         self.meta = {}   # reiniciar metadatos para nueva selección
-    
+
+        # ------------------------------------------------------------
+        # FILTRO DE TAMAÑOS (solo si NO se permiten tamaños mixtos)
+        # ------------------------------------------------------------
+        if not self.chk_allow_mixed_sizes.isChecked():
+            ref_shape = None
+            filtered_paths = []
+
+            for p in paths:
+                try:
+                    img = tifffile.imread(p)
+
+                    # Normalizar forma
+                    if img.ndim == 2:
+                        shape = img.shape
+                    elif img.ndim == 3:
+                        shape = img.shape[1:]
+                    else:
+                        continue
+
+                    # Primera imagen define el tamaño de referencia
+                    if ref_shape is None:
+                        ref_shape = shape
+
+                    # Aceptar solo si coincide
+                    if shape == ref_shape:
+                        filtered_paths.append(p)
+
+                except Exception:
+                    continue
+
+            # Reemplazar paths por los filtrados
+            paths = filtered_paths
+
+            # Si no queda ninguna → NO poblar la lista
+            if not paths:
+                self.status_label.setText(
+                    "Modo estricto: no se encontraron imágenes con el mismo tamaño."
+                )
+                self.list_files.blockSignals(previous_signal_state)
+                return
+
+        # ------------------------------------------------------------
         # Nombre base del vídeo original (primer archivo de la lista)
+        # ------------------------------------------------------------
         if paths:
             first = paths[0]
             self.meta["source_name"] = os.path.splitext(os.path.basename(first))[0]
-    
+
+        # ------------------------------------------------------------
+        # Rellenar lista con miniaturas y metadatos
+        # ------------------------------------------------------------
         for p in paths:
             try:
                 # -----------------------------
@@ -878,35 +927,35 @@ class AFMLoaderWidget(QWidget):
                         self.thumbnail_cache[p] = thumb_small
                     except Exception:
                         self.thumbnail_cache[p] = np.zeros((48, 48), dtype=np.uint8)
-    
+
                 thumb_small = self.thumbnail_cache[p]
                 qimg = numpy_to_qimage(thumb_small)
-    
+
                 # Crear item de la lista
                 item = QListWidgetItem(QIcon(QPixmap.fromImage(qimg)), os.path.basename(p))
                 item.setData(Qt.UserRole, p)
                 self.list_files.addItem(item)
                 self._file_index.append(p)
-    
+
                 # -----------------------------
                 # 2) Cargar metadatos desde JSON global
                 # -----------------------------
                 base = os.path.splitext(p)[0]
                 json_guess = base.split("_frame")[0] + ".json"
-    
+
                 if os.path.exists(json_guess):
                     try:
                         with open(json_guess, "r") as f:
                             asd_meta = json.load(f)
-    
+
                         for panel_key in self.meta_aliases.keys():
                             val = self.resolve_meta_value(asd_meta, panel_key)
                             if val is not None:
                                 self.meta[panel_key] = val
-    
+
                     except Exception as e:
                         print("DEBUG: error reading JSON ASD:", e)
-    
+
                 # -----------------------------
                 # 3) Metadatos extendidos (JPK/STP/etc)
                 # -----------------------------
@@ -916,20 +965,21 @@ class AFMLoaderWidget(QWidget):
                         val = self.resolve_meta_value(extra_meta, panel_key)
                         if val is not None:
                             self.meta[panel_key] = val
-    
+
             except Exception as e:
                 item = QListWidgetItem(f"{os.path.basename(p)}  —  ERROR: {e}")
                 item.setData(Qt.UserRole, p)
                 self.list_files.addItem(item)
-    
-        # -----------------------------
+
+        # ------------------------------------------------------------
         # 4) Actualizar panel de metadatos
-        # -----------------------------
+        # ------------------------------------------------------------
         self.list_files.blockSignals(previous_signal_state)
         self.update_metadata_panel()
         self.status_label.setText(
             f"Found {len(self._file_index)} files. Select one or more to build the video."
         )
+
     def resolve_meta_value(self, dict, key):
         """
         Devuelve el valor del metadato 'key' buscando en todas sus equivalencias.
@@ -1569,7 +1619,26 @@ class AFMLoaderWidget(QWidget):
                 self.status_label.setText(f"Error loading {os.path.basename(p)}: {e}")
                 return
         try:
-            new_stack = np.concatenate(all_frames, axis=0)
+            # --- Protección contra tamaños distintos ---
+            if self.chk_allow_mixed_sizes.isChecked():
+                if len(all_frames) > 1:
+                    self.status_label.setText(
+                        "No se puede concatenar múltiples archivos cuando 'tamaños mixtos' está activado."
+                    )
+                    return
+                # Si solo hay uno, no hay problema
+                new_stack = all_frames[0].astype(np.float32)
+            else:
+                # Modo estricto: verificar que todos los frames tienen el mismo tamaño
+                shapes = [f.shape[1:] for f in all_frames]  # (H, W)
+                if len(set(shapes)) != 1:
+                    self.status_label.setText(
+                        "Los archivos seleccionados tienen tamaños distintos. Desactiva 'tamaños mixtos' para verlos individualmente."
+                    )
+                    return
+
+                new_stack = np.concatenate(all_frames, axis=0).astype(np.float32)
+
         except Exception as e:
             self.status_label.setText(f"Error concatenating selected frames: {e}")
             return
@@ -1627,7 +1696,22 @@ class AFMLoaderWidget(QWidget):
         self.status_label.setText(
             f"Loaded {total_frames} frames from {len(sel_paths)} selected files"
         )
-    # -------------------------
+    def _on_toggle_mixed_sizes(self, checked):
+        """
+        Si se permiten tamaños mixtos:
+        - Desactivar selección múltiple
+        - Solo permitir SingleSelection
+        Si NO:
+        - Volver a ExtendedSelection
+        """
+        if checked:
+            self.list_files.setSelectionMode(QListWidget.SingleSelection)
+            self.status_label.setText("Modo tamaños mixtos: selección múltiple desactivada")
+        else:
+            self.list_files.setSelectionMode(QListWidget.ExtendedSelection)
+            self.status_label.setText("Modo estricto: selección múltiple activada")
+
+            # -------------------------
     # Histogram preview sliders
     # -------------------------
     def _set_grayscale_z_max_text(self):
