@@ -67,24 +67,6 @@ def _natural_path_key(path):
     """Sort frame files consistently, including numeric portions of their names."""
     return [int(part) if part.isdigit() else part.lower() for part in re.split(r"(\d+)", os.path.basename(path))]
 
-def _z_scale_limit_nm(metadata):
-    """Return a positive physical Z-scale limit from common AFM metadata fields."""
-    metadata = metadata or {}
-    for key in ("z_scale_max_nm", "z_scale_nm", "z_max_nm", "z_range_nm", "z_scale", "z_max"):
-        try:
-            value = float(metadata[key])
-            if np.isfinite(value) and value > 0:
-                return value
-        except (KeyError, TypeError, ValueError):
-            continue
-    try:
-        extension = float(metadata["z_piezo_extension"])
-        gain = float(metadata.get("z_piezo_gain", 1.0))
-        value = extension * gain
-        return value if np.isfinite(value) and value > 0 else None
-    except (KeyError, TypeError, ValueError):
-        return None
-
 def _persist_z_scale_metadata(metadata, frames, json_path):
     """Add physical Z limits from converted frames and persist them in the sidecar JSON."""
     values = np.asarray(frames, dtype=float)
@@ -600,14 +582,14 @@ class AFMLoaderWidget(QWidget):
                 out_json = base + ".json"
 
                 # 1) Comprobar si ya existen TIFFs y JSON
-                tiffs = sorted([
+                tiffs = [
                     os.path.join(path, f)
                     for f in os.listdir(path)
-                    if f.startswith(os.path.basename(base) + "_frame") and f.lower().endswith(".tif")
-                ])
+                    if f == os.path.basename(base) + ".tif"
+                ]
 
                 if os.path.exists(out_json) and tiffs:
-                    # Ya está todo generado → usar TIFFs existentes
+                    # Ya está todo generado → usar TIFFs existentes (RUTAS COMPLETAS)
                     generated_tiffs.extend(tiffs)
                     continue
 
@@ -618,10 +600,11 @@ class AFMLoaderWidget(QWidget):
                     print(f"Error preprocesando {fname}: {e}")
                     continue
 
-                # 3) Guardar TIFFs generados
-                for i, frame in enumerate(frames):
-                    tif_path = f"{base}_frame{i:04d}.tif"
-                    generated_tiffs.append(tif_path)
+                # 3) Guardar TIFFs generados (uno por QI)
+                tif_path = base + ".tif"
+                if not os.path.exists(tif_path):
+                    tifffile.imwrite(tif_path, frames[0].astype(np.float32))
+                generated_tiffs.append(tif_path)
 
             # 4) Mostrar TIFFs en el panel inferior
             self._populate_from_file_list(generated_tiffs)
@@ -787,7 +770,7 @@ class AFMLoaderWidget(QWidget):
     def _preprocess_folder_if_needed(self, folder):
         supported = [
             f for f in os.listdir(folder)
-            if f.lower().endswith((".asd", ".jpk-qi-image"))
+            if f.lower().endswith((".asd", ".jpk-qi-image", ".jpk"))
         ]
 
         if not supported:
@@ -799,12 +782,36 @@ class AFMLoaderWidget(QWidget):
         base = os.path.splitext(sample_path)[0]
 
         json_path = base + ".json"
-        tif_path = base + "_frame0000.tif"
 
-        already_converted = os.path.exists(json_path) and os.path.exists(tif_path)
+        # --- TIFF según tipo ---
+        if sample.lower().endswith(".asd"):
+            tif_path = base + "_frame0000.tif"
+
+        elif sample.lower().endswith(".jpk-qi-image"):
+            tif_path = base + ".tif"
+
+            # ⭐ Comprobación adicional para qi:
+            # Si existe JSON y existe AL MENOS UN TIFF en la carpeta → carpeta preprocesada
+            any_tiff = any(
+                f.lower().endswith(".tif")
+                for f in os.listdir(folder)
+            )
+
+            if os.path.exists(json_path) and any_tiff:
+                print("Carpeta ya preprocesada (QI).")
+                return
+
+        else:  # .jpk
+            tif_path = None
+
+        # --- Detección estándar ---
+        if sample.lower().endswith(".jpk"):
+            already_converted = os.path.exists(json_path)
+        else:
+            already_converted = os.path.exists(json_path) and os.path.exists(tif_path)
 
         if already_converted:
-            print("Carpeta ya preprocesada. No se convierten más archivos.")
+            print("Carpeta ya preprocesada.")
             return
 
         print("Carpeta NO preprocesada. Convirtiendo todos los archivos soportados...")
@@ -815,8 +822,6 @@ class AFMLoaderWidget(QWidget):
                 frames, meta = self._read_file_to_frames(full_path)
             except Exception as e:
                 print(f"Error preprocesando {fname}: {e}")
-
-
 
     def enter_folder(self, item):
         path = item.data(Qt.UserRole)
@@ -922,12 +927,7 @@ class AFMLoaderWidget(QWidget):
         self._populate_from_file_list(paths)
 
     def _populate_from_folder(self, folder):
-        """
-        Al seleccionar una carpeta en el panel superior:
-        - Preprocesa .asd y .jpk-qi-image si es necesario
-        - Llena el panel inferior con TIFF/AVI
-        - Genera thumbnails
-        """
+        
         if not os.path.isdir(folder):
             return
 
@@ -1092,13 +1092,13 @@ class AFMLoaderWidget(QWidget):
         Lee metadatos de archivos JPK, ASD, STP/SPM y TIFF generados.
         Devuelve SIEMPRE un diccionario.
         """
-    
         meta = {}
-    
+
         path_lower = path.lower()
         base = os.path.splitext(path)[0]
         json_path = base + ".json"
-    
+       
+
         # 1) Si existe JSON asociado → usarlo directamente
         if os.path.exists(json_path):
             try:
@@ -1106,15 +1106,15 @@ class AFMLoaderWidget(QWidget):
                     return json.load(f)
             except Exception as e:
                 print("DEBUG error reading JSON:", e)
-    
+
         # 2) STP/SPM → JSON generado en preview_folder_contents
         if path_lower.endswith((".stp", ".spm", ".stm")):
             return {}
-    
+
         # 3) ASD → JSON generado en preview_folder_contents
         if path_lower.endswith(".asd"):
             return {}
-    
+
         # 4) TIFF normal → intentar leer JSON global
         if path_lower.endswith(".tif"):
             out_json = base + ".json"
@@ -1126,9 +1126,9 @@ class AFMLoaderWidget(QWidget):
                     print("DEBUG error leyendo JSON:", e)
                     return {}
             return {}
-    
-        # 5) JPK → lógica completa original
-        if path_lower.endswith(".jpk"):
+
+        # 5) JPK y JPK-QI-IMAGE → lógica completa original
+        if path_lower.endswith(".jpk") or path_lower.endswith(".jpk-qi-image"):
             scan_fields = {
                 "x_origin_nm": 32832,
                 "y_origin_nm": 32833,
@@ -1138,7 +1138,7 @@ class AFMLoaderWidget(QWidget):
                 "y_pixels": 32839,
                 "frame_rate": 32841,
             }
-    
+
             cantilever_keys = {
                 "amplitude",
                 "calibration-environment",
@@ -1151,11 +1151,12 @@ class AFMLoaderWidget(QWidget):
                 "sensitivity",
                 "spring-constant",
             }
-    
+
             feedback_keys = {
                 "setpoint-feedback-settings.relative-setpoint"
             }
-    
+            
+
             def extract_scan(tags):
                 scan = {}
                 for key, code in scan_fields.items():
@@ -1173,7 +1174,7 @@ class AFMLoaderWidget(QWidget):
                     except Exception:
                         pass
                 return scan
-    
+
             def extract_cantilever_and_feedback(text):
                 cantilever = {}
                 feedback = {}
@@ -1193,38 +1194,54 @@ class AFMLoaderWidget(QWidget):
                         if full_key in feedback_keys:
                             feedback[full_key] = value
                 return cantilever, feedback
-    
+
             try:
                 with tifffile.TiffFile(path) as tif:
                     scan = {}
                     cantilever = {}
                     feedback = {}
-    
+
                     for page in tif.pages:
                         tags = {tag.code: tag.value for tag in page.tags.values()}
-    
+
                         if not scan:
                             scan = extract_scan(tags)
-    
+
                         for value in tags.values():
                             if isinstance(value, str) and "cantilever-calibration-info" in value:
                                 c, f = extract_cantilever_and_feedback(value)
                                 cantilever.update(c)
                                 feedback.update(f)
-    
+
                     meta.update(scan)
                     meta.update(cantilever)
                     meta.update(feedback)
-    
+
                     if "channel" not in meta and "channel1" in meta:
                         meta["channel"] = meta["channel1"]
                     elif "channel" not in meta and "channel1" not in meta:
                         meta["channel"] = None
+
+                    # --- Convertir Z solo si proviene de JPK-QI-IMAGE ---
+                    if path_lower.endswith(".jpk-qi-image"):
+                        if "z_piezo_extension" in meta:
+                            ext = float(meta["z_piezo_extension"])
+                            gain = float(meta.get("z_piezo_gain", 1.0))
+
+                            # Convertir a nanómetros
+                            ext_nm = ext * 1e9
+
+                            # Sobrescribir valores en nm
+                            meta["z_piezo_extension"] = ext_nm
+                            meta["z_display_min_nm"] = 0.0
+                            meta["z_display_max_nm"] = ext_nm * gain
+
+
                     return meta
-    
+
             except Exception:
                 return {}
-    
+
         # 6) Otros formatos → sin metadatos
         return {}
 
@@ -1262,26 +1279,51 @@ class AFMLoaderWidget(QWidget):
         return stack, metas
     def load_tiff_with_metadata(self, tiff_path):
         frame = tifffile.imread(tiff_path)
-    
-        jpk_path = tiff_path.replace(".tif", ".jpk")
-        json_path = tiff_path.replace(".tif", ".json")
-    
+
+        base = os.path.splitext(tiff_path)[0]
+
+
+        # --- Posibles archivos originales ---
+        jpk_path = base + ".jpk"
+        qi_path  = base + ".jpk-qi-image"
+        asd_path = base + ".asd"
+
+        # --- JSON global ---
+        json_path = base + ".json"
+
+        # 1) Si existe JSON → usarlo
         if os.path.exists(json_path):
             with open(json_path, "r") as f:
                 meta = json.load(f)
-        else:
+
+        # 2) Si existe archivo JPK → leer metadatos JPK
+        elif os.path.exists(jpk_path):
             meta = self._read_metadata_jpk(jpk_path)
-    
+
+        # 3) Si existe archivo JPK-QI-IMAGE → leer metadatos JPK
+        elif os.path.exists(qi_path):
+            meta = self._read_metadata_jpk(qi_path)
+
+        # 4) Si existe archivo ASD → leer metadatos ASD
+        elif os.path.exists(asd_path):
+            meta = self._read_metadata_jpk(asd_path)
+
+        # 5) Si no existe nada → vacío
+        else:
+            meta = {}
+
         meta = dict(meta or {})
-    
+
+        # --- Marcar formato ---
         if os.path.isfile(jpk_path):
             meta["_source_format"] = "jpk"
-    
-        frame_base = os.path.splitext(tiff_path)[0]
-        if "_frame" in frame_base and os.path.isfile(frame_base.rsplit("_frame", 1)[0] + ".asd"):
+        elif os.path.isfile(qi_path):
+            meta["_source_format"] = "jpk"
+        elif os.path.isfile(asd_path):
             meta["_source_format"] = "asd"
-    
+
         return frame, meta
+
 
     def _read_file_to_frames(self, p):
         ext = os.path.splitext(p)[1].lower()
@@ -1307,59 +1349,47 @@ class AFMLoaderWidget(QWidget):
         if p.lower().endswith(".jpk-qi-image"):
             base = os.path.splitext(p)[0]
             out_json = base + ".json"
+            tif_name = os.path.basename(base) + ".tif"
+            tif_path = os.path.join(os.path.dirname(p), tif_name)
 
-            # Si ya existe JSON y TIFFs → no reprocesar
-            if os.path.exists(out_json):
+            # ------------------------------------------------------------
+            # Si ya existe TIFF y JSON → no reprocesar
+            # ------------------------------------------------------------
+            if os.path.exists(tif_path) and os.path.exists(out_json):
+                print("--- DEBUG: Using existing TIFF and JSON for JPK-QI-IMAGE ---")
+                frame = tifffile.imread(tif_path)
                 with open(out_json, "r") as f:
                     meta = json.load(f)
+                return np.array([frame]), meta
 
-                tiffs = sorted([
-                    f for f in os.listdir(os.path.dirname(p))
-                    if f.startswith(os.path.basename(base) + "_frame")
-                    and f.lower().endswith(".tif")
-                ])
-                if tiffs:
-                    frames = [tifffile.imread(os.path.join(os.path.dirname(p), t)) for t in tiffs]
-                    return np.stack(frames, axis=0), meta
-
-            # Leer metadatos primero
+            # ------------------------------------------------------------
+            # Leer metadatos del archivo original .jpk-qi-image
+            # ------------------------------------------------------------
+            print("--- DEBUG: Reading metadata from original JPK-QI-IMAGE ---")
             meta = self._read_metadata_jpk(p)
-            meta["_source_format"] = "jpk"
+            print("--- DEBUG: Metadata extracted ---")
+            print(json.dumps(meta, indent=2))
 
-            # Selección automática del canal útil
-            best_frames = []
-            best_variation = -1
-
+            # ------------------------------------------------------------
+            # Selección automática del frame útil (solo 1 frame)
+            # ------------------------------------------------------------
             with tifffile.TiffFile(p) as tif:
-                for page in tif.pages:
-                    try:
-                        arr = page.asarray().astype(np.float32)
-                    except Exception:
-                        continue
+                best_page = max(tif.pages, key=lambda pg: np.nanstd(pg.asarray()))
+                frame = best_page.asarray().astype(np.float32)
 
-                    var = float(np.nanstd(arr))
-                    if var > best_variation:
-                        best_variation = var
-                        best_frames = [arr]
+            # ------------------------------------------------------------
+            # Guardar TIFF sin _frameXXXX
+            # ------------------------------------------------------------
+            if not os.path.exists(tif_path):
+                tifffile.imwrite(tif_path, frame)
 
-            if not best_frames:
-                with tifffile.TiffFile(p) as tif:
-                    best_frames = [page.asarray().astype(np.float32) for page in tif.pages]
-
-            frames = np.stack(best_frames, axis=0)
-
-            # Guardar TIFF por frame
-            for i, frame in enumerate(frames):
-                tif_path = f"{base}_frame{i:04d}.tif"
-                if not os.path.exists(tif_path):
-                    tifffile.imwrite(tif_path, frame.astype(np.float32))
-
-            # Guardar metadatos globales
+            # ------------------------------------------------------------
+            # Guardar JSON con metadatos completos
+            # ------------------------------------------------------------
             with open(out_json, "w") as f:
                 json.dump(meta, f, indent=2)
 
-            return frames, meta
-
+            return np.array([frame]), meta
 
         # ------------------------------------------------------------
         # RUTA MINIMALISTA UNIFICADA PARA TIFF / JPK
@@ -1368,14 +1398,15 @@ class AFMLoaderWidget(QWidget):
             frame = tifffile.imread(p)
             meta = self._read_metadata_jpk(p)
             return np.array([frame]), meta
+        print("--- DEBUG: Metadata returned by _read_metadata_jpk ---")
+        print(meta)
 
         # ------------------------------------------------------------
         # Formato no soportado
         # ------------------------------------------------------------
         raise ValueError("Unsupported file format")
 
-
-        
+            
     def _make_thumbnail(self, frame, thumb_w=160, thumb_h=160):
         """
         Crear miniatura segura a partir de cualquier tipo de frame.
@@ -1415,6 +1446,9 @@ class AFMLoaderWidget(QWidget):
         return merged
 
     def update_metadata_panel(self):
+        print("\n--- DEBUG: update_metadata_panel received meta ---")
+        print(json.dumps(self.meta, indent=2))
+
         # --- Num Imgs ---
         num_imgs = self.resolve_meta_value(self.meta, "num_imgs")
         if num_imgs is None and self.original_stack is not None:
@@ -1661,13 +1695,46 @@ class AFMLoaderWidget(QWidget):
             except Exception:
                 pass
     
-        finite_values = new_stack[np.isfinite(new_stack)]
-        
-        if finite_values.size:
-            z_min = np.percentile(finite_values, 0)
-            z_max = np.percentile(finite_values, 98.5)
-            self.meta["z_display_min_nm"] = float(np.min(z_min))
-            self.meta["z_display_max_nm"] = float(np.max(z_max))
+        # ------------------------------------------------------------
+        # NORMALIZACIÓN Z: cada frame parte de cero
+        # ------------------------------------------------------------
+        stack = new_stack.astype(np.float32).copy()
+
+        zmax_list = []
+
+        for i in range(stack.shape[0]):
+            frame = stack[i]
+            finite = np.isfinite(frame)
+            if finite.any():
+                fmin = np.min(frame[finite])
+                frame[finite] -= fmin               # Zmin = 0
+                fmax = np.max(frame[finite])        # altura real del frame
+                zmax_list.append(fmax)
+            stack[i] = frame
+
+        self.original_stack = stack
+        self.current_stack = stack.copy()
+
+        # ------------------------------------------------------------
+        # Zmax global del stack
+        # ------------------------------------------------------------
+        if zmax_list:
+            zmax_global = float(np.max(zmax_list))
+            self.meta["z_display_min_nm"] = 0.0
+            self.meta["z_display_max_nm"] = zmax_global
+
+        # ------------------------------------------------------------
+        # Grayscale Z max (nm): mediana de alturas máximas
+        # ------------------------------------------------------------
+        if zmax_list:
+            grayscale_auto = float(np.median(zmax_list))
+            self.meta["z_auto_display_max_nm"] = grayscale_auto
+
+            # actualizar el campo del menú automáticamente
+            self.z_grayscale_max_input.blockSignals(True)
+            self.z_grayscale_max_input.setText(f"{grayscale_auto:.6g}")
+            self.z_grayscale_max_input.blockSignals(False)
+
 
     
         self.spin_frame.setMaximum(len(self.current_stack) - 1)

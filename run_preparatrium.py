@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-
+subprocess.call("clear" if sys.platform != "win32" else "cls", shell=True)
 def ensure_dependencies() -> None:
 	requirements_file = Path(__file__).with_name("Requirements.txt")
 	subprocess.check_call([
@@ -15,7 +15,6 @@ def ensure_dependencies() -> None:
 		"-r",
 		str(requirements_file),
 	])
-
 
 ensure_dependencies()
 

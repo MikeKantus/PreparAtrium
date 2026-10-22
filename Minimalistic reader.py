@@ -242,7 +242,6 @@ class MinimalReader(QWidget):
         else:
             self.meta_view.setText(json.dumps(meta, indent=2))
 
-
 if __name__ == "__main__":
     app = QApplication(sys.argv)
     w = MinimalReader()
