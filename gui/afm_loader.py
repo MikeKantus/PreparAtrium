@@ -15,8 +15,9 @@ from PySide6.QtWidgets import (
     QWidget, QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QListWidget,
     QFileDialog, QComboBox, QSlider, QProgressBar, QApplication,
     QSpinBox, QSizePolicy, QCheckBox, QListWidgetItem, QFrame, QGridLayout,
-    QToolButton, QSplitter, QGroupBox, QLineEdit, QDoubleSpinBox,
+    QToolButton, QSplitter, QGroupBox, QLineEdit, QDoubleSpinBox, QListView
 )
+
 from PySide6.QtGui import QPixmap, QImage, QIcon, QFont
 from AFMReader.asd import load_asd
 from AFMReader.spm import load_spm
@@ -25,7 +26,7 @@ from core.ui_utils import frame_to_qimage_safe
 from gui.styles.app_theme import section_title
 from core.preloader_hsafm import preload_hsafm_folder
 from core.afm_filters import (
-    SMOOTH_METHODS, despike_outliers, line_level, median_filter, plane_fit_subtract, smooth_filter,
+    smooth_filter, despike_outliers, line_level, median_filter, plane_fit_subtract, smooth_filter,
 )
 from core.video_annotations import annotate_frame
 from playnano.processing.filters import (
@@ -101,26 +102,27 @@ class AFMLoaderWidget(QWidget):
     def __init__(self, main_window=None):
         super().__init__()
         self.main_window = main_window
-        self.speed_multiplier = 1.0
+
+        # --- Window ---
+        self.resize(1680, 1050)
         self.setMinimumWidth(200)
+
+        # --- Internal state ---
+        self.speed_multiplier = 1.0
         self.original_stack = None
+        self.current_stack = None
         self.processed_stack = None
         self.meta = {}
+        self.meta.setdefault("processing_templates", {})
         self.current_file_or_folder = os.getcwd()
         self.current_frame = 0
         self.thumbnail_cache = {}
-        import logging
-        # Silenciar AFMReader completamente
-        logging.getLogger("AFMReader").setLevel(logging.WARNING)
-        logging.getLogger("jpk").setLevel(logging.WARNING)
-        logging.getLogger("AFMReader.jpk").setLevel(logging.WARNING)
-
-        # Equivalencias de metadatos entre formatos
+                # Equivalencias de metadatos entre formatos
         self.meta_aliases = {
             "num_imgs": ["num_imgs", "n_frames", "frames", "frame_count"],
             "pixel_size_nm": ["pixel_size_nm", "px_size_nm", "nm_per_pixel", "pixel_nm"],
             "x_range_nm": ["x_range_nm", "scan_size_x_nm", "range_x_nm", "x_nm"],
-            "y_range_nm": ["y_range_nm", "scan_size_y_nm", "range_y_nm","y_nm"],
+            "y_range_nm": ["y_range_nm", "scan_size_y_nm", "range_y_nm", "y_nm"],
             "frame_rate": ["frame_rate", "line_rate_hz", "scan_rate_hz"],
             "real_fps": ["FPS", "real_fps", "fps"],
             "x_pixels": ["x_pixels", "x_num_pix", "width_px"],
@@ -128,393 +130,286 @@ class AFMLoaderWidget(QWidget):
             "channel": ["channel", "mode", "signal"]
         }
 
-        # fonts and sizes
+        # --- Fonts ---
         self.btn_font = QFont()
         self.btn_font.setPointSize(10)
 
-        # Top controls
-        self.btn_open = QPushButton("Open folder / files")
-        self.btn_open.setIcon(QIcon.fromTheme("folder-open"))
-        self.btn_open.setMinimumHeight(36)
-        self.btn_open.setFont(self.btn_font)
-        self.btn_open.clicked.connect(self.open_folder_or_files)
-        #Button up
-        self.btn_up = QPushButton("Up")
-        self.btn_up.setMinimumHeight(36)
-        self.btn_up.setFont(self.btn_font)
-        self.btn_up.clicked.connect(self.go_up_one_level)
+        # ============================================================
+        #  A1 + A2 — EXPLORADOR DE FOLDERS Y ARCHIVOS
+        # ============================================================
 
-        # File list with thumbnails
+        # Top bar
+        self.combo_parent_files = QComboBox()
+        font_small = QFont()
+        font_small.setPointSize(8)
+        self.combo_parent_files.setFont(font_small)
+        self.combo_parent_files.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+        self.combo_parent_files.setMinimumContentsLength(20)
+        self.combo_parent_files.setMaximumWidth(300)
+
+        self.btn_refresh_files = QToolButton()
+        self.btn_refresh_files.setText("Refresh")
+        self.btn_up = QPushButton("Up")
+        self.btn_open_in_explorer = QToolButton()
+        self.btn_open_in_explorer.setText("Open folder")
+
+        top_bar = QHBoxLayout()
+        top_bar.addWidget(QLabel("Explore:"))
+
+        top_buttonsOpen = QHBoxLayout()
+        top_buttonsOpen.addWidget(self.combo_parent_files)
+        
+        top_folders = QHBoxLayout() 
+        top_folders.addWidget(self.btn_open_in_explorer)
+        top_folders.addWidget(self.btn_refresh_files)
+        top_folders.addWidget(self.btn_up)
+        
+
+        # Folder preview (A1)
+        self.list_file_preview = QListWidget()
+        self.list_file_preview.setViewMode(QListWidget.IconMode)
+        self.list_file_preview.setIconSize(QSize(64, 48))
+        self.list_file_preview.setMaximumHeight(350)
+        self.list_file_preview.setSizePolicy(QSizePolicy.MinimumExpanding, QSizePolicy.Expanding)
+        self.list_file_preview.setMinimumWidth(150)
+
+        self.list_file_preview.setWrapping(True)
+        self.list_file_preview.setFlow(QListView.LeftToRight)
+        self.list_file_preview.setResizeMode(QListWidget.Adjust)
+        self.list_file_preview.setMovement(QListWidget.Static)
+        self.list_file_preview.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.list_file_preview.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.list_file_preview.setGridSize(QSize(75,75))  # ← Controls how many items fit per row
+        self.list_file_preview.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        
+        # File list (A2)
         self.list_files = QListWidget()
         self.list_files.setIconSize(QSize(48, 48))
         self.list_files.setSelectionMode(QListWidget.ExtendedSelection)
-        # connect to selection handler (method implemented below)
-        self.list_files.itemSelectionChanged.connect(self.on_list_selection_changed)
+        self.list_files.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        # Allow mixed sizes (A2)
+        self.chk_allow_mixed_sizes = QCheckBox("Allow mixed images")
+        self.chk_allow_mixed_sizes.setChecked(False)
 
-        # Preview
-        self.label_preview = QLabel("Preview")
-        self.label_preview.setAlignment(Qt.AlignCenter)
-        self.label_preview.setScaledContents(False)            # no escalar el contenido para forzar cambio de tamaño del label
-        self.label_preview.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        self.label_preview.setMinimumSize(480, 360)
-        self.label_preview.setMaximumSize(1280, 960)
-        self.label_preview.setFrameShape(QFrame.StyledPanel)
-        self.label_preview.setStyleSheet("background: #111318; border: 1px solid #3d4049; border-radius: 8px;")
 
-        # Metadata frame (panel)
-        self.meta_frame = QFrame()
-        self.meta_frame.setFrameShape(QFrame.StyledPanel)
+        # ============================================================
+        #  B1 — FILTROS SIMPLES + AVANZADOS
+        # ============================================================
 
-        # Leveling / flatten
+        # Simple filters
         self.combo_level = QComboBox()
         self.combo_level.addItems(["None", "Plane", "Line"])
         self.combo_flatten = QComboBox()
         self.combo_flatten.addItems(["None", "Histogram", "Polynomial"])
-
-        # Histogram sliders (moved under preview for preview control)
-        self.slider_lower = QSlider(Qt.Horizontal)
-        self.slider_lower.setRange(0, 100)
-        self.slider_lower.setValue(0)
-        self.slider_upper = QSlider(Qt.Horizontal)
-        self.slider_upper.setRange(0, 100)
-        self.slider_upper.setValue(100)
-        self.slider_lower.valueChanged.connect(self.on_histogram_slider_changed)
-        self.slider_upper.valueChanged.connect(self.on_histogram_slider_changed)
-
-        # Overlay options
-        self.checkbox_overlay = QCheckBox("Overlay timestamp (s)")
-        self.checkbox_overlay.setChecked(False)
-        self.checkbox_overlay_frame = QCheckBox("Overlay frame #")
-        self.checkbox_overlay_frame.setChecked(False)
-        self.combo_overlay_text_size = QComboBox()
-        self.combo_overlay_text_size.addItems(["Small", "Medium", "Large"])
-        self.combo_overlay_text_size.setCurrentText("Medium")
-        self.combo_overlay_text_color = QComboBox()
-        self.combo_overlay_text_color.addItems(["White", "Black", "Yellow", "Cyan", "Red"])
-        self.combo_overlay_text_color.setCurrentText("White")
-        self.checkbox_scale_bar = QCheckBox("Scale bar (1/5 width)")
-        self.checkbox_scale_bar.setChecked(False)
-        self.combo_scale_bar_color = QComboBox()
-        self.combo_scale_bar_color.addItems(["White", "Black", "Yellow", "Cyan", "Red"])
-        self.combo_scale_bar_color.setCurrentText("White")
-        self.combo_color_palette = QComboBox()
-        self.combo_color_palette.addItems(["Grayscale", "Viridis", "Plasma", "Turbo", "Hot"])
-        self.z_grayscale_max_input = QLineEdit()
-        self.z_grayscale_max_input.setPlaceholderText("Automatic")
-        self.z_grayscale_max_input.setToolTip("Maximum height in nm shown by the grayscale")
-        self.z_grayscale_max_input.editingFinished.connect(self._update_grayscale_z_max)
-
-        # Playback controls
-        self.btn_play = QPushButton("Play")
-        self.btn_play.setMinimumHeight(36)
-        self.btn_play.setFont(self.btn_font)
-        self.btn_pause = QPushButton("Pause")
-        self.btn_pause.setMinimumHeight(36)
-        self.btn_pause.setFont(self.btn_font)
-        self.btn_prev = QPushButton("Prev")
-        self.btn_prev.setMinimumHeight(36)
-        self.btn_prev.setFont(self.btn_font)
-        self.btn_next = QPushButton("Next")
-        self.btn_next.setMinimumHeight(36)
-        self.btn_next.setFont(self.btn_font)
-
-        self.spin_frame = QSpinBox()
-        self.spin_frame.setMinimum(0)
-        self.spin_frame.valueChanged.connect(self.on_spin_frame_changed)
-
-        self.slider_time = QSlider(Qt.Horizontal)
-        self.slider_time.setMinimum(0)
-        self.slider_time.valueChanged.connect(self.on_slider_time_changed)
-
-        self.btn_play.clicked.connect(self.start_play)
-        self.btn_pause.clicked.connect(self.stop_play)
-        self.btn_prev.clicked.connect(self.prev_frame)
-        self.btn_next.clicked.connect(self.next_frame)
-
-        # Apply / send / save
         self.btn_apply = QPushButton("Apply filters")
-        self.btn_apply.setMinimumHeight(36)
-        self.btn_apply.setFont(self.btn_font)
-        self.btn_apply.clicked.connect(self.apply_filters)
 
-        self.btn_send = QPushButton("Send to Drift")
-        self.btn_send.setMinimumHeight(36)
-        self.btn_send.setFont(self.btn_font)
-        self.btn_send.clicked.connect(self.send_to_drift)
-
-        self.btn_save = QPushButton("Save metadata + video")
-        self.btn_save.setMinimumHeight(36)
-        self.btn_save.setFont(self.btn_font)
-        self.btn_save.clicked.connect(self.save_metadata_and_video)
-
-        # Status / progress
-        self.status_label = QLabel("Status: ready")
-        self.progress = QProgressBar()
-        self.progress.setVisible(False)
-
-        # --- LEFT COLUMN: Explorer (combo + preview) arriba, file list abajo (splitter) ---
-        # Top explorer widgets
-        self.combo_parent_files = QComboBox()
-        self.combo_parent_files.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.combo_parent_files.setToolTip("Selecciona carpeta/fichero en el nivel superior")
-
-        self.btn_refresh_files = QToolButton()
-        self.btn_refresh_files.setText("Refresh")
-        self.btn_refresh_files.setToolTip("Refrescar lista de ficheros/carpeta")
-
-        self.btn_open_in_explorer = QToolButton()
-        self.btn_open_in_explorer.setText("Open folder")
-        self.btn_open_in_explorer.setToolTip("Abrir carpeta en el explorador del sistema")
-
-        # Preview list (miniaturas horizontales)
-        self.list_file_preview = QListWidget()
-        self.list_file_preview.setViewMode(QListWidget.IconMode)
-        self.list_file_preview.setIconSize(QSize(64, 48))
-        self.list_file_preview.setResizeMode(QListWidget.Adjust)
-        self.list_file_preview.setMovement(QListWidget.Static)
-        self.list_file_preview.setMaximumHeight(140)
-        self.list_file_preview.setSpacing(6)
-        self.list_file_preview.setSelectionMode(QListWidget.SingleSelection)
-        self.list_file_preview.setSelectionBehavior(QListWidget.SelectItems)
-        self.list_file_preview.setEditTriggers(QListWidget.NoEditTriggers)
-        self.list_file_preview.setMouseTracking(True)
-
-        self.list_file_preview.itemClicked.connect(self.preview_folder_contents)
-        self.list_file_preview.itemDoubleClicked.connect(self.enter_folder)
-
-        # Top bar layout (combo + buttons)
-        top_bar = QHBoxLayout()
-        top_bar.addWidget(QLabel("Explore:"))
-        top_bar.addWidget(self.combo_parent_files)
-        top_bar.addWidget(self.btn_refresh_files)
-        top_bar.addWidget(self.btn_up)
-        top_bar.addWidget(self.btn_open_in_explorer)
-
-        # Build a widget for the top explorer area
-        explorer_widget = QFrame()
-        explorer_layout = QVBoxLayout(explorer_widget)
-        explorer_layout.setContentsMargins(4, 4, 4, 4)
-        explorer_layout.addLayout(top_bar)
-        explorer_layout.addWidget(self.list_file_preview)
-
-        # Now create a splitter so the top explorer and the file list share the left column
-        self.left_splitter = QSplitter(Qt.Vertical)
-        # Put explorer widget on top
-        self.left_splitter.addWidget(explorer_widget)
-        # Put the file list below
-        self.left_splitter.addWidget(self.list_files)
-        # Set initial sizes (top smaller than bottom)
-        self.left_splitter.setSizes([800, 1200])
-        self.left_splitter.setMaximumWidth(500)
-        # Allow mixed sizes
-        self.chk_allow_mixed_sizes = QCheckBox("Allow mixed images")
-        self.chk_allow_mixed_sizes.setChecked(False)
-        self.chk_allow_mixed_sizes.toggled.connect(self._on_toggle_mixed_sizes)
-
-        self.group_advanced = QGroupBox("Advanced Leveling / Flattening")
-       
-        # Now create the left_col layout and add the splitter and the leveling controls below
-        left_col = QVBoxLayout()
-        left_col.addWidget(self.left_splitter, 1)
-        left_col.addWidget(self.chk_allow_mixed_sizes)
         level_grid = QGridLayout()
         level_grid.addWidget(QLabel("Leveling"), 0, 0)
         level_grid.addWidget(self.combo_level, 0, 1)
         level_grid.addWidget(QLabel("Flatten"), 1, 0)
         level_grid.addWidget(self.combo_flatten, 1, 1)
-        level_grid.setColumnStretch(1, 1)
-        left_col.addLayout(level_grid)
-        left_col.addWidget(self.btn_apply)
-        #left_col.addStretch()
-        
-        #video stacks
-        self.original_stack = None
-        self.current_stack = None
-        self.processed_stack = None
 
-        # --- Advanced Leveling / Flattening Controls ---
-       
+        # Advanced filters
+        self.group_advanced = QGroupBox("Advanced Leveling / Flattening")
         layout_adv = QVBoxLayout()
+
+        # Plane leveling
         self.chk_plane_level = QCheckBox("Robust plane leveling")
-        self.chk_plane_level.setChecked(True)
         self.spin_plane_order = QSpinBox()
         self.spin_plane_order.setRange(1, 3)
-        self.spin_plane_order.setValue(1)
         self.spin_plane_iterations = QSpinBox()
         self.spin_plane_iterations.setRange(1, 10)
-        self.spin_plane_iterations.setValue(3)
-        plane_layout = QHBoxLayout()
-        plane_layout.addWidget(QLabel("Plane order"))
-        plane_layout.addWidget(self.spin_plane_order)
-        plane_layout.addWidget(QLabel("Robust passes"))
-        plane_layout.addWidget(self.spin_plane_iterations)
-        layout_adv.addWidget(self.chk_plane_level)
-        layout_adv.addLayout(plane_layout)
 
+        plane_row = QHBoxLayout()
+        plane_row.addWidget(QLabel("Order"))
+        plane_row.addWidget(self.spin_plane_order)
+        plane_row.addWidget(QLabel("Passes"))
+        plane_row.addWidget(self.spin_plane_iterations)
+
+        layout_adv.addWidget(self.chk_plane_level)
+        layout_adv.addLayout(plane_row)
+
+        # Line leveling
         self.combo_line_level = QComboBox()
-        self.combo_line_level.addItems(["No line leveling", "Median offset", "Median slope", "Mean offset", "Mean slope"])
+        self.combo_line_level.addItems([
+            "No line leveling", "Median offset", "Median slope",
+            "Mean offset", "Mean slope"
+        ])
         layout_adv.addWidget(QLabel("Line leveling"))
         layout_adv.addWidget(self.combo_line_level)
 
+        # Median filter
         self.chk_median_filter = QCheckBox("Median filter")
         self.spin_median_size = QSpinBox()
         self.spin_median_size.setRange(1, 15)
-        self.spin_median_size.setSingleStep(2)
-        self.spin_median_size.setValue(3)
-        median_layout = QHBoxLayout()
-        median_layout.addWidget(self.chk_median_filter)
-        median_layout.addWidget(QLabel("Kernel"))
-        median_layout.addWidget(self.spin_median_size)
-        layout_adv.addLayout(median_layout)
+        median_row = QHBoxLayout()
+        median_row.addWidget(self.chk_median_filter)
+        median_row.addWidget(QLabel("Kernel"))
+        median_row.addWidget(self.spin_median_size)
+        layout_adv.addLayout(median_row)
 
-        self.chk_despike = QCheckBox("Remove local spikes")
+        # Despike
+        self.chk_despike = QCheckBox("Remove spikes")
         self.spin_despike_sigma = QSpinBox()
         self.spin_despike_sigma.setRange(1, 10)
-        self.spin_despike_sigma.setValue(3)
         self.spin_despike_neighborhood = QSpinBox()
         self.spin_despike_neighborhood.setRange(1, 7)
-        self.spin_despike_neighborhood.setValue(3)
-        despike_layout = QHBoxLayout()
-        despike_layout.addWidget(self.chk_despike)
-        despike_layout.addWidget(QLabel("Sigma"))
-        despike_layout.addWidget(self.spin_despike_sigma)
-        despike_layout.addWidget(QLabel("Radius"))
-        despike_layout.addWidget(self.spin_despike_neighborhood)
-        layout_adv.addLayout(despike_layout)
+        despike_row = QHBoxLayout()
+        despike_row.addWidget(self.chk_despike)
+        despike_row.addWidget(QLabel("Sigma"))
+        despike_row.addWidget(self.spin_despike_sigma)
+        despike_row.addWidget(QLabel("Radius"))
+        despike_row.addWidget(self.spin_despike_neighborhood)
+        layout_adv.addLayout(despike_row)
 
-        # Smoothing: one dropdown chooses the method, the spin boxes below apply to it
+        # Smooth
         self.combo_smooth = QComboBox()
-        self.combo_smooth.addItems(SMOOTH_METHODS)
+        self.combo_smooth.addItems(["None", "Gaussian smooth", "Kernel (mean) smooth", "Savitzky-Golay smooth"])
         self.spin_smooth_sigma = QDoubleSpinBox()
         self.spin_smooth_sigma.setRange(0.1, 10.0)
-        self.spin_smooth_sigma.setSingleStep(0.1)
-        self.spin_smooth_sigma.setValue(1.0)
         self.spin_smooth_size = QSpinBox()
         self.spin_smooth_size.setRange(3, 51)
-        self.spin_smooth_size.setSingleStep(2)
-        self.spin_smooth_size.setValue(5)
         self.spin_smooth_order = QSpinBox()
         self.spin_smooth_order.setRange(1, 6)
-        self.spin_smooth_order.setValue(2)
+
         smooth_grid = QGridLayout()
         smooth_grid.addWidget(QLabel("Smoothing"), 0, 0)
         smooth_grid.addWidget(self.combo_smooth, 0, 1, 1, 3)
-        smooth_grid.addWidget(QLabel("Sigma (px)"), 1, 0)
+        smooth_grid.addWidget(QLabel("Sigma"), 1, 0)
         smooth_grid.addWidget(self.spin_smooth_sigma, 1, 1)
-        smooth_grid.addWidget(QLabel("Window (px)"), 1, 2)
+        smooth_grid.addWidget(QLabel("Window"), 1, 2)
         smooth_grid.addWidget(self.spin_smooth_size, 1, 3)
-        smooth_grid.addWidget(QLabel("Poly order"), 2, 2)
+        smooth_grid.addWidget(QLabel("Order"), 2, 2)
         smooth_grid.addWidget(self.spin_smooth_order, 2, 3)
         layout_adv.addLayout(smooth_grid)
-        self.combo_smooth.currentTextChanged.connect(self._update_smooth_controls)
-        self._update_smooth_controls()
 
-        # Apply advanced pipeline button, accept and restart
-        self.btn_apply_advanced = QPushButton("Apply Advanced Leveling")
+        # Advanced buttons
+        self.btn_apply_advanced = QPushButton("Apply Advanced")
         self.btn_accept = QPushButton("Accept preview")
-        self.btn_accept.setMinimumHeight(36)
-        self.btn_accept.setFont(self.btn_font)
         self.btn_restart = QPushButton("Restart editing")
-        self.btn_restart.setMinimumHeight(36)
-        self.btn_restart.setFont(self.btn_font)
-        row = QHBoxLayout()
-        row.addWidget(self.btn_apply_advanced)
-        row.addWidget(self.btn_accept)
-        row.addWidget(self.btn_restart)
-        layout_adv.addLayout(row)
+
+        adv_buttons = QHBoxLayout()
+        adv_buttons.addWidget(self.btn_apply_advanced)
+        adv_buttons.addWidget(self.btn_accept)
+        adv_buttons.addWidget(self.btn_restart)
+        layout_adv.addLayout(adv_buttons)
 
         self.group_advanced.setLayout(layout_adv)
-        left_col.addWidget(self.group_advanced)
-        #Video accept and restart
-        
-        # Explorer connections
-        self.btn_refresh_files.clicked.connect(lambda: self.populate_parent_combo(getattr(self, "current_file_or_folder", os.getcwd())))
-        self.btn_apply_advanced.clicked.connect(lambda: self.apply_advanced_pipeline(self.current_stack))
-        self.btn_open_in_explorer.clicked.connect(self.open_selected_folder_in_explorer)
-        self.combo_parent_files.currentIndexChanged.connect(lambda idx: self.refresh_file_preview())
-        self.btn_accept.clicked.connect(self.accept_preview)
-        self.btn_restart.clicked.connect(self.restart_editing)
-        for control in (self.checkbox_overlay, self.checkbox_overlay_frame, self.checkbox_scale_bar):
-            control.toggled.connect(self.update_preview)
-        self.combo_overlay_text_size.currentTextChanged.connect(self.update_preview)
-        self.combo_overlay_text_color.currentTextChanged.connect(self.update_preview)
-        self.combo_scale_bar_color.currentTextChanged.connect(self.update_preview)
-        self.combo_color_palette.currentTextChanged.connect(self.update_preview)
-        
-        # Si quieres que la preview se llene al inicio, llama populate_parent_combo tras definir current_file_or_folder
 
-        center_col = QVBoxLayout()
-        center_col.addWidget(self.label_preview)
+        # ============================================================
+        #  C1 — VIDEO DISPLAY
+        # ============================================================
 
-        # display options under the preview, in a compact grid
+        self.label_preview = QLabel("Preview")
+        self.label_preview.setAlignment(Qt.AlignCenter)
+        self.label_preview.setMinimumSize(480, 360)
+        self.label_preview.setMaximumSize(1280, 960)
+
+        # ============================================================
+        #  D1 — SAVE + DRIFT
+        # ============================================================
+
+        self.btn_send = QPushButton("Send to Drift")
+        self.btn_save = QPushButton("Save metadata + video")
+
+        # ============================================================
+        #  B2 — HISTORIAL
+        # ============================================================
+
+        self.list_history = QListWidget()
+        self.list_templates = QListWidget()
+        self.list_templates.addItem("HS-AFM standard")
+        self.list_templates.itemClicked.connect(self._on_template_clicked)
+
+        self.meta["processing_templates"]["HS-AFM standard"] = [
+            ("plane", {"order": 1, "robust": True, "iters": 3}),
+            ("line", {"method": "median", "fit": "offset"}),
+            ("median", {"size": 3}),
+            ("despike", {"k_sigma": 3, "neigh": 3}),
+            ("smooth", {"method": "Gaussian smooth", "sigma": 1.0}),
+        ]
+
+        # ============================================================
+        #  D2 — DISPLAY + PLAYBACK + METADATA
+        # ============================================================
+
+        # Display box
         display_box = QGroupBox("Display")
-        hist_controls = QGridLayout(display_box)
-        hist_controls.addWidget(QLabel("Histogram lower %"), 0, 0)
-        hist_controls.addWidget(self.slider_lower, 0, 1, 1, 3)
-        hist_controls.addWidget(QLabel("Histogram upper %"), 1, 0)
-        hist_controls.addWidget(self.slider_upper, 1, 1, 1, 3)
-        hist_controls.addWidget(self.checkbox_overlay, 2, 0, 1, 2)
-        hist_controls.addWidget(self.checkbox_overlay_frame, 2, 2, 1, 2)
-        hist_controls.addWidget(self.checkbox_scale_bar, 3, 0, 1, 2)
-        hist_controls.addWidget(QLabel("Text size"), 4, 0)
-        hist_controls.addWidget(self.combo_overlay_text_size, 4, 1)
-        hist_controls.addWidget(QLabel("Text color"), 4, 2)
-        hist_controls.addWidget(self.combo_overlay_text_color, 4, 3)
-        hist_controls.addWidget(QLabel("Scale bar color"), 5, 0)
-        hist_controls.addWidget(self.combo_scale_bar_color, 5, 1)
-        hist_controls.addWidget(QLabel("Video palette"), 5, 2)
-        hist_controls.addWidget(self.combo_color_palette, 5, 3)
-        hist_controls.addWidget(QLabel("Grayscale Z max (nm)"), 6, 0, 1, 2)
-        hist_controls.addWidget(self.z_grayscale_max_input, 6, 2, 1, 2)
-        hist_controls.setColumnStretch(1, 1)
-        hist_controls.setColumnStretch(3, 1)
-        center_col.addWidget(display_box)
+        display_grid = QGridLayout(display_box)
+
+        self.slider_lower = QSlider(Qt.Horizontal)
+        self.slider_upper = QSlider(Qt.Horizontal)
+        self.checkbox_overlay = QCheckBox("Overlay timestamp")
+        self.checkbox_overlay_frame = QCheckBox("Overlay frame #")
+        self.combo_overlay_text_size = QComboBox()
+        self.combo_overlay_text_size.addItems(["Small", "Medium", "Large"])
+        self.combo_overlay_text_color = QComboBox()
+        self.combo_overlay_text_color.addItems(["White", "Black", "Yellow", "Cyan", "Red"])
+        self.checkbox_scale_bar = QCheckBox("Scale bar")
+        self.combo_scale_bar_color = QComboBox()
+        self.combo_scale_bar_color.addItems(["White", "Black", "Yellow", "Cyan", "Red"])
+        self.combo_color_palette = QComboBox()
+        self.combo_color_palette.addItems(["Grayscale", "Viridis", "Plasma", "Turbo", "Hot"])
+        self.z_grayscale_max_input = QLineEdit()
+        self.btn_set_grayscale_median = QPushButton("Set median")
+        self.btn_set_grayscale_max = QPushButton("Set max")
+
+        display_grid.addWidget(QLabel("Histogram lower %"), 0, 0)
+        display_grid.addWidget(self.slider_lower, 0, 1, 1, 3)
+        display_grid.addWidget(QLabel("Histogram upper %"), 1, 0)
+        display_grid.addWidget(self.slider_upper, 1, 1, 1, 3)
+        display_grid.addWidget(self.checkbox_overlay, 2, 0)
+        display_grid.addWidget(self.checkbox_overlay_frame, 2, 1)
+        display_grid.addWidget(self.checkbox_scale_bar, 3, 0)
+        display_grid.addWidget(QLabel("Text size"), 4, 0)
+        display_grid.addWidget(self.combo_overlay_text_size, 4, 1)
+        display_grid.addWidget(QLabel("Text color"), 4, 2)
+        display_grid.addWidget(self.combo_overlay_text_color, 4, 3)
+        display_grid.addWidget(QLabel("Scale bar color"), 5, 0)
+        display_grid.addWidget(self.combo_scale_bar_color, 5, 1)
+        display_grid.addWidget(QLabel("Video palette"), 5, 2)
+        display_grid.addWidget(self.combo_color_palette, 5, 3)
+        display_grid.addWidget(QLabel("Grayscale Z max (nm)"), 6, 0)
+        display_grid.addWidget(self.z_grayscale_max_input, 6, 1)
+        display_grid.addWidget(self.btn_set_grayscale_median, 7, 0)
+        display_grid.addWidget(self.btn_set_grayscale_max, 7, 1)
+
+        # Playback
+        self.btn_prev = QPushButton("Prev")
+        self.btn_play = QPushButton("Play")
+        self.btn_pause = QPushButton("Pause")
+        self.btn_next = QPushButton("Next")
+        self.spin_frame = QSpinBox()
+        self.slider_time = QSlider(Qt.Horizontal)
 
         play_row = QHBoxLayout()
         play_row.addWidget(self.btn_prev)
         play_row.addWidget(self.btn_play)
         play_row.addWidget(self.btn_pause)
         play_row.addWidget(self.btn_next)
-        play_row.addWidget(QLabel("Frame:"))
+        play_row.addWidget(QLabel("Frame"))
         play_row.addWidget(self.spin_frame)
-        center_col.addLayout(play_row)
-        speed_row = QHBoxLayout()
-        self.speed_input = QLineEdit()
-        self.speed_input.setPlaceholderText("Speed multiplier")
-        self.speed_input.setText("1.0")
 
+        # Speed
+        self.speed_input = QLineEdit("1.0")
         self.btn_set_speed = QPushButton("Set speed")
-        self.btn_set_speed.clicked.connect(self.update_speed)
-
-        speed_row.addWidget(QLabel("Speed:"))
+        speed_row = QHBoxLayout()
+        speed_row.addWidget(QLabel("Speed"))
         speed_row.addWidget(self.speed_input)
         speed_row.addWidget(self.btn_set_speed)
 
-        center_col.addLayout(speed_row)
+        # Status + progress
+        self.status_label = QLabel("Status: ready")
+        self.progress = QProgressBar()
+        self.progress.setVisible(False)
 
-        center_col.addWidget(self.slider_time)
-        center_col.addWidget(self.progress)
-        center_col.addWidget(self.status_label)
-
-        right_col = QVBoxLayout()
-        right_col.addStretch()
-        right_col.addStretch()
-        right_col.addWidget(self.btn_send)
-        right_col.addWidget(self.btn_save)
-
-        # --- Metadata panel (grid) ---
-        # Import QGridLayout at top of file if not already imported:
-        # from PySide6.QtWidgets import QGridLayout
+        # Metadata panel
+        self.meta_frame = QFrame()
         meta_layout = QGridLayout(self.meta_frame)
-
-        # Header
-        meta_layout.addWidget(QLabel("<b>Parameter</b>"), 0, 0)
-        meta_layout.addWidget(QLabel("<b>Value</b>"), 0, 1)
-
-        # Rows to show
         self.meta_labels = {}
-        rows = [
-           ("Num Imgs", "num_imgs"),
+
+        for i, (label, key) in enumerate([
+            ("Num Imgs", "num_imgs"),
             ("y pixels", "y_pixels"),
             ("x pixels", "x_pixels"),
             ("X-Range (nm)", "x_range_nm"),
@@ -522,37 +417,131 @@ class AFMLoaderWidget(QWidget):
             ("Z min (nm)", "z_display_min_nm"),
             ("Z max (nm)", "z_display_max_nm"),
             ("Line/s", "frame_rate"),
-            ("FPS", "real_fps"),          
+            ("FPS", "real_fps"),
             ("Channel", "channel")
-        ]
-        for i, (label_text, key) in enumerate(rows, start=1):
-            meta_layout.addWidget(QLabel(label_text), i, 0)
-            val_label = QLabel("-")
-            meta_layout.addWidget(val_label, i, 1)
-            self.meta_labels[key] = val_label
+        ]):
+            meta_layout.addWidget(QLabel(label), i, 0)
+            val = QLabel("-")
+            meta_layout.addWidget(val, i, 1)
+            self.meta_labels[key] = val
 
-        # Add metadata frame to right column
-        right_col.addWidget(section_title("Metadata"))
-        right_col.addWidget(self.meta_frame)
+        # ============================================================
+        #  CONNECTIONS
+        # ============================================================
 
-        main_layout = QHBoxLayout()
-        main_layout.addLayout(left_col, 0)
-        main_layout.addLayout(center_col, 1)
-        main_layout.addLayout(right_col, 0)
+        self.btn_refresh_files.clicked.connect(lambda: self.populate_parent_combo(self.current_file_or_folder))
+        self.btn_up.clicked.connect(self.go_up_one_level)
+        self.btn_open_in_explorer.clicked.connect(self.open_selected_folder_in_explorer)
+        self.combo_parent_files.currentIndexChanged.connect(lambda _: self.refresh_file_preview())
+
+        self.list_file_preview.itemClicked.connect(self.preview_folder_contents)
+        self.list_file_preview.itemDoubleClicked.connect(self.enter_folder)
+        self.list_files.itemSelectionChanged.connect(self.on_list_selection_changed)
+        self.chk_allow_mixed_sizes.toggled.connect(self._on_toggle_mixed_sizes)
+
+        self.btn_apply.clicked.connect(self.apply_filters)
+        self.btn_apply_advanced.clicked.connect(lambda: self.apply_advanced_pipeline(self.current_stack))
+        self.btn_accept.clicked.connect(self.accept_preview)
+        self.btn_restart.clicked.connect(self.restart_editing)
+
+        self.slider_lower.valueChanged.connect(self.on_histogram_slider_changed)
+        self.slider_upper.valueChanged.connect(self.on_histogram_slider_changed)
+        self.z_grayscale_max_input.editingFinished.connect(self._update_grayscale_z_max)
+        self.btn_set_grayscale_median.clicked.connect(self._set_grayscale_to_median)
+        self.btn_set_grayscale_max.clicked.connect(self._set_grayscale_to_max)
+
+        self.btn_prev.clicked.connect(self.prev_frame)
+        self.btn_play.clicked.connect(self.start_play)
+        self.btn_pause.clicked.connect(self.stop_play)
+        self.btn_next.clicked.connect(self.next_frame)
+        self.spin_frame.valueChanged.connect(self.on_spin_frame_changed)
+        self.slider_time.valueChanged.connect(self.on_slider_time_changed)
+        self.btn_set_speed.clicked.connect(self.update_speed)
+
+        self.btn_send.clicked.connect(self.send_to_drift)
+        self.btn_save.clicked.connect(self.save_metadata_and_video)
+        # ============================================================
+        #  COLUMNAS A1–D2
+        # ============================================================
+
+        explorer_col = QVBoxLayout()
+        explorer_col.addLayout(top_bar)
+        explorer_col.addLayout(top_buttonsOpen)
+        explorer_col.addLayout(top_folders)  
+        explorer_col.addWidget(self.list_file_preview)
+        
+        files_col = QVBoxLayout()
+        files_col.addWidget(self.list_files)
+        files_col.addWidget(self.chk_allow_mixed_sizes)
+
+        filters_col = QVBoxLayout()
+        filters_col.addLayout(level_grid)
+        filters_col.addWidget(self.btn_apply)
+        filters_col.addWidget(self.group_advanced)
+
+        history_col = QVBoxLayout()
+        history_col.addWidget(self.list_history)
+
+        video_col = QVBoxLayout()
+        video_col.addWidget(self.label_preview)
+
+        template_col = QVBoxLayout()
+        template_col.addWidget(self.list_templates)
+
+        meta_col = QVBoxLayout()
+        meta_col.addWidget(self.meta_frame)
+      
+
+        display_col = QVBoxLayout()
+        display_col.addWidget(display_box)
+        display_col.addLayout(play_row)
+        display_col.addLayout(speed_row)
+        display_col.addWidget(self.slider_time)
+        display_col.addWidget(self.status_label)
+        display_col.addWidget(self.progress)
+       
+        display_col.addWidget(self.btn_send)
+        display_col.addWidget(self.btn_save)
+
+
+        # ============================================================
+        #  GRID LAYOUT FINAL
+        # ============================================================
+
+        main_layout = QGridLayout()
         self.setLayout(main_layout)
 
-        # playback timer
+        # Row 1
+        main_layout.addLayout(explorer_col, 0, 0)   # A1
+        main_layout.addLayout(files_col, 0, 1)    # B1
+        main_layout.addLayout(video_col, 0, 2)      # C1
+        main_layout.addLayout(meta_col, 0, 3)       # D1
+
+        # Row 2
+        main_layout.addLayout(history_col, 1, 0)      # A2
+        main_layout.addLayout(filters_col, 1, 1)    # B2
+        main_layout.addLayout(display_col, 1, 2)   # C2
+        main_layout.addLayout(template_col, 1, 3)    # D2
+
+        # Column stretch (vídeo más ancho)
+        main_layout.setColumnStretch(0, 2)
+        main_layout.setColumnStretch(1, 2)
+        main_layout.setColumnStretch(2, 3)
+        main_layout.setColumnStretch(3, 1)
+
+        # Row stretch
+        main_layout.setRowStretch(0, 3)
+        main_layout.setRowStretch(1, 2)
+
+        # ============================================================
+        #  TIMER + INITIAL LOAD
+        # ============================================================
+
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._advance_frame)
 
         self.populate_parent_combo(self.current_file_or_folder)
-        # Inicializar explorer con la carpeta actual o con el directorio de trabajo
-        base = getattr(self, "current_file_or_folder", None) or os.getcwd()
-        try:
-            self.populate_parent_combo(base)
-        except Exception:
-            # no bloquear si algo falla en startup
-            pass
+
 
     # -------------------------
     # Loading folder / files
@@ -1050,7 +1039,7 @@ class AFMLoaderWidget(QWidget):
                                 self.meta[panel_key] = val
 
                     except Exception as e:
-                        print("DEBUG: error reading JSON ASD:", e)
+                        print("DEBUG: error reading JSON .ASD:", e)
 
                 # -----------------------------
                 # 3) Metadatos extendidos (JPK/STP/etc)
@@ -1123,7 +1112,7 @@ class AFMLoaderWidget(QWidget):
                     with open(out_json, "r") as f:
                         return json.load(f)
                 except Exception as e:
-                    print("DEBUG error leyendo JSON:", e)
+                    print("DEBUG error reading JSON:", e)
                     return {}
             return {}
 
@@ -1365,11 +1354,7 @@ class AFMLoaderWidget(QWidget):
             # ------------------------------------------------------------
             # Leer metadatos del archivo original .jpk-qi-image
             # ------------------------------------------------------------
-            print("--- DEBUG: Reading metadata from original JPK-QI-IMAGE ---")
             meta = self._read_metadata_jpk(p)
-            print("--- DEBUG: Metadata extracted ---")
-            print(json.dumps(meta, indent=2))
-
             # ------------------------------------------------------------
             # Selección automática del frame útil (solo 1 frame)
             # ------------------------------------------------------------
@@ -1398,9 +1383,7 @@ class AFMLoaderWidget(QWidget):
             frame = tifffile.imread(p)
             meta = self._read_metadata_jpk(p)
             return np.array([frame]), meta
-        print("--- DEBUG: Metadata returned by _read_metadata_jpk ---")
-        print(meta)
-
+       
         # ------------------------------------------------------------
         # Formato no soportado
         # ------------------------------------------------------------
@@ -1446,8 +1429,7 @@ class AFMLoaderWidget(QWidget):
         return merged
 
     def update_metadata_panel(self):
-        print("\n--- DEBUG: update_metadata_panel received meta ---")
-        print(json.dumps(self.meta, indent=2))
+       
 
         # --- Num Imgs ---
         num_imgs = self.resolve_meta_value(self.meta, "num_imgs")
@@ -1541,7 +1523,11 @@ class AFMLoaderWidget(QWidget):
         # Añadir contenido del folder
         for entry in sorted(os.listdir(folder)):
             full_path = os.path.join(folder, entry)
-            self.combo_parent_files.addItem(full_path)
+            basename = os.path.basename(full_path)
+            display_text = f".../{basename}"
+
+            self.combo_parent_files.addItem(display_text)
+            self.combo_parent_files.setItemData(self.combo_parent_files.count()-1, full_path)
 
         # Actualizar panel inferior si se selecciona algo
         self.refresh_file_preview()
@@ -1887,6 +1873,12 @@ class AFMLoaderWidget(QWidget):
 
         self.processed_stack = stack.astype(np.float32)
         self.update_preview()
+        self._recompute_grayscale_max(self.processed_stack)
+        self.meta.setdefault("processing_history", []).append(
+            f"Basic filters applied: level={self.combo_level.currentText()}, flatten={self.combo_flatten.currentText()}"
+        )
+        self.list_history.addItem(self.meta["processing_history"][-1])
+
         self.status_label.setText("Basic filters applied using PlayNano filters.py.")
 
     def _after_basic_filters(self, basic_stack):
@@ -1905,7 +1897,11 @@ class AFMLoaderWidget(QWidget):
             return
 
         self.current_stack = self.processed_stack.copy()
+        self.meta.setdefault("processing_history", []).append("Preview accepted")
+        self.list_history.addItem("Preview accepted")
+
         self.status_label.setText("Preview accepted. Current stack updated.")
+    
     def restart_editing(self):
         if self.original_stack is None:
             self.status_label.setText("No original stack loaded.")
@@ -1914,6 +1910,10 @@ class AFMLoaderWidget(QWidget):
         self.current_stack = self.original_stack.copy()
         self.processed_stack = self.current_stack.copy()
         self.update_preview()
+        self._recompute_grayscale_max(self.current_stack)
+        self.meta.setdefault("processing_history", []).append("Editing restarted")
+        self.list_history.addItem("Editing restarted")
+
         self.status_label.setText("Editing restarted. Current stack reset.")
 
     def _on_processing_finished(self, stack):
@@ -1958,11 +1958,12 @@ class AFMLoaderWidget(QWidget):
             if self.chk_median_filter.isChecked():
                 frame = median_filter(frame, size=self.spin_median_size.value())
             if self.chk_despike.isChecked():
-                frame, _ = despike_outliers(
+                frame, mask_pix, mask_line = despike_outliers(
                     frame,
                     k_sigma=float(self.spin_despike_sigma.value()),
                     neigh=self.spin_despike_neighborhood.value(),
-                )
+            )
+
             frame = smooth_filter(
                 frame, self.combo_smooth.currentText(), sigma=self.spin_smooth_sigma.value(),
                 size=self.spin_smooth_size.value(), polyorder=self.spin_smooth_order.value(),
@@ -1971,7 +1972,70 @@ class AFMLoaderWidget(QWidget):
 
         self.processed_stack = stack.astype(np.float32)
         self.update_preview()
+        self._recompute_grayscale_max(self.processed_stack)
+        self.meta.setdefault("processing_history", []).append(
+            f"Advanced leveling: plane order {self.spin_plane_order.value()}, "
+            f"robust passes {self.spin_plane_iterations.value()}, "
+            f"line leveling {self.combo_line_level.currentText()}, "
+            f"median kernel {self.spin_median_size.value()}, "
+            f"despike sigma {self.spin_despike_sigma.value()}, radius {self.spin_despike_neighborhood.value()}"
+        )
+        self.list_history.addItem(self.meta["processing_history"][-1])
         self.status_label.setText("Advanced AFM filters applied.")
+    def _recompute_grayscale_max(self, stack):
+        
+        if stack is None or not isinstance(stack, np.ndarray):
+            return
+
+        # Zmax por frame
+        zmax_list = []
+        for frame in stack:
+            finite = np.isfinite(frame)
+            if finite.any():
+                zmax_list.append(np.max(frame[finite]))
+
+        if not zmax_list:
+            return
+
+        # Valor actual que usas como auto-grayscale
+        grayscale_auto = float(np.median(zmax_list))
+
+        # NUEVO: mediana global del stack
+        finite_all = np.isfinite(stack)
+        if finite_all.any():
+            median_height = float(np.median(stack[finite_all]))
+        else:
+            median_height = 0.0
+
+        # NUEVO: máximo global del stack
+        max_height = float(np.max(stack[finite_all])) if finite_all.any() else 0.0
+
+        # Guardar en metadata
+        self.meta["z_auto_display_max_nm"] = grayscale_auto
+        self.meta["z_median_height_nm"] = median_height
+        self.meta["z_max_height_nm"] = max_height
+
+        # Actualizar el campo del menú con el valor auto
+        self.z_grayscale_max_input.blockSignals(True)
+        self.z_grayscale_max_input.setText(f"{grayscale_auto:.6g}")
+        self.z_grayscale_max_input.blockSignals(False)
+    
+    def _set_grayscale_to_median(self):
+        val = self.meta.get("z_median_height_nm", None)
+        if val is not None:
+            # Actualizar QLineEdit
+            self.z_grayscale_max_input.setText(f"{val:.6g}")
+            # Actualizar metadata usada por el viewer
+            self.meta["z_display_max_nm"] = val
+            # Refrescar viewer
+            self.update_preview()
+
+    def _set_grayscale_to_max(self):
+        val = self.meta.get("z_max_height_nm", None)
+        if val is not None:
+            self.z_grayscale_max_input.setText(f"{val:.6g}")
+            self.meta["z_display_max_nm"] = val
+            self.update_preview()
 
     # -------------------------
     # Overlay and preview helpers
@@ -2144,6 +2208,31 @@ class AFMLoaderWidget(QWidget):
                 flat[i] = b
 
         return frame
+    
+    def _apply_template(self, template):
+        stack = self.current_stack.copy()
+
+        for op, params in template:
+            if op == "plane":
+                stack = np.array([plane_fit_subtract(f, **params) for f in stack])
+            elif op == "line":
+                stack = np.array([line_level(f, **params) for f in stack])
+            elif op == "median":
+                stack = np.array([median_filter(f, **params) for f in stack])
+            elif op == "despike":
+                stack = np.array([despike_outliers(f, **params)[0] for f in stack])
+            elif op == "smooth":
+                stack = np.array([smooth_filter(f, **params) for f in stack])
+
+        self.processed_stack = stack.astype(np.float32)
+        self.update_preview()
+        self._recompute_grayscale_max(self.processed_stack)
+        self.status_label.setText("Template applied.")
+    def _on_template_clicked(self, item):
+        name = item.text()
+        template = self.meta["processing_templates"].get(name)
+        if template:
+            self._apply_template(template)
 
     # -------------------------
     # Helpers

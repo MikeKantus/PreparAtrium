@@ -1,6 +1,7 @@
 # gui/drift_panel.py
 # Panel for visualizing and correcting drift in image stacks.
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -147,7 +148,7 @@ class DriftWindow(QWidget):
         self.ecc_masks = None
 
         self.setWindowTitle("PreparAtrium – Drift and ECC Alignment")
-        self.setMinimumSize(1366, 1024)
+        self.setMinimumSize(1366, 768)
         self.resize(1536, 1024)
 
         # ============================================================

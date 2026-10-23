@@ -18,7 +18,7 @@ class MainWindow(QMainWindow):
         super().__init__()
 
         self.setWindowTitle("PreparAtrium – Temple Edition")
-        self.setMinimumSize(1400, 900)
+        self.setMinimumSize(1600, 900)
         # ============================================================
         #                   OVERLAY PARA DRIFT
         # ============================================================
