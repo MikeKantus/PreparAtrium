@@ -240,6 +240,7 @@ class AFMLoaderWidget(QWidget):
 
         # Median filter
         self.chk_median_filter = QCheckBox("Median filter")
+        self.chk_median_filter.setChecked(False)
         self.spin_median_size = QSpinBox()
         self.spin_median_size.setRange(1, 15)
         median_row = QHBoxLayout()
@@ -1912,8 +1913,7 @@ class AFMLoaderWidget(QWidget):
         self.update_preview()
         self._recompute_grayscale_max(self.current_stack)
         self.meta.setdefault("processing_history", []).append("Editing restarted")
-        self.list_history.addItem("Editing restarted")
-
+        self.list_history.clear("Editing restarted")
         self.status_label.setText("Editing restarted. Current stack reset.")
 
     def _on_processing_finished(self, stack):
