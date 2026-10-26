@@ -329,12 +329,25 @@ class MaskEditorDialog(QDialog):
         self.summary_label = QLabel("")
         self.summary_label.setWordWrap(True)
         self.status_label = QLabel("")
+        btn_save_all = QPushButton("Save all")
+        btn_save_all.clicked.connect(self._save_all_items)        
+        
+        scroll_measured = QScrollArea()
+        scroll_measured.setWidgetResizable(True)
+        scroll_measured.setWidget(self.table)
+        
         measured_col = QVBoxLayout()
         measured_col.addWidget(QLabel("Measured profiles"))
-        measured_col.addWidget(self.table, 1)
+        measured_col.addWidget(btn_save_all)
+        measured_col.addWidget(btn_save_all)
+        measured_col.addWidget(scroll_measured, 1)
+
+        scroll_saved = QScrollArea()
+        scroll_saved.setWidgetResizable(True)
+        scroll_saved.setWidget(self.saved_table)
         saved_col = QVBoxLayout()
         saved_col.addWidget(QLabel("Saved profiles"))
-        saved_col.addWidget(self.saved_table, 1)
+        saved_col.addWidget(scroll_saved, 1)
         tables = QVBoxLayout()
         tables.addLayout(measured_col)
         tables.addLayout(saved_col)
@@ -756,13 +769,23 @@ class MaskEditorDialog(QDialog):
         if any(s["uid"] == it["uid"] for s in self.saved):
             self.status_label.setText("Profile already saved")
             return
+
         self.saved.append(dict(it))
+
+        # Eliminar de la tabla superior
+        self.items.pop(row)
+
         self._refresh_table()
         self.status_label.setText(f"Profile saved ({len(self.saved)} stored)")
 
     def _unsave_item(self, row):
+        it = self.saved[row]
+        # Opcional: devolverlo a la tabla superior
+        self.items.append(it)
         del self.saved[row]
         self._refresh_table()
+        self.status_label.setText("Profile removed")
+
 
     def _on_selection(self, source="measured"):
         table, items = ((self.saved_table, self.saved) if source == "saved"
@@ -813,6 +836,17 @@ class MaskEditorDialog(QDialog):
     def _on_timeline_click(self, ev):
         if self._shown_item is None and ev.inaxes is not None and ev.xdata is not None:
             self.slider.setValue(int(np.clip(round(ev.xdata), 0, self.n_frames - 1)))
+    def _save_all_items(self):
+        # Añadir todos los items que no estén ya guardados
+        for it in self.items:
+            if not any(s["uid"] == it["uid"] for s in self.saved):
+                self.saved.append(dict(it))
+
+        # Eliminar de la tabla superior los que ya están guardados
+        self.items = [it for it in self.items if not any(s["uid"] == it["uid"] for s in self.saved)]
+
+        self._refresh_table()
+        self.status_label.setText(f"All profiles saved ({len(self.saved)} stored)")
 
     # ------------------------------------------------------------
     #                           Export

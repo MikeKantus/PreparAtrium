@@ -316,11 +316,16 @@ class AFMLoaderWidget(QWidget):
         # ============================================================
         #  B2 — HISTORIAL
         # ============================================================
+        self.btn_delete_history = QPushButton()
+        self.btn_delete_history.setText("Delete history")
 
         self.list_history = QListWidget()
         self.list_templates = QListWidget()
         self.list_templates.addItem("HS-AFM standard")
         self.list_templates.itemClicked.connect(self._on_template_clicked)
+        delete_history = QHBoxLayout()
+        delete_history.addWidget(self.btn_delete_history)
+       
 
         self.meta["processing_templates"]["HS-AFM standard"] = [
             ("plane", {"order": 1, "robust": True, "iters": 3}),
@@ -445,6 +450,9 @@ class AFMLoaderWidget(QWidget):
         self.btn_accept.clicked.connect(self.accept_preview)
         self.btn_restart.clicked.connect(self.restart_editing)
 
+        self.btn_delete_history.clicked.connect(lambda: self.list_history.clear())
+     
+
         self.slider_lower.valueChanged.connect(self.on_histogram_slider_changed)
         self.slider_upper.valueChanged.connect(self.on_histogram_slider_changed)
         self.z_grayscale_max_input.editingFinished.connect(self._update_grayscale_z_max)
@@ -482,7 +490,8 @@ class AFMLoaderWidget(QWidget):
 
         history_col = QVBoxLayout()
         history_col.addWidget(self.list_history)
-
+        history_col.addWidget(self.btn_delete_history)    
+        
         video_col = QVBoxLayout()
         video_col.addWidget(self.label_preview)
 
@@ -1391,7 +1400,7 @@ class AFMLoaderWidget(QWidget):
         raise ValueError("Unsupported file format")
 
             
-    def _make_thumbnail(self, frame, thumb_w=160, thumb_h=160):
+    def _make_thumbnail(self, frame, thumb_w=260, thumb_h=260):
         """
         Crear miniatura segura a partir de cualquier tipo de frame.
         Usa frame_to_qimage_safe para normalizar y copiar datos.

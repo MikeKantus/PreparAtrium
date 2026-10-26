@@ -1,4 +1,5 @@
 pip
+playNano
 PySide6
 numpy
 opencv-python
@@ -19,6 +20,5 @@ flake8
 pytest
 opencv-contrib-python
 AFMReader
-playNano
 tqdm
 networkx
