@@ -1,0 +1,42 @@
+[
+  [
+    "plane",
+    {
+      "order": 1,
+      "robust": true,
+      "iters": 2
+    }
+  ],
+  [
+    "polynomial",
+    {
+      "order": 2
+    }
+  ],
+  [
+    "line",
+    {
+      "method": "median",
+      "fit": "offset"
+    }
+  ],
+  [
+    "polynomial",
+    {
+      "order": 2
+    }
+  ],
+  [
+    "zmax",
+    {
+      "zmax": "16.0125"
+    }
+  ],
+  [
+    "plane_current",
+    {
+      "order": 2,
+      "iters": 2
+    }
+  ]
+]

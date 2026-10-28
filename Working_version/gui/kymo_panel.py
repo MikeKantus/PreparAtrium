@@ -1,3 +1,5 @@
+# gui/kymo_panel.py
+# Fixed-size Qt kymograph workspace backed by the MVC components.
 import threading
 import numpy as np
 from PySide6.QtCore import Qt, QTimer
@@ -25,6 +27,7 @@ from .kymo_controller import KymoController
 from .kymo_model import KymoModel
 from .kymo_manager import KymoManager
 from .polymer_dialog import PolymerDetectionDialog
+from .styles.app_theme import section_title
 
 
 class KymoPanel(QWidget):
@@ -33,7 +36,8 @@ class KymoPanel(QWidget):
     def __init__(self, stack, meta=None):
         super().__init__()
         self.setWindowTitle("PreparAtrium - Kymograph analysis")
-        self.setFixedSize(1536, 1024)
+        self.setMinimumSize(1100, 700)
+        self.resize(1536, 1024)
 
         self.model = KymoModel(np.asarray(stack), meta or {})
         self.model.current_frame = 0
@@ -89,7 +93,7 @@ class KymoPanel(QWidget):
 
         left_layout = QVBoxLayout()
         left_layout.addWidget(metadata_box)
-        left_layout.addWidget(QLabel("Extracted kymographs"))
+        left_layout.addWidget(section_title("Extracted kymographs"))
         left_layout.addWidget(self.kymo_list, 1)
         left_widget = QWidget()
         left_widget.setLayout(left_layout)
@@ -99,19 +103,19 @@ class KymoPanel(QWidget):
         frame_controls.addWidget(self.frame_slider, 1)
 
         button_layout = QHBoxLayout()
-        for button in (self.btn_delete_line, self.btn_export, self.btn_analyzer):
+        for button in (self.btn_delete_line, self.btn_export, self.btn_analyzer, self.btn_detect_polymers):
             button_layout.addWidget(button)
 
         # Add new control layout
         extra_controls = QHBoxLayout()
         extra_controls.addWidget(self.chk_panorama)
+        extra_controls.addWidget(self.chk_subpixel)
+        extra_controls.addStretch(1)
         extra_controls.addWidget(QLabel("Radius:"))
         extra_controls.addWidget(self.spin_radius)
-        extra_controls.addWidget(self.chk_subpixel)
-        extra_controls.addWidget(self.btn_detect_polymers)
 
         center_layout = QVBoxLayout()
-        center_layout.addWidget(QLabel("Video"))
+        center_layout.addWidget(section_title("Video"))
         center_layout.addWidget(self.canvas, 1)
         center_layout.addLayout(frame_controls)
         center_layout.addLayout(button_layout)
@@ -120,7 +124,7 @@ class KymoPanel(QWidget):
         center_widget.setLayout(center_layout)
 
         right_layout = QVBoxLayout()
-        right_layout.addWidget(QLabel("Selected kymogram"))
+        right_layout.addWidget(section_title("Selected kymogram"))
         right_layout.addWidget(self.kymo_preview, 1)
         right_widget = QWidget()
         right_widget.setLayout(right_layout)

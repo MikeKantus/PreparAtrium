@@ -1,3 +1,5 @@
+# gui/kymo_controller.py
+# Controller for handling kymograph data, including loading, smoothing, and visualization.
 import numpy as np
 from scipy.ndimage import gaussian_filter, median_filter
 from skimage.filters import threshold_otsu
@@ -91,6 +93,8 @@ class KymoController:
             return None
 
         img = img.astype(float)
+        if img is None or img.size == 0:
+            return img
         mn = img.min()
         mx = img.max()
         if mx <= mn:
@@ -164,7 +168,8 @@ class KymoController:
     def reset_roi(self):
         self.roi_bounds = None
         self.kymo_roi = self.kymo_smooth.copy()
-
+        if self.kymo_roi.size == 0:
+            return
         img = self.apply_brightness_contrast(self.kymo_roi)
         self.analyzer.draw_image(img, pixel_size=self.pixel_size, time_per_frame=self.time_per_frame)
 
@@ -406,6 +411,7 @@ class KymoController:
         py0 = y0_s / self.time_per_frame
         py1 = y1_s / self.time_per_frame
 
+        
         # Pixel range in Y
         ys_pix = np.arange(int(min(py0, py1)), int(max(py0, py1)))
         if len(ys_pix) == 0:
@@ -413,6 +419,10 @@ class KymoController:
 
         # Interpolation in pixels
         xs_pix = np.interp(ys_pix, [py0, py1], [px0, px1])
+
+        order = np.argsort(ys_pix)
+        ys_pix = ys_pix[order]
+        xs_pix = xs_pix[order]
 
         # Clipping
         ys_pix = np.clip(ys_pix.astype(int), 0, self.kymo_roi.shape[0] - 1)

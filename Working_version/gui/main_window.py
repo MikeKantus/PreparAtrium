@@ -1,4 +1,5 @@
-#gui/main_window.py
+# gui/main_window.py
+# Main application window for PreparAtrium, integrating AFM loader, video display, drift correction, and kymograph analysis panels.
 from PySide6.QtWidgets import (
     QWidget, QMainWindow, QVBoxLayout, QHBoxLayout, QFrame,
     QSplitter, QLabel, QPushButton, QSizePolicy, 
@@ -17,7 +18,7 @@ class MainWindow(QMainWindow):
         super().__init__()
 
         self.setWindowTitle("PreparAtrium – Temple Edition")
-        self.setMinimumSize(1400, 900)
+        self.setMinimumSize(1600, 975)
         # ============================================================
         #                   OVERLAY PARA DRIFT
         # ============================================================
@@ -118,6 +119,7 @@ class MainWindow(QMainWindow):
         # ============================================================
 
         container = QWidget()
+        container.setObjectName("veil")
         container_layout = QVBoxLayout(container)
 
         container_layout.addWidget(self.splitter_main, stretch=8)
@@ -171,17 +173,10 @@ class MainWindow(QMainWindow):
 
 
         self.setStyleSheet(self.styleSheet() + """
-            QLabel, QPushButton {
+            QWidget#veil { background-color: rgba(18, 19, 24, 190); }
+            QLabel {
                 color: white;
                 font-weight: bold;
-                font-size: 14px;
-            }
-
-            QPushButton {
-                background-color: rgba(40,40,40,180);
-                border: 1px solid rgba(255,255,255,120);
-                padding: 6px;
-                border-radius: 6px;
             }
         """)
 
@@ -240,6 +235,9 @@ class MainWindow(QMainWindow):
     #                   PANEL DE DRIFT (DESPLEGABLE)
     # ============================================================
     def resizeEvent(self, event):
+        if hasattr(self, "_freeze_ratio") and self._freeze_ratio:
+            return super().resizeEvent(event)
+
         # Mantener ratio 1536x1024
         target_ratio = 1536 / 1024
         w = self.width()
@@ -248,15 +246,14 @@ class MainWindow(QMainWindow):
         current_ratio = w / h
 
         if current_ratio > target_ratio:
-            # ventana demasiado ancha → ajustamos ancho
             new_w = int(h * target_ratio)
             self.resize(new_w, h)
         else:
-            # ventana demasiado alta → ajustamos alto
             new_h = int(w / target_ratio)
             self.resize(w, new_h)
 
         super().resizeEvent(event)
+
 
     def open_drift_panel(self):
         if self.afm_stack is None:
@@ -330,7 +327,12 @@ class MainWindow(QMainWindow):
         left_w = max(int(total_w * 0.05), 140)   # 5% pero al menos 140 px para contener botones
         center_w = 0
         right_w = max(1, total_w - left_w - center_w)
+        self.splitter_main.setStretchFactor(0, 0)
+        self.splitter_main.setStretchFactor(1, 0)
+        self.splitter_main.setStretchFactor(2, 100)
+
         self.splitter_main.setSizes([left_w, center_w, right_w])
+        self._freeze_ratio = True
 
 
 
@@ -371,6 +373,7 @@ class MainWindow(QMainWindow):
         self.splitter_main.setSizes([left_w, center_w, right_w])
         self.center_panel.hide()
         self.right_panel.hide()
+        self._freeze_ratio = False
 
 
         # Restaurar loader (panel izquierdo)

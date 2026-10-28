@@ -9,7 +9,8 @@ Diseñado para ser usado por gui/afm_loader.py
 
 import numpy as np
 from scipy.ndimage import median_filter as _median_filter
-from scipy.ndimage import gaussian_filter
+from scipy.ndimage import gaussian_filter, uniform_filter
+from scipy.signal import savgol_filter
 
 # Optional imports
 try:
@@ -165,6 +166,24 @@ def line_level(img, method='median', fit='offset', clip_sigma=None):
     return out
 
 
+def smooth_filter(img, method, sigma=1.0, size=5, polyorder=2):
+    """Smooth a 2D frame: Gaussian (sigma px), uniform kernel (size px) or separable Savitzky-Golay."""
+    arr = np.asarray(img, dtype=float)
+    if method == "Gaussian smooth":
+        return gaussian_filter(arr, sigma=float(sigma))
+    if method == "Kernel (mean) smooth":
+        return uniform_filter(arr, size=max(1, int(size)), mode="nearest")
+    if method == "Savitzky-Golay smooth":
+        window = int(size) | 1  # must be odd
+        window = max(window, int(polyorder) + 2 - (int(polyorder) % 2))
+        window = min(window, (min(arr.shape) // 2) * 2 - 1)
+        if window <= polyorder:
+            return arr
+        out = savgol_filter(arr, window, int(polyorder), axis=0, mode="nearest")
+        return savgol_filter(out, window, int(polyorder), axis=1, mode="nearest")
+    return arr
+
+
 def median_filter(img, size=3):
     """Wrapper around scipy.ndimage.median_filter that ensures odd sizes and handles NaNs by filling them with local median first."""
     if size % 2 == 0:
@@ -179,48 +198,50 @@ def median_filter(img, size=3):
     return _median_filter(arr, size=size)
 
 
-def despike_outliers(img, k_sigma=3.0, neigh=3, replace_with='median'):
-    """
-    Detect and replace outliers based on local median & std in a neighborhood.
-
-    Parameters
-    ----------
-    img : 2D array
-    k_sigma : float
-        Threshold in sigmas for considering a pixel an outlier.
-    neigh : int
-        Neighborhood radius (odd window size = 2*neigh+1)
-    replace_with : 'median'|'gaussian'|'local_mean'
-        Strategy to replace detected outliers.
-
-    Returns
-    -------
-    out : 2D array
-    mask : 2D bool array where True indicates an outlier replaced.
-    """
+def despike_outliers(img, k_sigma=3.0, neigh=3, line_thresh=6.0):
+    
     arr = np.asarray(img, dtype=float)
     h, w = arr.shape
-    # pad and compute local median/std via generic_filter-like approach but using median_filter for simplicity
-    win = 2 * neigh + 1
-    local_med = _median_filter(arr, size=win)
-    # local std: approximate with gaussian filter on squared deviations
-    sq = (arr - local_med) ** 2
-    local_var = gaussian_filter(sq, sigma=max(1, neigh/2.0))
-    local_std = np.sqrt(local_var)
-    # Avoid zeros
-    local_std[local_std == 0] = 1e-12
-    diff = np.abs(arr - local_med)
-    mask = diff > (k_sigma * local_std)
     out = arr.copy()
-    if replace_with == 'median':
-        out[mask] = local_med[mask]
-    elif replace_with == 'gaussian':
-        g = gaussian_filter(arr, sigma=max(0.5, neigh/2.0))
-        out[mask] = g[mask]
-    else:
-        out[mask] = local_med[mask]
-    return out, mask
 
+    # ---------------------------------------------------------
+    # 1. DETECCIÓN DE LÍNEAS SPIKE (horizontal)
+    # ---------------------------------------------------------
+    line_std = np.std(arr, axis=1)
+    med_std = np.median(line_std)
+    bad_lines = line_std > (line_thresh * med_std)
+
+    mask_line = np.zeros_like(arr, dtype=bool)
+
+    for y in np.where(bad_lines)[0]:
+        mask_line[y, :] = True
+        # reemplazo: media de líneas vecinas válidas
+        if 1 <= y < h-1:
+            out[y, :] = 0.5 * (arr[y-1, :] + arr[y+1, :])
+        elif y == 0:
+            out[y, :] = arr[1, :]
+        else:
+            out[y, :] = arr[h-2, :]
+
+    # ---------------------------------------------------------
+    # 2. DETECCIÓN DE PÍXELES SPIKE (impulsivos)
+    # ---------------------------------------------------------
+    win = 2 * neigh + 1
+    local_med = median_filter(out, size=win)
+
+    sq = (out - local_med)**2
+    local_std = np.sqrt(gaussian_filter(sq, sigma=max(1, neigh/2)))
+    local_std[local_std == 0] = 1e-12
+
+    diff = np.abs(out - local_med)
+    mask_pix = diff > (k_sigma * local_std)
+
+    # ---------------------------------------------------------
+    # 3. REEMPLAZO DE PÍXELES SPIKE
+    # ---------------------------------------------------------
+    out[mask_pix] = local_med[mask_pix]
+
+    return out, mask_pix, mask_line
 
 def apply_to_stack(stack, func, progress_callback=None, **kwargs):
     """

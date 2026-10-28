@@ -1,5 +1,7 @@
-#gui/drift_panel.py
+# gui/drift_panel.py
+# Panel for visualizing and correcting drift in image stacks.
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -21,6 +23,7 @@ from scipy.ndimage import shift as nd_shift
 
 from core.ui_utils import frame_to_qimage_safe
 from core.video_annotations import annotate_frame
+from gui.styles.app_theme import section_title
 from core.drift_tools import (
     sample_mask_otsu,
     clean_mask,
@@ -145,7 +148,8 @@ class DriftWindow(QWidget):
         self.ecc_masks = None
 
         self.setWindowTitle("PreparAtrium – Drift and ECC Alignment")
-        self.setFixedSize(1536, 1024)
+        self.setMinimumSize(1366, 768)
+        self.resize(1536, 1024)
 
         # ============================================================
         #                   CREATE ALL WIDGETS
@@ -171,6 +175,7 @@ class DriftWindow(QWidget):
         self.btn_discard_preview = QPushButton("Discard preview")
         self.btn_save_fine_ecc = QPushButton("Save aligned Fine ECC video")
         self.btn_open_kymo = QPushButton("Open Kymograph Panel")
+        self.btn_open_movitrack = QPushButton("Go to MoviTrack")
         self.checkbox_overlay = QCheckBox("Overlay timestamp (s)")
         self.checkbox_overlay_frame = QCheckBox("Overlay frame #")
         self.combo_overlay_text_size = QComboBox()
@@ -223,93 +228,64 @@ class DriftWindow(QWidget):
         self.slider_initial_ecc = self.slider_processed
         self.slider_drift = self.slider_processed
         self.slider_fine_ecc = self.slider_processed
+        # ============================================================
+        #                   BUILD NEW 2x1 GRID LAYOUT (FIXED)
+        # ============================================================
 
-        # ============================================================
-        #                   BUILD 2x2 GRID WITH CONTAINERS
-        # ============================================================
         grid = QGridLayout()
-        grid.setSpacing(8)
-        grid.setContentsMargins(8, 8, 8, 8)
-        # Keep the right-side viewers at 60% of the width and reserve 30%
-        # of the height for the processing controls.
+        grid.setSpacing(0)
+        grid.setContentsMargins(0, 0, 0, 0)
+
+        # Two columns: left = controls, right = videos
         grid.setColumnStretch(0, 1)
-        grid.setColumnStretch(1, 4)
+        grid.setColumnStretch(1, 3)
         grid.setRowStretch(0, 1)
-        grid.setRowStretch(1, 1)
 
-        # Helper to create a panel: preview on top, controls row below
-        def _make_panel(title_widget, preview_label, controls_widgets):
-            container = QWidget()
-            v = QVBoxLayout(container)
-            v.setContentsMargins(6, 6, 6, 6)
-            v.setSpacing(6)
-            # title (optional)
-            if title_widget is not None:
-                v.addWidget(title_widget, 0)
-            # preview (expanding)
-            v.addWidget(preview_label, 1)
-            # controls row
-            controls_row = QHBoxLayout()
-            controls_row.setSpacing(6)
-            for w in controls_widgets:
-                # ensure sliders/buttons don't expand vertically
-                if isinstance(w, QSlider):
-                    w.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-                    w.setFixedHeight(18)
-                else:
-                    w.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
-                controls_row.addWidget(w)
-            controls_row.addStretch()
-            v.addLayout(controls_row)
-            return container
+        # ------------------------------------------------------------
+        # LEFT COLUMN — ALL CONTROLS
+        # ------------------------------------------------------------
 
-        # A1 — ORIGINAL VIDEO PANEL
-        title_A1 = QLabel("Original")
-        title_A1.setAlignment(Qt.AlignCenter)
-        panel_A1 = _make_panel(title_A1, self.label_original,
-                            [self.btn_load, self.slider_original])
-        # add trim controls below preview inside same panel
-        # create a small row for trim sliders/buttons
+        left_panel = QWidget()
+        left_layout = QVBoxLayout(left_panel)
+        left_layout.setContentsMargins(0, 0, 0, 0)
+        left_layout.setSpacing(0)
+
+        # LOAD + TRIM CONTROLS
+        load_trim_box = QVBoxLayout()
+        load_trim_box.addWidget(self.btn_load)
+
         trim_row = QHBoxLayout()
-        trim_row.setSpacing(6)
         trim_row.addWidget(QLabel("Start"))
-        trim_row.addWidget(self.trim_start)
+        trim_row.addWidget(self.trim_start, 1)
         trim_row.addWidget(QLabel("End"))
-        trim_row.addWidget(self.trim_end)
+        trim_row.addWidget(self.trim_end, 1)
         trim_row.addWidget(self.btn_trim)
         trim_row.addWidget(self.btn_restore)
-        # append trim_row to panel_A1 layout
-        panel_A1.layout().addLayout(trim_row)
+        load_trim_box.addLayout(trim_row)
 
-        grid.addWidget(panel_A1, 0, 0)
+        left_layout.addLayout(load_trim_box)
 
-        # B1 — CURRENT STACK
-        title_B1 = QLabel("Current stack")
-        title_B1.setAlignment(Qt.AlignCenter)
-        panel_B1 = _make_panel(title_B1, self.label_current, [self.slider_current])
-        grid.addWidget(panel_B1, 0, 1)
+        # PROCESSING CONTROLS (ECC, TM, etc.)
+        processing_box = QVBoxLayout()
+        processing_box.addWidget(section_title("Processing controls"))
 
-        # C1 — PROCESSING CONTROLS
-        title_C1 = QLabel("Processing controls")
-        title_C1.setAlignment(Qt.AlignCenter)
         processing_buttons = [
             self.btn_align_initial_ecc, self.btn_align_initial_ecc_seq,
             self.btn_align_tm, self.btn_align_tm_seq, self.btn_drift_plot,
             self.btn_align_fine_ecc, self.btn_accept_preview,
             self.btn_discard_preview, self.btn_save_fine_ecc,
-            self.btn_open_kymo,
+            self.btn_open_kymo, self.btn_open_movitrack,
         ]
-        panel_C1 = QWidget()
-        controls_layout = QVBoxLayout(panel_C1)
-        controls_layout.setContentsMargins(6, 6, 6, 6)
-        controls_layout.setSpacing(6)
-        controls_layout.addWidget(title_C1)
+
         controls_grid = QGridLayout()
-        controls_grid.setSpacing(6)
+        controls_grid.setSpacing(0)
         for index, button in enumerate(processing_buttons):
             button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             controls_grid.addWidget(button, index // 2, index % 2)
-        controls_layout.addLayout(controls_grid)
+
+        processing_box.addLayout(controls_grid)
+
+        # Annotation controls
         annotation_layout = QGridLayout()
         annotation_layout.addWidget(self.checkbox_overlay, 0, 0)
         annotation_layout.addWidget(self.checkbox_overlay_frame, 0, 1)
@@ -322,31 +298,80 @@ class DriftWindow(QWidget):
         annotation_layout.addWidget(self.combo_scale_bar_color, 4, 1)
         annotation_layout.addWidget(QLabel("Video palette"), 5, 0)
         annotation_layout.addWidget(self.combo_color_palette, 5, 1)
-        controls_layout.addLayout(annotation_layout)
-        controls_layout.addStretch()
-        grid.addWidget(panel_C1, 1, 0)
 
-        # A2 — PROCESSED STACK
-        title_A2 = QLabel("Processed stack preview")
-        title_A2.setAlignment(Qt.AlignCenter)
-        panel_A2 = _make_panel(title_A2, self.label_processed, [self.slider_processed])
-        grid.addWidget(panel_A2, 1, 1)
+        processing_box.addLayout(annotation_layout)
+        left_layout.addLayout(processing_box)
 
-        # BOTTOM STATUS
-        bottom_panel = QWidget()
-        bottom_v = QVBoxLayout(bottom_panel)
-        bottom_v.setContentsMargins(6, 6, 6, 6)
-        bottom_v.setSpacing(6)
-        bottom_v.addWidget(self.progress)
-        bottom_v.addWidget(self.status_label)
+        # Progress + Status
+        left_layout.addWidget(self.progress)
+        left_layout.addWidget(self.status_label)
+
+        grid.addWidget(left_panel, 0, 0)
+
+        # ------------------------------------------------------------
+        # RIGHT COLUMN — VIDEOS STACKED VERTICALLY
+        # ------------------------------------------------------------
+
+        right_panel = QWidget()
+        right_panel.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        right_layout = QVBoxLayout(right_panel)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.setSpacing(0)
+
+        # CURRENT STACK PANEL
+        title_current = section_title("Current stack")
+        title_current.setAlignment(Qt.AlignCenter)
+
+        current_panel = QWidget()
+        
+        current_v = QVBoxLayout(current_panel)
+        current_v.setSpacing(0)
+        current_v.addWidget(title_current)
+        current_v.addWidget(self.label_current)
+        current_v.setStretch(1, 1)
+
+        slider_row_current = QHBoxLayout()
+        slider_row_current.addWidget(self.slider_current)
+        current_v.addLayout(slider_row_current)
+
+        right_layout.addWidget(current_panel)
+        right_layout.setStretch(0, 1)
+
+        # PROCESSED STACK PANEL
+        title_processed = section_title("Processed stack preview")
+        title_processed.setAlignment(Qt.AlignCenter)
+
+        processed_panel = QWidget()
+        
+        processed_v = QVBoxLayout(processed_panel)
+        processed_v.setSpacing(0)
+        processed_v.addWidget(title_processed)
+        processed_v.addWidget(self.label_processed)
+        processed_v.setStretch(1, 1)
+
+        slider_row_processed = QHBoxLayout()
+        slider_row_processed.addWidget(self.slider_processed)
+        processed_v.addLayout(slider_row_processed)
+
+        right_layout.addWidget(processed_panel)
+        right_layout.setStretch(1, 1)
+
+        grid.addWidget(right_panel, 0, 1)
+        grid.setRowStretch(0, 1)
+        grid.setColumnStretch(1, 10)
+
+
+        # ------------------------------------------------------------
+        # APPLY LAYOUT TO MAIN WINDOW
+        # ------------------------------------------------------------
 
         main_container = QVBoxLayout()
-        main_container.setContentsMargins(6, 6, 6, 6)
-        main_container.setSpacing(8)
+        main_container.setContentsMargins(0, 0, 0, 0)
+        main_container.setSpacing(0)
         main_container.addLayout(grid, 1)
-        main_container.addWidget(bottom_panel, 0)
 
         self.setLayout(main_container)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
         # ============================================================
         #                   CONNECT SIGNALS
@@ -377,13 +402,13 @@ class DriftWindow(QWidget):
         self.btn_discard_preview.clicked.connect(self.discard_preview)
         self.btn_save_fine_ecc.clicked.connect(self.save_fine_aligned_video)
         self.btn_open_kymo.clicked.connect(self.open_kymo_panel)
+        self.btn_open_movitrack.clicked.connect(self.open_movitrack)
         for control in (self.checkbox_overlay, self.checkbox_overlay_frame, self.checkbox_scale_bar):
             control.toggled.connect(self._refresh_annotation_previews)
         self.combo_overlay_text_size.currentTextChanged.connect(self._refresh_annotation_previews)
         self.combo_overlay_text_color.currentTextChanged.connect(self._refresh_annotation_previews)
         self.combo_scale_bar_color.currentTextChanged.connect(self._refresh_annotation_previews)
         self.combo_color_palette.currentTextChanged.connect(self._refresh_annotation_previews)
-
 
         # ============================================================
         #                   LOAD STACK IF PROVIDED
@@ -446,6 +471,15 @@ class DriftWindow(QWidget):
         self.kymo_window.show()
 
 
+    def open_movitrack(self):
+        if self.current_stack is None:
+            self.status_label.setText("No current stack available")
+            return
+
+        from gui.movitrack_window import MoviTrackWindow
+        self.movitrack_window = MoviTrackWindow(stack=self.current_stack, meta=self.meta)
+        self.movitrack_window.show()
+
     def load_video(self):
         path = QFileDialog.getOpenFileName(
             self, "Select video", "", "AVI Files (*.avi)"
@@ -453,12 +487,41 @@ class DriftWindow(QWidget):
         if not path:
             return
 
+        # -------------------------
+        # Load video frames
+        # -------------------------
         self.frames = read_avi_frames(path)
         self.original_frames = self.frames.copy()
         self.current_stack = self.frames.copy()
         self.processed_stack = None
         self.tm_drifts = None
 
+        # -------------------------
+        # Try to load metadata JSON
+        # -------------------------
+        metadata_path = os.path.splitext(path)[0] + "_metadata.json"
+        if os.path.exists(metadata_path):
+            try:
+                with open(metadata_path, "r", encoding="utf-8") as f:
+                    self.meta = json.load(f)
+                self.status_label.setText(
+                    f"Video loaded ({len(self.frames)} frames) + metadata"
+                )
+            except Exception as e:
+                self.meta = {}
+                self.status_label.setText(
+                    f"Video loaded ({len(self.frames)} frames), but metadata failed: {e}"
+                )
+        else:
+            # No metadata file found
+            self.meta = {}
+            self.status_label.setText(
+                f"Video loaded ({len(self.frames)} frames), no metadata file found"
+            )
+
+        # -------------------------
+        # Update UI sliders
+        # -------------------------
         self.slider_original.setMaximum(len(self.frames) - 1)
         self.slider_current.setMaximum(len(self.current_stack) - 1)
         self.slider_drift.setMaximum(0)
@@ -469,10 +532,13 @@ class DriftWindow(QWidget):
         self.trim_end.setMaximum(len(self.frames) - 1)
         self.trim_end.setValue(len(self.frames) - 1)
 
+        # -------------------------
+        # Update preview frames
+        # -------------------------
         self.update_original_frame(0)
         self.update_current_frame(0)
         self.label_processed.setText("Processed stack not available")
-        self.status_label.setText(f"Video loaded: {len(self.frames)} frames")
+
     
     def update_original_frame(self, idx):
         if self.frames is None:
@@ -1205,17 +1271,20 @@ class DriftWindow(QWidget):
             self.status_label.setText("No current stack to save")
             return
 
+        # Ask user for output path
         path = QFileDialog.getSaveFileName(
             self, "Save aligned video", "", "AVI Files (*.avi)"
         )[0]
         if not path:
             return
 
+        # Convert stack to array
         frames = np.asarray(self.current_stack)
         if frames.ndim != 3 or frames.shape[0] == 0:
             self.status_label.setText("Current stack must contain grayscale frames")
             return
 
+        # --- Robust normalization to uint8 ---
         finite = np.isfinite(frames)
         if not finite.any():
             self.status_label.setText("Current stack has no finite pixel values")
@@ -1223,41 +1292,73 @@ class DriftWindow(QWidget):
 
         source_min = float(np.min(frames[finite]))
         source_max = float(np.max(frames[finite]))
+
+        # If already uint8, keep as-is
         if frames.dtype == np.uint8:
             frames_uint8 = frames
+
+        # If range is valid, normalize safely
         elif source_max > source_min:
+            safe_frames = np.nan_to_num(
+                frames,
+                nan=source_min,
+                posinf=source_max,
+                neginf=source_min
+            )
             frames_uint8 = np.clip(
-                (np.nan_to_num(frames, nan=source_min, posinf=source_max, neginf=source_min) - source_min)
-                * 255.0 / (source_max - source_min),
-                0,
-                255,
+                (safe_frames - source_min) * 255.0 / (source_max - source_min),
+                0, 255
             ).astype(np.uint8)
+
         else:
+            # Degenerate case → produce black frames
             frames_uint8 = np.zeros(frames.shape, dtype=np.uint8)
 
+        # --- Determine final frame size using annotated frame ---
+        sample_frame = self._annotate_frame(frames_uint8[0], 0)
+        height, width = sample_frame.shape[:2]
+
+        # --- Use XVID for maximum compatibility ---
         video_path = Path(path).with_suffix(".avi")
         metadata_path = video_path.with_suffix(".json")
-        fps = float((self.meta or {}).get("fps") or (self.meta or {}).get("frame_rate") or 20.0)
-        height = int(frames_uint8.shape[1])
-        width = int(frames_uint8.shape[2])
-        writer = cv2.VideoWriter(
-            str(video_path), cv2.VideoWriter_fourcc(*"MJPG"), fps, (width, height), True
+
+        fps = float(
+            (self.meta or {}).get("real_fps")
+            or (self.meta or {}).get("frame_rate")
+            or 20.0
         )
+
+        writer = cv2.VideoWriter(
+            str(video_path),
+            cv2.VideoWriter_fourcc(*"XVID"),
+            fps,
+            (width, height),
+            True  # Always write RGB frames
+        )
+
         if not writer.isOpened():
-            self.status_label.setText("Could not open video writer for MJPEG AVI")
+            self.status_label.setText("Could not open video writer for XVID AVI")
             return
 
+        # --- Write frames ---
         try:
             for index, frame in enumerate(frames_uint8):
-                writer.write(self._annotate_frame(frame, index))
+                rgb_frame = self._annotate_frame(frame, index)
+
+                # Ensure RGB (3 channels)
+                if rgb_frame.ndim == 2:
+                    rgb_frame = cv2.cvtColor(rgb_frame, cv2.COLOR_GRAY2RGB)
+
+                writer.write(rgb_frame)
         finally:
             writer.release()
 
+        # --- Save metadata safely ---
         export_metadata = {
             "source_metadata": self.meta or {},
             "export": {
                 "video_file": video_path.name,
-                "codec": "MJPG",
+                "codec": "XVID",
                 "fps": fps,
                 "frame_count": int(frames_uint8.shape[0]),
                 "frame_width": int(width),
@@ -1277,14 +1378,16 @@ class DriftWindow(QWidget):
                 },
             },
         }
+
         try:
             with metadata_path.open("w", encoding="utf-8") as metadata_file:
                 json.dump(export_metadata, metadata_file, indent=2, default=self._json_default)
-        except (OSError, TypeError) as error:
+        except Exception as error:
             self.status_label.setText(f"Video saved, but metadata failed: {error}")
             return
 
         self.status_label.setText(f"Aligned video and metadata saved: {video_path.name}")
+
 
     @staticmethod
     def _json_default(value):

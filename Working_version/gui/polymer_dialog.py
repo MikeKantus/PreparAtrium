@@ -1,3 +1,5 @@
+# gui/polymer_dialog.py
+# Dialog for adjusting polymer detection and filtering parameters with real-time preview on the kymograph canvas.
 import copy
 import numpy as np
 from PySide6.QtCore import Qt
@@ -130,7 +132,7 @@ class PolymerDetectionDialog(QDialog):
 
     def _on_extract_kymos(self):
         if not self.model.polymers:
-            QMessageBox.information(self, "Información", "No hay polímeros detectados para extraer.")
+            QMessageBox.information(self, "Information", "No polymers detected for extraction.")
             return
 
         radius = int(self.panel.spin_radius.value())
@@ -144,7 +146,7 @@ class PolymerDetectionDialog(QDialog):
                 self.panel.kymo_list.addItem(entry["label"])
                 added_count += 1
         self.canvas.update()
-        QMessageBox.information(self, "Éxito", f"Se extrajeron {added_count} quimogramas a la lista.")
+        QMessageBox.information(self, "Success", f"{added_count} kymographs added to the list.")
 
     def reject(self):
         self.model.polymers = self._initial_polymers

@@ -12,19 +12,34 @@ import matplotlib.pyplot as plt
 import h5py
 import tifffile
 from PySide6.QtWidgets import (
-    QWidget, QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QListWidget,
+    QTableWidgetItem, QWidget, QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QListWidget,
     QFileDialog, QComboBox, QSlider, QProgressBar, QApplication,
     QSpinBox, QSizePolicy, QCheckBox, QListWidgetItem, QFrame, QGridLayout,
-    QToolButton, QSplitter, QGroupBox, QLineEdit,
+    QToolButton, QSplitter, QGroupBox, QLineEdit, QDoubleSpinBox, QListView, 
+    QTableWidget, QHeaderView, QAbstractItemView
 )
+from scipy.interpolate import Rbf
+from scipy.ndimage import (
+            gaussian_filter,
+            median_filter,
+            binary_opening,
+            binary_closing,
+            binary_dilation,
+            binary_erosion
+        )
+from scipy.interpolate import UnivariateSpline
 from PySide6.QtGui import QPixmap, QImage, QIcon, QFont
 from AFMReader.asd import load_asd
 from AFMReader.spm import load_spm
 from PySide6.QtCore import Qt, QTimer, QSize
 from core.ui_utils import frame_to_qimage_safe
+from gui.styles.app_theme import section_title
 from core.preloader_hsafm import preload_hsafm_folder
-from core.afm_filters import despike_outliers, line_level, median_filter, plane_fit_subtract
+from core.afm_filters import (
+    smooth_filter, despike_outliers, line_level, median_filter, plane_fit_subtract, smooth_filter,
+)
 from core.video_annotations import annotate_frame
+
 from playnano.processing.filters import (
     remove_plane,
     row_median_align,
@@ -40,8 +55,6 @@ try:
 except Exception as e:
     HAS_PLAYNANO = False
     print("DEBUG: PlayNano CANNOT be imported", e)
-
-
 
 def numpy_to_qimage(frame):
     if frame is None:
@@ -66,26 +79,6 @@ def _natural_path_key(path):
     """Sort frame files consistently, including numeric portions of their names."""
     return [int(part) if part.isdigit() else part.lower() for part in re.split(r"(\d+)", os.path.basename(path))]
 
-
-def _z_scale_limit_nm(metadata):
-    """Return a positive physical Z-scale limit from common AFM metadata fields."""
-    metadata = metadata or {}
-    for key in ("z_scale_max_nm", "z_scale_nm", "z_max_nm", "z_range_nm", "z_scale", "z_max"):
-        try:
-            value = float(metadata[key])
-            if np.isfinite(value) and value > 0:
-                return value
-        except (KeyError, TypeError, ValueError):
-            continue
-    try:
-        extension = float(metadata["z_piezo_extension"])
-        gain = float(metadata.get("z_piezo_gain", 1.0))
-        value = extension * gain
-        return value if np.isfinite(value) and value > 0 else None
-    except (KeyError, TypeError, ValueError):
-        return None
-
-
 def _persist_z_scale_metadata(metadata, frames, json_path):
     """Add physical Z limits from converted frames and persist them in the sidecar JSON."""
     values = np.asarray(frames, dtype=float)
@@ -106,430 +99,646 @@ def _zero_baseline_per_frame(frames):
         if finite.any():
             frame[finite] -= np.min(frame[finite])
     return normalized
-
+    
+def normalize_meta_with_aliases(meta, aliases):
+    normalized = {}
+    for key, alias_list in aliases.items():
+        for alias in alias_list:
+            if alias in meta:
+                normalized[key] = meta[alias]
+                break
+    return normalized
 
 class AFMLoaderWidget(QWidget):
     def __init__(self, main_window=None):
         super().__init__()
         self.main_window = main_window
-        self.speed_multiplier = 1.0
+
+        # --- Window ---
+        self.resize(1680, 1050)
         self.setMinimumWidth(200)
+
+        # --- Internal state ---
+        self.speed_multiplier = 1.0
         self.original_stack = None
+        self.current_stack = None
         self.processed_stack = None
         self.meta = {}
+        self.meta.setdefault("processing_templates", {})
         self.current_file_or_folder = os.getcwd()
         self.current_frame = 0
         self.thumbnail_cache = {}
-        import logging
-        # Silenciar AFMReader completamente
-        logging.getLogger("AFMReader").setLevel(logging.WARNING)
-        logging.getLogger("jpk").setLevel(logging.WARNING)
-        logging.getLogger("AFMReader.jpk").setLevel(logging.WARNING)
-
-
-        # Equivalencias de metadatos entre formatos
+                # Equivalencias de metadatos entre formatos
         self.meta_aliases = {
             "num_imgs": ["num_imgs", "n_frames", "frames", "frame_count"],
             "pixel_size_nm": ["pixel_size_nm", "px_size_nm", "nm_per_pixel", "pixel_nm"],
             "x_range_nm": ["x_range_nm", "scan_size_x_nm", "range_x_nm", "x_nm"],
-            "y_range_nm": ["y_range_nm", "scan_size_y_nm", "range_y_nm","y_nm"],
+            "y_range_nm": ["y_range_nm", "scan_size_y_nm", "range_y_nm", "y_nm"],
             "frame_rate": ["frame_rate", "line_rate_hz", "scan_rate_hz"],
-            "real_fps": ["FPS", "real_fps", "fps","real_fps_asd"],
+            "real_fps": ["FPS", "real_fps", "fps"],
             "x_pixels": ["x_pixels", "x_num_pix", "width_px"],
             "y_pixels": ["y_pixels", "y_num_pix", "height_px"],
             "channel": ["channel", "mode", "signal"]
         }
 
-
-        # fonts and sizes
+        # --- Fonts ---
         self.btn_font = QFont()
         self.btn_font.setPointSize(10)
 
-        # Top controls
-        self.btn_open = QPushButton("Open folder / files")
-        self.btn_open.setIcon(QIcon.fromTheme("folder-open"))
-        self.btn_open.setMinimumHeight(36)
-        self.btn_open.setFont(self.btn_font)
-        self.btn_open.clicked.connect(self.open_folder_or_files)
+        # ============================================================
+        #  A1 + A2 — EXPLORADOR DE FOLDERS Y ARCHIVOS
+        # ============================================================
 
-        # File list with thumbnails
+        # Top bar
+        self.combo_parent_files = QComboBox()
+        font_small = QFont()
+        font_small.setPointSize(8)
+        self.combo_parent_files.setFont(font_small)
+        self.combo_parent_files.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+        self.combo_parent_files.setMinimumContentsLength(20)
+        self.combo_parent_files.setMaximumWidth(300)
+
+        self.btn_refresh_files = QToolButton()
+        self.btn_refresh_files.setText("Refresh")
+        self.btn_up = QPushButton("Up")
+        self.btn_open_in_explorer = QToolButton()
+        self.btn_open_in_explorer.setText("Open folder")
+
+        top_bar = QHBoxLayout()
+        top_buttonsOpen = QHBoxLayout()
+        top_buttonsOpen.addWidget(self.combo_parent_files)
+        
+        top_folders = QHBoxLayout() 
+        top_folders.addWidget(self.btn_open_in_explorer)
+        top_folders.addWidget(self.btn_refresh_files)
+        top_folders.addWidget(self.btn_up)
+        
+
+        # Folder preview (A1)
+        self.list_file_preview = QListWidget()
+        self.list_file_preview.setViewMode(QListWidget.IconMode)
+        self.list_file_preview.setIconSize(QSize(64, 48))
+        self.list_file_preview.setMaximumHeight(350)
+        self.list_file_preview.setSizePolicy(QSizePolicy.MinimumExpanding, QSizePolicy.Expanding)
+        self.list_file_preview.setMinimumWidth(150)
+
+        self.list_file_preview.setWrapping(True)
+        self.list_file_preview.setFlow(QListView.LeftToRight)
+        self.list_file_preview.setResizeMode(QListWidget.Adjust)
+        self.list_file_preview.setMovement(QListWidget.Static)
+        self.list_file_preview.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.list_file_preview.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.list_file_preview.setGridSize(QSize(75,75))  # ← Controls how many items fit per row
+        self.list_file_preview.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        
+        # File list (A2)
         self.list_files = QListWidget()
         self.list_files.setIconSize(QSize(48, 48))
         self.list_files.setSelectionMode(QListWidget.ExtendedSelection)
-        # connect to selection handler (method implemented below)
-        self.list_files.itemSelectionChanged.connect(self.on_list_selection_changed)
+        self.list_files.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        # Allow mixed sizes (A2)
+        self.chk_allow_mixed_sizes = QCheckBox("Allow mixed images")
+        self.chk_allow_mixed_sizes.setChecked(False)
 
-        # Preview
-        self.label_preview = QLabel("Preview")
-        self.label_preview.setAlignment(Qt.AlignCenter)
-        self.label_preview.setScaledContents(False)            # no escalar el contenido para forzar cambio de tamaño del label
-        self.label_preview.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        self.label_preview.setMinimumSize(640, 480)
-        self.label_preview.setMaximumSize(1280, 960)
-        self.label_preview.setFrameShape(QFrame.StyledPanel)
 
-        # Metadata frame (panel)
-        self.meta_frame = QFrame()
-        self.meta_frame.setFrameShape(QFrame.StyledPanel)
+        # ============================================================
+        #  B1 — FILTROS SIMPLES + AVANZADOS
+        # ============================================================
 
-        # Leveling / flatten
+        # Simple filters
         self.combo_level = QComboBox()
         self.combo_level.addItems(["None", "Plane", "Line"])
         self.combo_flatten = QComboBox()
         self.combo_flatten.addItems(["None", "Histogram", "Polynomial"])
+        self.btn_apply = QPushButton("Apply filters")
 
-        # Histogram sliders (moved under preview for preview control)
+        level_grid = QGridLayout()
+        level_grid.addWidget(QLabel("Leveling"), 0, 0)
+        level_grid.addWidget(self.combo_level, 0, 1)
+        level_grid.addWidget(QLabel("Flatten"), 1, 0)
+        level_grid.addWidget(self.combo_flatten, 1, 1)
+
+        # ============================================================
+        #  ADVANCED LEVELING (GROUP 1)
+        # ============================================================
+
+        self.group_advanced_level = QGroupBox("Advanced Leveling")
+        layout_advL = QVBoxLayout()
+        self.group_advanced_level.setStyleSheet("QGroupBox { margin-top: 4px; }")
+        layout_advL.setContentsMargins(4, 4, 4, 4)
+        layout_advL.setSpacing(4)
+        
+        plane_line_row = QHBoxLayout()
+
+        self.chk_plane_level = QCheckBox("Robust leveling")
+        plane_line_row.addWidget(self.chk_plane_level)
+
+        plane_line_row.addWidget(QLabel("Order"))
+        self.spin_plane_order = QSpinBox()
+        self.spin_plane_order.setRange(1, 3)
+        self.spin_plane_order.setFixedWidth(55)
+        plane_line_row.addWidget(self.spin_plane_order)
+
+        plane_line_row.addWidget(QLabel("Passes"))
+        self.spin_plane_iterations = QSpinBox()
+        self.spin_plane_iterations.setRange(1, 10)
+        self.spin_plane_iterations.setFixedWidth(55)
+        plane_line_row.addWidget(self.spin_plane_iterations)
+
+        plane_line_row.addWidget(QLabel("Line leveling"))
+        self.combo_line_level = QComboBox()
+        self.combo_line_level.addItems([
+            "No line leveling", "Median offset", "Median slope",
+            "Mean offset", "Mean slope"
+        ])
+        plane_line_row.addWidget(self.combo_line_level)
+
+        layout_advL.addLayout(plane_line_row)
+        self.group_advanced_level.setLayout(layout_advL)
+
+
+        # ============================================================
+        #  ADVANCED SMOOTHING AND DENOISING (GROUP 2)
+        # ============================================================
+
+        self.group_advanced_smooth = QGroupBox("Advanced Smoothing and Denoising")
+        layout_SD = QVBoxLayout()
+        self.group_advanced_smooth.setStyleSheet("QGroupBox { margin-top: 4px; }")
+        layout_SD.setContentsMargins(4, 4, 4, 4)
+        layout_SD.setSpacing(4)
+        # Median + Kernel + Smooth dropdown
+        median_smooth_row = QHBoxLayout()
+
+        self.chk_median_filter = QCheckBox("Median filter")
+        median_smooth_row.addWidget(self.chk_median_filter)
+
+        median_smooth_row.addWidget(QLabel("Kernel"))
+        self.spin_median_size = QSpinBox()
+        self.spin_median_size.setRange(1, 15)
+        self.spin_median_size.setFixedWidth(55)
+        median_smooth_row.addWidget(self.spin_median_size)
+
+        median_smooth_row.addWidget(QLabel("Smooth"))
+        self.combo_smooth = QComboBox()
+        self.combo_smooth.addItems([
+            "None", "Gaussian smooth", "Kernel (mean) smooth", "Savitzky-Golay smooth"
+        ])
+        median_smooth_row.addWidget(self.combo_smooth)
+
+        layout_SD.addLayout(median_smooth_row)
+
+        # Smooth parameters
+        smooth_row = QHBoxLayout()
+
+        smooth_row.addWidget(QLabel("Sigma"))
+        self.spin_smooth_sigma = QDoubleSpinBox()
+        self.spin_smooth_sigma.setRange(0.1, 10.0)
+        self.spin_smooth_sigma.setFixedWidth(65)
+        smooth_row.addWidget(self.spin_smooth_sigma)
+
+        smooth_row.addWidget(QLabel("Window"))
+        self.spin_smooth_size = QSpinBox()
+        self.spin_smooth_size.setRange(3, 51)
+        self.spin_smooth_size.setFixedWidth(55)
+        smooth_row.addWidget(self.spin_smooth_size)
+
+        smooth_row.addWidget(QLabel("Order"))
+        self.spin_smooth_order = QSpinBox()
+        self.spin_smooth_order.setRange(1, 6)
+        self.spin_smooth_order.setFixedWidth(55)
+        smooth_row.addWidget(self.spin_smooth_order)
+
+        layout_SD.addLayout(smooth_row)
+
+        # Despike
+        despike_row = QHBoxLayout()
+
+        self.chk_despike = QCheckBox("Remove spikes")
+        despike_row.addWidget(self.chk_despike)
+
+        despike_row.addWidget(QLabel("Sigma"))
+        self.spin_despike_sigma = QSpinBox()
+        self.spin_despike_sigma.setRange(1, 10)
+        self.spin_despike_sigma.setFixedWidth(55)
+        despike_row.addWidget(self.spin_despike_sigma)
+
+        despike_row.addWidget(QLabel("Radius"))
+        self.spin_despike_neighborhood = QSpinBox()
+        self.spin_despike_neighborhood.setRange(1, 7)
+        self.spin_despike_neighborhood.setFixedWidth(55)
+        despike_row.addWidget(self.spin_despike_neighborhood)
+
+        layout_SD.addLayout(despike_row)
+
+        self.group_advanced_smooth.setLayout(layout_SD)
+       
+        # ============================================================
+        #  ADVANCED FLATTENING PANEL
+        # ============================================================
+
+        self.group_advanced_flat = QGroupBox("Advanced Flattening")
+        layout_advF = QVBoxLayout()
+        self.group_advanced_flat.setStyleSheet("QGroupBox { margin-top: 4px; }")
+        layout_advF.setContentsMargins(4, 4, 4, 4)
+        layout_advF.setSpacing(4)
+
+        # --- Object detection ---
+        self.btn_detect_objects = QPushButton("Detect objects")
+        self.btn_detect_objects.clicked.connect(self._compute_mask_direct)
+
+        # --- Detection sliders ---
+        self.slider_detect_threshold = QSlider(Qt.Horizontal)
+        self.slider_detect_threshold.setRange(0, 100)
+        self.slider_detect_threshold.setValue(50)
+
+        self.slider_detect_smoothing = QSlider(Qt.Horizontal)
+        self.slider_detect_smoothing.setRange(0, 10)
+        self.slider_detect_smoothing.setValue(2)
+
+        detect_layout = QGridLayout()
+        detect_layout.addWidget(QLabel("Detection threshold"), 0, 0)
+        detect_layout.addWidget(self.slider_detect_threshold, 0, 1)
+        detect_layout.addWidget(QLabel("Detection smoothing"), 1, 0)
+        detect_layout.addWidget(self.slider_detect_smoothing, 1, 1)
+
+        # --- Advanced flatten ---
+        self.btn_apply_adv_flat = QPushButton("Apply advanced flatten")
+        self.btn_apply_adv_flat.clicked.connect(self._apply_advanced_flatten)
+
+        # --- FFT cleaning ---
+        self.btn_apply_fft = QPushButton("Apply FFT artifact removal")
+        self.btn_apply_fft.clicked.connect(self._apply_fft_clean)
+
+        # Add widgets to panel
+        layout_advF.addWidget(self.btn_detect_objects)
+        layout_advF.addLayout(detect_layout)
+        buttons_advF = QHBoxLayout()
+        buttons_advF.addWidget(self.btn_apply_adv_flat)
+        buttons_advF.addWidget(self.btn_apply_fft)
+
+        layout_advF.addLayout(buttons_advF)
+
+
+        self.group_advanced_flat.setLayout(layout_advF)
+
+        # ============================================================
+        #  ADVANCED ACTIONS (GROUP 3)
+        # ============================================================
+
+        self.group_advanced_actions = QGroupBox("Advanced Actions")
+        layout_PB = QHBoxLayout()
+        self.group_advanced_actions.setStyleSheet("QGroupBox { margin-top: 4px; }")
+        layout_PB.setContentsMargins(4, 4, 4, 4)
+        layout_PB.setSpacing(4)
+
+        self.btn_apply_advanced = QPushButton("Apply Advanced")
+        self.btn_accept = QPushButton("Accept preview")
+        self.btn_restart = QPushButton("Restart editing")
+
+        layout_PB.addWidget(self.btn_apply_advanced)
+        layout_PB.addWidget(self.btn_accept)
+        layout_PB.addWidget(self.btn_restart)
+
+        self.group_advanced_actions.setLayout(layout_PB)
+
+        # ============================================================
+        #  C1 — VIDEO DISPLAY
+        # ============================================================
+
+        self.label_preview = QLabel("Preview")
+        self.label_preview.setAlignment(Qt.AlignCenter)
+        self.label_preview.setMinimumSize(480, 360)
+        self.label_preview.setMaximumSize(1280, 960)
+
+        # ============================================================
+        #  D1 — SAVE + DRIFT
+        # ============================================================
+
+        self.group_send_to = QGroupBox("Send To")
+        layout_ST = QHBoxLayout()
+        self.group_send_to.setStyleSheet("QGroupBox { margin-top: 4px; }")
+        layout_ST.setContentsMargins(4, 4, 4, 4)
+        layout_ST.setSpacing(4)
+
+        self.btn_send = QPushButton("Drift correction")
+        self.btn_open_movitrack = QPushButton("MoviTrack")
+        self.btn_save = QPushButton("Save Video and metadata")
+
+        layout_ST.addWidget(self.btn_send)
+        layout_ST.addWidget(self.btn_open_movitrack)
+        layout_ST.addWidget(self.btn_save)
+
+        self.group_send_to.setLayout(layout_ST)       
+
+        # ============================================================
+        #  B2 — HISTORIAL
+        # ============================================================
+        self.btn_delete_history = QPushButton()
+        self.btn_delete_history.setText("Delete history")
+
+        self.list_history = QListWidget()
+        self.list_templates = QListWidget()
+        self.list_templates.addItem("HS-AFM standard")
+        self.list_templates.itemClicked.connect(self._on_template_clicked)
+        delete_history = QHBoxLayout()
+        delete_history.addWidget(self.btn_delete_history)
+        self.btn_load_template = QPushButton("Load template")
+       
+
+        delete_history.addWidget(self.btn_load_template)
+
+
+        self.meta["processing_templates"]["HS-AFM standard"] = [
+            ("plane", {"order": 1, "robust": True, "iters": 3}),
+            ("line", {"method": "median", "fit": "offset"}),
+            ("median", {"size": 3}),
+            ("despike", {"k_sigma": 3, "neigh": 3}),
+            ("smooth", {"method": "Gaussian smooth", "sigma": 1.0}),
+        ]
+
+        # ============================================================
+        #  D2 — DISPLAY + PLAYBACK + METADATA
+        # ============================================================
+
+        # Display box
+        display_box = QGroupBox("Display")
+        display_grid = QGridLayout(display_box)
+
         self.slider_lower = QSlider(Qt.Horizontal)
-        self.slider_lower.setRange(0, 100)
-        self.slider_lower.setValue(0)
         self.slider_upper = QSlider(Qt.Horizontal)
-        self.slider_upper.setRange(0, 100)
-        self.slider_upper.setValue(100)
-        self.slider_lower.valueChanged.connect(self.on_histogram_slider_changed)
-        self.slider_upper.valueChanged.connect(self.on_histogram_slider_changed)
-
-        # Overlay options
-        self.checkbox_overlay = QCheckBox("Overlay timestamp (s)")
-        self.checkbox_overlay.setChecked(False)
+        self.checkbox_overlay = QCheckBox("Overlay timestamp")
         self.checkbox_overlay_frame = QCheckBox("Overlay frame #")
-        self.checkbox_overlay_frame.setChecked(False)
         self.combo_overlay_text_size = QComboBox()
         self.combo_overlay_text_size.addItems(["Small", "Medium", "Large"])
-        self.combo_overlay_text_size.setCurrentText("Medium")
         self.combo_overlay_text_color = QComboBox()
         self.combo_overlay_text_color.addItems(["White", "Black", "Yellow", "Cyan", "Red"])
-        self.combo_overlay_text_color.setCurrentText("White")
-        self.checkbox_scale_bar = QCheckBox("Scale bar (1/5 width)")
-        self.checkbox_scale_bar.setChecked(False)
+        self.checkbox_scale_bar = QCheckBox("Scale bar")
         self.combo_scale_bar_color = QComboBox()
         self.combo_scale_bar_color.addItems(["White", "Black", "Yellow", "Cyan", "Red"])
-        self.combo_scale_bar_color.setCurrentText("White")
         self.combo_color_palette = QComboBox()
         self.combo_color_palette.addItems(["Grayscale", "Viridis", "Plasma", "Turbo", "Hot"])
         self.z_grayscale_max_input = QLineEdit()
-        self.z_grayscale_max_input.setPlaceholderText("Automatic")
-        self.z_grayscale_max_input.setToolTip("Maximum height in nm shown by the grayscale")
-        self.z_grayscale_max_input.editingFinished.connect(self._update_grayscale_z_max)
+        self.btn_set_grayscale_median = QPushButton("Set median")
+        self.btn_set_grayscale_max = QPushButton("Set max")
 
-        # Playback controls
-        self.btn_play = QPushButton("Play")
-        self.btn_play.setMinimumHeight(36)
-        self.btn_play.setFont(self.btn_font)
-        self.btn_pause = QPushButton("Pause")
-        self.btn_pause.setMinimumHeight(36)
-        self.btn_pause.setFont(self.btn_font)
+        display_grid.addWidget(QLabel("Histogram lower %"), 0, 0)
+        display_grid.addWidget(self.slider_lower, 0, 1, 1, 3)
+        display_grid.addWidget(QLabel("Histogram upper %"), 1, 0)
+        display_grid.addWidget(self.slider_upper, 1, 1, 1, 3)
+        display_grid.addWidget(self.checkbox_overlay, 2, 0)
+        display_grid.addWidget(self.checkbox_overlay_frame, 2, 1)
+        display_grid.addWidget(self.checkbox_scale_bar, 3, 0)
+        display_grid.addWidget(QLabel("Text size"), 4, 0)
+        display_grid.addWidget(self.combo_overlay_text_size, 4, 1)
+        display_grid.addWidget(QLabel("Text color"), 4, 2)
+        display_grid.addWidget(self.combo_overlay_text_color, 4, 3)
+        display_grid.addWidget(QLabel("Scale bar color"), 5, 0)
+        display_grid.addWidget(self.combo_scale_bar_color, 5, 1)
+        display_grid.addWidget(QLabel("Video palette"), 5, 2)
+        display_grid.addWidget(self.combo_color_palette, 5, 3)
+        display_grid.addWidget(QLabel("Grayscale Z max (nm)"), 6, 0)
+        display_grid.addWidget(self.z_grayscale_max_input, 6, 1)
+        display_grid.addWidget(self.btn_set_grayscale_median, 7, 0)
+        display_grid.addWidget(self.btn_set_grayscale_max, 7, 1)
+
+        # Playback
         self.btn_prev = QPushButton("Prev")
-        self.btn_prev.setMinimumHeight(36)
-        self.btn_prev.setFont(self.btn_font)
+        self.btn_play = QPushButton("Play")
+        self.btn_pause = QPushButton("Pause")
         self.btn_next = QPushButton("Next")
-        self.btn_next.setMinimumHeight(36)
-        self.btn_next.setFont(self.btn_font)
-
         self.spin_frame = QSpinBox()
-        self.spin_frame.setMinimum(0)
-        self.spin_frame.valueChanged.connect(self.on_spin_frame_changed)
-
         self.slider_time = QSlider(Qt.Horizontal)
-        self.slider_time.setMinimum(0)
-        self.slider_time.valueChanged.connect(self.on_slider_time_changed)
-
-        self.btn_play.clicked.connect(self.start_play)
-        self.btn_pause.clicked.connect(self.stop_play)
-        self.btn_prev.clicked.connect(self.prev_frame)
-        self.btn_next.clicked.connect(self.next_frame)
-
-        # Apply / send / save
-        self.btn_apply = QPushButton("Apply filters")
-        self.btn_apply.setMinimumHeight(36)
-        self.btn_apply.setFont(self.btn_font)
-        self.btn_apply.clicked.connect(self.apply_filters)
-
-        self.btn_send = QPushButton("Send to Drift")
-        self.btn_send.setMinimumHeight(36)
-        self.btn_send.setFont(self.btn_font)
-        self.btn_send.clicked.connect(self.send_to_drift)
-
-        self.btn_save = QPushButton("Save metadata + video")
-        self.btn_save.setMinimumHeight(36)
-        self.btn_save.setFont(self.btn_font)
-        self.btn_save.clicked.connect(self.save_metadata_and_video)
-
-        # Status / progress
-        self.status_label = QLabel("Status: ready")
-        self.progress = QProgressBar()
-        self.progress.setVisible(False)
-
-        # --- LEFT COLUMN: Explorer (combo + preview) arriba, file list abajo (splitter) ---
-        # Top explorer widgets
-        self.combo_parent_files = QComboBox()
-        self.combo_parent_files.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.combo_parent_files.setToolTip("Selecciona carpeta/fichero en el nivel superior")
-
-        self.btn_refresh_files = QToolButton()
-        self.btn_refresh_files.setText("Refresh")
-        self.btn_refresh_files.setToolTip("Refrescar lista de ficheros/carpeta")
-
-        self.btn_open_in_explorer = QToolButton()
-        self.btn_open_in_explorer.setText("Open folder")
-        self.btn_open_in_explorer.setToolTip("Abrir carpeta en el explorador del sistema")
-
-        # Preview list (miniaturas horizontales)
-        self.list_file_preview = QListWidget()
-        self.list_file_preview.setViewMode(QListWidget.IconMode)
-        self.list_file_preview.setIconSize(QSize(64, 48))
-        self.list_file_preview.setResizeMode(QListWidget.Adjust)
-        self.list_file_preview.setMovement(QListWidget.Static)
-        self.list_file_preview.setMaximumHeight(140)
-        self.list_file_preview.setSpacing(6)
-        self.list_file_preview.setSelectionMode(QListWidget.SingleSelection)
-        self.list_file_preview.setSelectionBehavior(QListWidget.SelectItems)
-        self.list_file_preview.setEditTriggers(QListWidget.NoEditTriggers)
-        self.list_file_preview.setMouseTracking(True)
-
-        self.list_file_preview.itemClicked.connect(self.preview_folder_contents)
-        self.list_file_preview.itemDoubleClicked.connect(self.enter_folder)
-
-       
-
-        # Top bar layout (combo + buttons)
-        top_bar = QHBoxLayout()
-        top_bar.addWidget(QLabel("Explore:"))
-        top_bar.addWidget(self.combo_parent_files)
-        top_bar.addWidget(self.btn_refresh_files)
-        top_bar.addWidget(self.btn_open_in_explorer)
-
-        # Build a widget for the top explorer area
-        explorer_widget = QFrame()
-        explorer_layout = QVBoxLayout(explorer_widget)
-        explorer_layout.setContentsMargins(4, 4, 4, 4)
-        explorer_layout.addLayout(top_bar)
-        explorer_layout.addWidget(self.list_file_preview)
-
-        # Now create a splitter so the top explorer and the file list share the left column
-        self.left_splitter = QSplitter(Qt.Vertical)
-        # Put explorer widget on top
-        self.left_splitter.addWidget(explorer_widget)
-        # Put the file list below
-        self.left_splitter.addWidget(self.list_files)
-        # Set initial sizes (top smaller than bottom)
-        self.left_splitter.setSizes([800, 1200])
-        self.left_splitter.setMaximumWidth(500)
-
-        self.group_advanced = QGroupBox("Advanced Leveling / Flattening")
-       
-
-
-        # Now create the left_col layout and add the splitter and the leveling controls below
-        left_col = QVBoxLayout()
-        left_col.addWidget(self.left_splitter)
-        left_col.addWidget(QLabel("Leveling"))
-        left_col.addWidget(self.combo_level)
-        left_col.addWidget(QLabel("Flatten"))
-        left_col.addWidget(self.combo_flatten)
-        left_col.addWidget(self.btn_apply)
-        #left_col.addStretch()
-        
-        #video stacks
-        self.original_stack = None
-        self.current_stack = None
-        self.processed_stack = None
-
-        
-        
-        # --- Advanced Leveling / Flattening Controls ---
-       
-        layout_adv = QVBoxLayout()
-        self.chk_plane_level = QCheckBox("Robust plane leveling")
-        self.chk_plane_level.setChecked(True)
-        self.spin_plane_order = QSpinBox()
-        self.spin_plane_order.setRange(1, 3)
-        self.spin_plane_order.setValue(1)
-        self.spin_plane_iterations = QSpinBox()
-        self.spin_plane_iterations.setRange(1, 10)
-        self.spin_plane_iterations.setValue(3)
-        plane_layout = QHBoxLayout()
-        plane_layout.addWidget(QLabel("Plane order"))
-        plane_layout.addWidget(self.spin_plane_order)
-        plane_layout.addWidget(QLabel("Robust passes"))
-        plane_layout.addWidget(self.spin_plane_iterations)
-        layout_adv.addWidget(self.chk_plane_level)
-        layout_adv.addLayout(plane_layout)
-
-        self.combo_line_level = QComboBox()
-        self.combo_line_level.addItems(["No line leveling", "Median offset", "Median slope", "Mean offset", "Mean slope"])
-        layout_adv.addWidget(QLabel("Line leveling"))
-        layout_adv.addWidget(self.combo_line_level)
-
-        self.chk_median_filter = QCheckBox("Median filter")
-        self.spin_median_size = QSpinBox()
-        self.spin_median_size.setRange(1, 15)
-        self.spin_median_size.setSingleStep(2)
-        self.spin_median_size.setValue(3)
-        median_layout = QHBoxLayout()
-        median_layout.addWidget(self.chk_median_filter)
-        median_layout.addWidget(QLabel("Kernel"))
-        median_layout.addWidget(self.spin_median_size)
-        layout_adv.addLayout(median_layout)
-
-        self.chk_despike = QCheckBox("Remove local spikes")
-        self.spin_despike_sigma = QSpinBox()
-        self.spin_despike_sigma.setRange(1, 10)
-        self.spin_despike_sigma.setValue(3)
-        self.spin_despike_neighborhood = QSpinBox()
-        self.spin_despike_neighborhood.setRange(1, 7)
-        self.spin_despike_neighborhood.setValue(3)
-        despike_layout = QHBoxLayout()
-        despike_layout.addWidget(self.chk_despike)
-        despike_layout.addWidget(QLabel("Sigma"))
-        despike_layout.addWidget(self.spin_despike_sigma)
-        despike_layout.addWidget(QLabel("Radius"))
-        despike_layout.addWidget(self.spin_despike_neighborhood)
-        layout_adv.addLayout(despike_layout)
-
-        # Apply advanced pipeline button, accept and restart
-        self.btn_apply_advanced = QPushButton("Apply Advanced Leveling")
-        self.btn_accept = QPushButton("Accept preview")
-        self.btn_accept.setMinimumHeight(36)
-        self.btn_accept.setFont(self.btn_font)
-        self.btn_restart = QPushButton("Restart editing")
-        self.btn_restart.setMinimumHeight(36)
-        self.btn_restart.setFont(self.btn_font)
-        row = QHBoxLayout()
-        row.addWidget(self.btn_apply_advanced)
-        row.addWidget(self.btn_accept)
-        row.addWidget(self.btn_restart)
-        layout_adv.addLayout(row)
-
-        self.group_advanced.setLayout(layout_adv)
-        left_col.addWidget(self.group_advanced)
-        #Video accept and restart
-        
-        
-
-        # Explorer connections
-        self.btn_refresh_files.clicked.connect(lambda: self.populate_parent_combo(getattr(self, "current_file_or_folder", os.getcwd())))
-        self.btn_apply_advanced.clicked.connect(lambda: self.apply_advanced_pipeline(self.current_stack))
-        self.btn_open_in_explorer.clicked.connect(self.open_selected_folder_in_explorer)
-        self.combo_parent_files.currentIndexChanged.connect(lambda idx: self.refresh_file_preview())
-        self.btn_accept.clicked.connect(self.accept_preview)
-        self.btn_restart.clicked.connect(self.restart_editing)
-        for control in (self.checkbox_overlay, self.checkbox_overlay_frame, self.checkbox_scale_bar):
-            control.toggled.connect(self.update_preview)
-        self.combo_overlay_text_size.currentTextChanged.connect(self.update_preview)
-        self.combo_overlay_text_color.currentTextChanged.connect(self.update_preview)
-        self.combo_scale_bar_color.currentTextChanged.connect(self.update_preview)
-        self.combo_color_palette.currentTextChanged.connect(self.update_preview)
-        
-        # Si quieres que la preview se llene al inicio, llama populate_parent_combo tras definir current_file_or_folder
-
-        center_col = QVBoxLayout()
-        center_col.addWidget(self.label_preview)
-
-        # histogram sliders under preview (controls preview clipping only)
-        hist_controls = QVBoxLayout()
-        hist_controls.addWidget(QLabel("Histogram lower %"))
-        hist_controls.addWidget(self.slider_lower)
-        hist_controls.addWidget(QLabel("Histogram upper %"))
-        hist_controls.addWidget(self.slider_upper)
-        hist_controls.addWidget(self.checkbox_overlay)
-        hist_controls.addWidget(self.checkbox_overlay_frame)
-        hist_controls.addWidget(QLabel("Overlay text size"))
-        hist_controls.addWidget(self.combo_overlay_text_size)
-        hist_controls.addWidget(QLabel("Overlay text color"))
-        hist_controls.addWidget(self.combo_overlay_text_color)
-        hist_controls.addWidget(self.checkbox_scale_bar)
-        hist_controls.addWidget(QLabel("Scale bar color"))
-        hist_controls.addWidget(self.combo_scale_bar_color)
-        hist_controls.addWidget(QLabel("Video palette"))
-        hist_controls.addWidget(self.combo_color_palette)
-        hist_controls.addWidget(QLabel("Grayscale Z max (nm)"))
-        hist_controls.addWidget(self.z_grayscale_max_input)
-        center_col.addLayout(hist_controls)
 
         play_row = QHBoxLayout()
         play_row.addWidget(self.btn_prev)
         play_row.addWidget(self.btn_play)
         play_row.addWidget(self.btn_pause)
         play_row.addWidget(self.btn_next)
-        play_row.addWidget(QLabel("Frame:"))
+        play_row.addWidget(QLabel("Frame"))
         play_row.addWidget(self.spin_frame)
-        center_col.addLayout(play_row)
-        speed_row = QHBoxLayout()
-        self.speed_input = QLineEdit()
-        self.speed_input.setPlaceholderText("Speed multiplier")
-        self.speed_input.setText("1.0")
 
+        # Speed
+        self.speed_input = QLineEdit("1.0")
         self.btn_set_speed = QPushButton("Set speed")
-        self.btn_set_speed.clicked.connect(self.update_speed)
-
-        speed_row.addWidget(QLabel("Speed:"))
+        speed_row = QHBoxLayout()
+        speed_row.addWidget(QLabel("Speed"))
         speed_row.addWidget(self.speed_input)
         speed_row.addWidget(self.btn_set_speed)
 
-        center_col.addLayout(speed_row)
+        # Status + progress
+        self.status_label = QLabel("Status: ready")
+        self.progress = QProgressBar()
+        self.progress.setVisible(False)
 
-        center_col.addWidget(self.slider_time)
-        center_col.addWidget(self.progress)
-        center_col.addWidget(self.status_label)
-
-        right_col = QVBoxLayout()
-        right_col.addStretch()
-        right_col.addStretch()
-        right_col.addWidget(self.btn_send)
-        right_col.addWidget(self.btn_save)
-
-        # --- Metadata panel (grid) ---
-        # Import QGridLayout at top of file if not already imported:
-        # from PySide6.QtWidgets import QGridLayout
+        # Metadata panel
+        self.meta_frame = QFrame()
         meta_layout = QGridLayout(self.meta_frame)
-
-        # Header
-        meta_layout.addWidget(QLabel("<b>Parameter</b>"), 0, 0)
-        meta_layout.addWidget(QLabel("<b>Value</b>"), 0, 1)
-
-        # Rows to show
         self.meta_labels = {}
-        rows = [
+
+        for i, (label, key) in enumerate([
             ("Num Imgs", "num_imgs"),
-            ("Pixel/nm", "pixel_size_nm"),
+            ("y pixels", "y_pixels"),
+            ("x pixels", "x_pixels"),
             ("X-Range (nm)", "x_range_nm"),
+            ("nm/pixel", "pixel_size_nm"),
             ("Z min (nm)", "z_display_min_nm"),
             ("Z max (nm)", "z_display_max_nm"),
             ("Line/s", "frame_rate"),
             ("FPS", "real_fps"),
-            ("y pixels", "y_pixels"),
-            ("x pixels", "x_pixels"),
-           
             ("Channel", "channel")
-        ]
-        for i, (label_text, key) in enumerate(rows, start=1):
-            meta_layout.addWidget(QLabel(label_text), i, 0)
-            val_label = QLabel("-")
-            meta_layout.addWidget(val_label, i, 1)
-            self.meta_labels[key] = val_label
+        ]):
+            meta_layout.addWidget(QLabel(label), i, 0)
+            val = QLabel("-")
+            meta_layout.addWidget(val, i, 1)
+            self.meta_labels[key] = val
 
-        # Add metadata frame to right column
-        right_col.addWidget(QLabel("Metadata"))
-        right_col.addWidget(self.meta_frame)
+        # ============================================================
+        #  CONNECTIONS
+        # ============================================================
 
-        main_layout = QHBoxLayout()
-        main_layout.addLayout(left_col, 0)
-        main_layout.addLayout(center_col, 1)
-        main_layout.addLayout(right_col, 0)
+        self.btn_refresh_files.clicked.connect(lambda: self.populate_parent_combo(self.current_file_or_folder))
+        self.btn_up.clicked.connect(self.go_up_one_level)
+        self.btn_open_in_explorer.clicked.connect(self.open_selected_folder_in_explorer)
+        self.combo_parent_files.currentIndexChanged.connect(lambda _: self.refresh_file_preview())
+
+        self.list_file_preview.itemClicked.connect(self.preview_folder_contents)
+        self.list_file_preview.itemDoubleClicked.connect(self.enter_folder)
+        self.list_files.itemSelectionChanged.connect(self.on_list_selection_changed)
+        self.chk_allow_mixed_sizes.toggled.connect(self._on_toggle_mixed_sizes)
+
+        self.btn_load_template.clicked.connect(self._load_template)
+
+        self.btn_apply.clicked.connect(self.apply_filters)
+        self.btn_apply_advanced.clicked.connect(lambda: self.apply_advanced_pipeline(self.current_stack))
+        self.btn_accept.clicked.connect(self.accept_preview)
+        self.btn_restart.clicked.connect(self.restart_editing)
+
+        self.btn_delete_history.clicked.connect(lambda: self.list_history.clear())
+     
+
+        self.slider_lower.valueChanged.connect(self.on_histogram_slider_changed)
+        self.slider_upper.valueChanged.connect(self.on_histogram_slider_changed)
+        self.z_grayscale_max_input.editingFinished.connect(self._update_grayscale_z_max)
+        self.btn_set_grayscale_median.clicked.connect(self._set_grayscale_to_median)
+        self.btn_set_grayscale_max.clicked.connect(self._set_grayscale_to_max)
+
+        self.btn_prev.clicked.connect(self.prev_frame)
+        self.btn_play.clicked.connect(self.start_play)
+        self.btn_pause.clicked.connect(self.stop_play)
+        self.btn_next.clicked.connect(self.next_frame)
+        self.spin_frame.valueChanged.connect(self.on_spin_frame_changed)
+        self.slider_time.valueChanged.connect(self.on_slider_time_changed)
+        self.btn_set_speed.clicked.connect(self.update_speed)
+
+        self.btn_send.clicked.connect(self.send_to_drift)
+        self.btn_open_movitrack.clicked.connect(self.open_movitrack)
+        self.btn_save.clicked.connect(self.save_metadata_and_video)
+        # ============================================================
+        #  COLUMNAS A1–D2
+        # ============================================================
+
+        explorer_col = QVBoxLayout()
+        explorer_col.addLayout(top_bar)
+        explorer_col.addLayout(top_buttonsOpen)
+        explorer_col.addLayout(top_folders)  
+        explorer_col.addWidget(self.list_file_preview)
+        
+        files_col = QVBoxLayout()
+        files_col.addWidget(self.list_files)
+        files_col.addWidget(self.chk_allow_mixed_sizes)
+
+        filters_col = QVBoxLayout()
+        filters_col.addLayout(level_grid)
+        filters_col.addWidget(self.btn_apply)
+        filters_col.addWidget(self.group_advanced_level)
+        filters_col.addWidget(self.group_advanced_smooth)
+        filters_col.addWidget(self.group_advanced_flat)
+        filters_col.addWidget(self.group_advanced_actions)
+
+
+        history_col = QVBoxLayout()
+        history_col.addWidget(self.list_history)
+        history_col.addWidget(self.btn_delete_history)    
+        
+        video_col = QVBoxLayout()
+        video_col.addWidget(self.label_preview)
+
+        # -------------------------------
+        # Template Builder Panel
+        # -------------------------------
+
+        self.template_operations = {
+            "Plane leveling": ("plane", {"order": 1, "robust": True, "iters": 2}),
+            "Line leveling": ("line", {"method": "median", "fit": "offset"}),
+            "Histogram flatten": ("histogram", {"low": 1, "high": 99}),
+            "Polynomial flatten": ("polynomial", {"order": 2}),
+            "Advanced flatten": ("advanced_flatten", {}),
+            "Median filter": ("median", {"size": 3}),
+            "Despike outliers": ("despike", {"k_sigma": 3.0, "neigh": 3}),
+            "Smooth filter": ("smooth", {
+                "method": "Gaussian smooth",
+                "sigma": 1.0,
+                "size": 3, 
+                "polyorder": 2
+            }),
+            "FFT clean": ("fft_cle+n", {}),
+        }
+        self.template_operations.update({
+            "Set grayscale Z max": ("zmax", {}),
+            "Robust plane leveling (current settings)": ("plane_current", {}),
+            "Despike (current settings)": ("despike_current", {}),
+            "Smooth (current settings)": ("smooth_current", {}),
+            "Detect objects (MaskEditor)": ("detect_objects", {}),
+        })
+
+        self.current_template = []
+
+        self.cb_template_op = QComboBox()
+        self.cb_template_op.addItems(self.template_operations.keys())
+
+        self.btn_add_template_op = QPushButton("Add operation")
+        self.btn_add_template_op.clicked.connect(self._add_template_operation)
+
+        self.template_table = QTableWidget(0, 2)
+        self.template_table.setHorizontalHeaderLabels(["Operation", "Parameters"])
+        self.template_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.template_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.template_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+
+        
+
+        self.btn_apply_template = QPushButton("Apply template")
+        self.btn_apply_template.clicked.connect(self._apply_current_template)
+        self.btn_delete_template_op = QPushButton("Delete selected")
+        self.btn_delete_template_op.clicked.connect(self._delete_template_operation)
+        
+        self.btn_save_template = QPushButton("Save template")
+        self.btn_save_template.clicked.connect(self._save_current_template)
+
+        template_col = QVBoxLayout()
+        template_col.addWidget(QLabel("Template builder"))
+        template_col.addWidget(self.cb_template_op)
+        template_col.addWidget(self.btn_add_template_op)
+        template_col.addWidget(self.btn_delete_template_op)
+        template_col.addWidget(self.template_table)
+        template_col.addWidget(self.btn_load_template)
+        template_col.addWidget(self.btn_apply_template)
+        template_col.addWidget(self.btn_save_template)
+       
+
+
+        meta_col = QVBoxLayout()
+        meta_col.addWidget(self.meta_frame)
+      
+
+        display_col = QVBoxLayout()
+        display_col.addWidget(display_box)
+        display_col.addLayout(play_row)
+        display_col.addLayout(speed_row)
+        display_col.addWidget(self.slider_time)
+        display_col.addWidget(self.status_label)
+        display_col.addWidget(self.progress)
+       
+        display_col.addWidget(self.group_send_to)
+
+
+        # ============================================================
+        #  GRID LAYOUT FINAL
+        # ============================================================
+
+        main_layout = QGridLayout()
         self.setLayout(main_layout)
 
-        # playback timer
+        # Row 1
+        main_layout.addLayout(explorer_col, 0, 0)   # A1
+        main_layout.addLayout(files_col, 0, 1)    # B1
+        main_layout.addLayout(video_col, 0, 2)      # C1
+        main_layout.addLayout(meta_col, 0, 3)       # D1
+
+        # Row 2
+        main_layout.addLayout(template_col, 1, 0)      # A2
+        main_layout.addLayout(filters_col, 1, 1)    # B2
+        main_layout.addLayout(display_col, 1, 2)   # C2
+        main_layout.addLayout(history_col, 1, 3)    # D2
+
+        # Column stretch (vídeo más ancho)
+        main_layout.setColumnStretch(0, 2)
+        main_layout.setColumnStretch(1, 2)
+        main_layout.setColumnStretch(2, 3)
+        main_layout.setColumnStretch(3, 1)
+
+        # Row stretch
+        main_layout.setRowStretch(0, 3)
+        main_layout.setRowStretch(1, 5)
+
+        # ============================================================
+        #  TIMER + INITIAL LOAD
+        # ============================================================
+
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._advance_frame)
 
         self.populate_parent_combo(self.current_file_or_folder)
-        # Inicializar explorer con la carpeta actual o con el directorio de trabajo
-        base = getattr(self, "current_file_or_folder", None) or os.getcwd()
-        try:
-            self.populate_parent_combo(base)
-        except Exception:
-            # no bloquear si algo falla en startup
-            pass
 
 
     # -------------------------
@@ -549,98 +758,137 @@ class AFMLoaderWidget(QWidget):
             self.status_label.setText(f"Preview folder: {os.path.basename(path)}")
             return
 
-                # --- ASD ---
+        # --- JPK-QI-IMAGE ---
+        qi_files = [f for f in os.listdir(path) if f.lower().endswith(".jpk-qi-image")]
+        if qi_files:
+            generated_tiffs = []
+
+            for fname in qi_files:
+                full = os.path.join(path, fname)
+                base = os.path.splitext(full)[0]
+                out_json = base + ".json"
+
+                # 1) Comprobar si ya existen TIFFs y JSON
+                tiffs = [
+                    os.path.join(path, f)
+                    for f in os.listdir(path)
+                    if f == os.path.basename(base) + ".tif"
+                ]
+
+                if os.path.exists(out_json) and tiffs:
+                    # Ya está todo generado → usar TIFFs existentes (RUTAS COMPLETAS)
+                    generated_tiffs.extend(tiffs)
+                    continue
+
+                # 2) Convertir usando _read_file_to_frames
+                try:
+                    frames, meta = self._read_file_to_frames(full)
+                except Exception as e:
+                    print(f"Error preprocesando {fname}: {e}")
+                    continue
+
+                # 3) Guardar TIFFs generados (uno por QI)
+                tif_path = base + ".tif"
+                if not os.path.exists(tif_path):
+                    tifffile.imwrite(tif_path, frames[0].astype(np.float32))
+                generated_tiffs.append(tif_path)
+
+            # 4) Mostrar TIFFs en el panel inferior
+            self._populate_from_file_list(generated_tiffs)
+            self.status_label.setText(f"Preview folder: {os.path.basename(path)}")
+            return
+
+        # --- ASD ---
         asd_files = [f for f in os.listdir(path) if f.lower().endswith(".asd")]
         if asd_files:
             generated_tiffs = []
+
             for fname in asd_files:
                 full = os.path.join(path, fname)
                 base = os.path.splitext(full)[0]
                 out_json = base + ".json"
 
-                # Si existe JSON, comprobar si faltan TIFF
-                if os.path.exists(out_json):
-                    try:
-                        with open(out_json, "r") as f:
-                            meta_json = json.load(f)
-                        expected_frames = meta_json.get("num_imgs", None)
-                    except Exception:
-                        expected_frames = None
-
-                    tiffs = sorted([
-                        os.path.join(path, f)
-                        for f in os.listdir(path)
-                        if f.startswith(os.path.basename(base) + "_frame") and f.lower().endswith(".tif")
-                    ])
-
-                    if tiffs and (expected_frames is None or len(tiffs) == expected_frames):
-                        generated_tiffs.extend(tiffs)
-                        continue
-
-                # Cargar ASD
-                result = load_asd(full, channel="TP")
-                # Desempaquetado correcto para tu loader
+                # ------------------------------------------------------------
+                # 1) Leer SOLO el header del ASD para obtener num_frames
+                #    (sin cargar los frames → carga instantánea)
+                # ------------------------------------------------------------
                 try:
-                    frames = result[0]
-                    meta   = result[2]   # ← el diccionario está aquí
+                    header_only = load_asd(full, channel="TP", read_frames=False)
+                    header_meta = header_only[2] if isinstance(header_only, (list, tuple)) else {}
+                    num_frames = header_meta.get("num_frames")
                 except Exception:
-                    raise ValueError(f"ASD loader returned unexpected structure: {result}")
-                # --- Normalización de metadatos ---
-                # FPS
-                if "frame_time" in meta:
-                    try:
-                        meta["real_fps"] = 1000.0 / float(meta["frame_time"])
-                    except Exception:
-                        meta["real_fps"] = None
+                    num_frames = None
 
-                elif "frame_time_ms" in meta:
-                    try:
-                        meta["real_fps"] = 1000.0 / float(meta["frame_time_ms"])
-                    except Exception:
-                        meta["real_fps"] = None
+                # ------------------------------------------------------------
+                # 2) Comprobar si ya existen TIFFs y JSON
+                # ------------------------------------------------------------
+                tiffs = sorted([
+                    os.path.join(path, f)
+                    for f in os.listdir(path)
+                    if f.startswith(os.path.basename(base) + "_frame") and f.lower().endswith(".tif")
+                ])
 
-                elif "frame_time_s" in meta:
-                    try:
-                        meta["real_fps"] = 1.0 / float(meta["frame_time_s"])
-                    except Exception:
-                        meta["real_fps"] = None
+                if os.path.exists(out_json) and num_frames is not None and len(tiffs) == num_frames:
+                    # Ya está todo generado → usar TIFFs existentes
+                    generated_tiffs.extend(tiffs)
+                    continue
 
-                elif "fps" in meta:
-                    meta["real_fps"] = float(meta["fps"])
-
+                # ------------------------------------------------------------
+                # 3) Cargar ASD COMPLETO solo si faltan TIFFs
+                # ------------------------------------------------------------
+                result = load_asd(full, channel="TP")
+                frames = result[0]
+                meta = dict(result[2])
+                
                 # Rango X/Y
-                if "x_nm" in meta:
+                if "x_range_nm" not in meta and "x_nm" in meta:
                     meta["x_range_nm"] = float(meta["x_nm"])
-                if "y_nm" in meta:
+                if "y_range_nm" not in meta and "y_nm" in meta:
                     meta["y_range_nm"] = float(meta["y_nm"])
 
                 # Pixel size
                 if "pixel_size_nm" not in meta:
                     if "x_range_nm" in meta and "x_pixels" in meta:
                         meta["pixel_size_nm"] = meta["x_range_nm"] / meta["x_pixels"]
-
-                # Canal
-                if "channel" not in meta:
-                    meta["channel"] = "TP"
+                #FPS
+                if "real_fps" not in meta and "frame_time" in meta:
+                    meta["real_fps"] = 1000.0 / meta["frame_time"]
+                # Debug print for real_fps
+                print(f"Debug: real_fps = {meta.get('real_fps', 'N/A')}")
+                # y aquí usar 'meta' en lugar de 'result[2]'
+                with open(out_json, "w") as f:
+                    json.dump(meta, f, indent=2)
+                #Channel
+                if "channel1" not in meta:
+                    meta["channel1"] = "TP"
+                # 3) Guardar JSON COMPLETO + derivados
+                with open(out_json, "w") as f:
+                    json.dump(meta, f, indent=2)
 
                 # Asegurar frames 3D
                 if frames.ndim == 2:
                     frames = frames[np.newaxis, ...]
 
-                # Guardar TIFFs
+                # ------------------------------------------------------------
+                # 4) Guardar TIFFs
+                # ------------------------------------------------------------
                 for i, frame in enumerate(frames):
                     tif_path = f"{base}_frame{i:04d}.tif"
                     tifffile.imwrite(tif_path, frame.astype(np.float32))
                     generated_tiffs.append(tif_path)
 
-                # Guardar JSON
-                with open(out_json, "w") as f:
-                    json.dump(meta, f, indent=2)
+                # ------------------------------------------------------------
+                # 5) Guardar JSON global
+                # ------------------------------------------------------------
+               
+            meta = normalize_meta_with_aliases(meta, self.meta_aliases)
 
+            # ------------------------------------------------------------
+            # 6) Mostrar TIFFs en el panel
+            # ------------------------------------------------------------
             self._populate_from_file_list(generated_tiffs)
             self.status_label.setText(f"Preview folder: {os.path.basename(path)}")
             return
-
 
         # 3) STP
         stp_files = [f for f in os.listdir(path) if f.lower().endswith((".stp", ".spm", ".stm"))]
@@ -706,6 +954,62 @@ class AFMLoaderWidget(QWidget):
 
         self.status_label.setText(f"Preview folder: {os.path.basename(path)}")
 
+    def _preprocess_folder_if_needed(self, folder):
+        supported = [
+            f for f in os.listdir(folder)
+            if f.lower().endswith((".asd", ".jpk-qi-image", ".jpk"))
+        ]
+
+        if not supported:
+            return
+
+        import random
+        sample = random.choice(supported)
+        sample_path = os.path.join(folder, sample)
+        base = os.path.splitext(sample_path)[0]
+
+        json_path = base + ".json"
+
+        # --- TIFF según tipo ---
+        if sample.lower().endswith(".asd"):
+            tif_path = base + "_frame0000.tif"
+
+        elif sample.lower().endswith(".jpk-qi-image"):
+            tif_path = base + ".tif"
+
+            # ⭐ Comprobación adicional para qi:
+            # Si existe JSON y existe AL MENOS UN TIFF en la carpeta → carpeta preprocesada
+            any_tiff = any(
+                f.lower().endswith(".tif")
+                for f in os.listdir(folder)
+            )
+
+            if os.path.exists(json_path) and any_tiff:
+                print("Carpeta ya preprocesada (QI).")
+                return
+
+        else:  # .jpk
+            tif_path = None
+
+        # --- Detección estándar ---
+        if sample.lower().endswith(".jpk"):
+            already_converted = os.path.exists(json_path)
+        else:
+            already_converted = os.path.exists(json_path) and os.path.exists(tif_path)
+
+        if already_converted:
+            print("Carpeta ya preprocesada.")
+            return
+
+        print("Carpeta NO preprocesada. Convirtiendo todos los archivos soportados...")
+
+        for fname in supported:
+            full_path = os.path.join(folder, fname)
+            try:
+                frames, meta = self._read_file_to_frames(full_path)
+            except Exception as e:
+                print(f"Error preprocesando {fname}: {e}")
+
     def enter_folder(self, item):
         path = item.data(Qt.UserRole)
 
@@ -713,8 +1017,12 @@ class AFMLoaderWidget(QWidget):
             return
 
         self.current_folder = path
+        self.current_file_or_folder = path
 
-        # ⭐ PANEL SUPERIOR: SOLO carpetas ⭐
+        # ⭐ PREPROCESADO AUTOMÁTICO AL SELECCIONAR LA CARPETA
+        self._preprocess_folder_if_needed(path)
+
+        # ⭐ PANEL SUPERIOR: SOLO carpetas
         self.list_file_preview.clear()
         for name in os.listdir(path):
             full = os.path.join(path, name)
@@ -723,7 +1031,7 @@ class AFMLoaderWidget(QWidget):
                 it.setData(Qt.UserRole, full)
                 self.list_file_preview.addItem(it)
 
-        # ⭐ PANEL INFERIOR: SOLO TIFF y AVI ⭐
+        # ⭐ PANEL INFERIOR: SOLO TIFF y AVI
         self.list_files.clear()
         tif_files = []
 
@@ -735,8 +1043,26 @@ class AFMLoaderWidget(QWidget):
                 self.list_files.addItem(it)
                 tif_files.append(full)
 
-        # thumbnails
+        # ⭐ thumbnails
         self._populate_from_file_list(tif_files)
+
+        # Seleccionar automáticamente el primer fichero si existe
+        if self.list_files.count() > 0:
+            self.list_files.setCurrentRow(0)
+
+
+      
+    def go_up_one_level(self):
+        # Carpeta actual del explorador
+        base = getattr(self, "current_file_or_folder", os.getcwd())
+
+        # Subir un nivel
+        parent = os.path.dirname(base.rstrip(os.sep))
+
+        # Si existe y es carpeta, actualizar explorador
+        if parent and os.path.isdir(parent):
+            self.current_file_or_folder = parent
+            self.populate_parent_combo(parent)
 
     def open_folder_or_files(self):
         folder = QFileDialog.getExistingDirectory(self, "Select folder with AFM files")
@@ -787,18 +1113,32 @@ class AFMLoaderWidget(QWidget):
 
         self._populate_from_file_list(paths)
 
-
-   
     def _populate_from_folder(self, folder):
-        valid_exts = (".tif", ".avi", ".mp4", ".mov", ".h5", ".hdf5", ".npy", ".npz", ".asd", ".stp", ".stm")
-        files = []
-        for fname in sorted(os.listdir(folder)):
-            if fname.lower().endswith(valid_exts):
-                files.append(os.path.join(folder, fname))
-        if not files:
-            self.status_label.setText("No AFM files found in folder.")
+        
+        if not os.path.isdir(folder):
             return
-        self._populate_from_file_list(files)
+
+        # ⭐ PREPROCESADO AUTOMÁTICO
+        self._preprocess_folder_if_needed(folder)
+
+        # ⭐ PANEL INFERIOR: SOLO TIFF y AVI
+        self.list_files.clear()
+        tif_files = []
+
+        for name in sorted(os.listdir(folder)):
+            full = os.path.join(folder, name)
+            if os.path.isfile(full) and name.lower().endswith((".tif", ".avi")):
+                it = QListWidgetItem(name)
+                it.setData(Qt.UserRole, full)
+                self.list_files.addItem(it)
+                tif_files.append(full)
+
+        # ⭐ thumbnails
+        self._populate_from_file_list(tif_files)
+
+        if self.list_files.count() > 0:
+            self.list_files.setCurrentRow(0)
+
 
     def _populate_from_file_list(self, paths):
         paths = [p for p in paths if not p.lower().endswith(".jpk")]
@@ -806,12 +1146,58 @@ class AFMLoaderWidget(QWidget):
         self.list_files.clear()
         self._file_index = []
         self.meta = {}   # reiniciar metadatos para nueva selección
-       # Nombre base del vídeo original (primer archivo de la lista)
+
+        # ------------------------------------------------------------
+        # FILTRO DE TAMAÑOS (solo si NO se permiten tamaños mixtos)
+        # ------------------------------------------------------------
+        if not self.chk_allow_mixed_sizes.isChecked():
+            ref_shape = None
+            filtered_paths = []
+
+            for p in paths:
+                try:
+                    img = tifffile.imread(p)
+
+                    # Normalizar forma
+                    if img.ndim == 2:
+                        shape = img.shape
+                    elif img.ndim == 3:
+                        shape = img.shape[1:]
+                    else:
+                        continue
+
+                    # Primera imagen define el tamaño de referencia
+                    if ref_shape is None:
+                        ref_shape = shape
+
+                    # Aceptar solo si coincide
+                    if shape == ref_shape:
+                        filtered_paths.append(p)
+
+                except Exception:
+                    continue
+
+            # Reemplazar paths por los filtrados
+            paths = filtered_paths
+
+            # Si no queda ninguna → NO poblar la lista
+            if not paths:
+                self.status_label.setText(
+                    "Modo estricto: no se encontraron imágenes con el mismo tamaño."
+                )
+                self.list_files.blockSignals(previous_signal_state)
+                return
+
+        # ------------------------------------------------------------
+        # Nombre base del vídeo original (primer archivo de la lista)
+        # ------------------------------------------------------------
         if paths:
-            first = paths[0]          # ESTE es el archivo correcto
+            first = paths[0]
             self.meta["source_name"] = os.path.splitext(os.path.basename(first))[0]
 
-
+        # ------------------------------------------------------------
+        # Rellenar lista con miniaturas y metadatos
+        # ------------------------------------------------------------
         for p in paths:
             try:
                 # -----------------------------
@@ -835,7 +1221,7 @@ class AFMLoaderWidget(QWidget):
                 self._file_index.append(p)
 
                 # -----------------------------
-                # 2) Cargar metadatos desde JSON
+                # 2) Cargar metadatos desde JSON global
                 # -----------------------------
                 base = os.path.splitext(p)[0]
                 json_guess = base.split("_frame")[0] + ".json"
@@ -851,7 +1237,7 @@ class AFMLoaderWidget(QWidget):
                                 self.meta[panel_key] = val
 
                     except Exception as e:
-                        print("DEBUG: error reading JSON ASD:", e)
+                        print("DEBUG: error reading JSON .ASD:", e)
 
                 # -----------------------------
                 # 3) Metadatos extendidos (JPK/STP/etc)
@@ -864,14 +1250,13 @@ class AFMLoaderWidget(QWidget):
                             self.meta[panel_key] = val
 
             except Exception as e:
-                # Este except ahora SÍ corresponde al try del for
                 item = QListWidgetItem(f"{os.path.basename(p)}  —  ERROR: {e}")
                 item.setData(Qt.UserRole, p)
                 self.list_files.addItem(item)
 
-        # -----------------------------
+        # ------------------------------------------------------------
         # 4) Actualizar panel de metadatos
-        # -----------------------------
+        # ------------------------------------------------------------
         self.list_files.blockSignals(previous_signal_state)
         self.update_metadata_panel()
         self.status_label.setText(
@@ -879,69 +1264,58 @@ class AFMLoaderWidget(QWidget):
         )
 
 
+    def resolve_meta_value(self, dict, key):
+        """
+        Devuelve el valor del metadato 'key' buscando en todas sus equivalencias.
+        """
+        aliases = self.meta_aliases.get(key, [key])
+        for name in aliases:
+            if name in dict:
+                return dict[name]
+        return None
+    
     def _read_metadata_jpk(self, path):
         """
         Lee metadatos de archivos JPK, ASD, STP/SPM y TIFF generados.
         Devuelve SIEMPRE un diccionario.
         """
-
         meta = {}
 
-        # Normalizar extensión
         path_lower = path.lower()
         base = os.path.splitext(path)[0]
         json_path = base + ".json"
+       
 
-        # ------------------------------------------------------------
         # 1) Si existe JSON asociado → usarlo directamente
-        #    (ASD, STP/SPM, TIFF generados)
-        # ------------------------------------------------------------
         if os.path.exists(json_path):
             try:
                 with open(json_path, "r") as f:
                     return json.load(f)
             except Exception as e:
                 print("DEBUG error reading JSON:", e)
-                # continuar intentando otras rutas
 
-        # ------------------------------------------------------------
         # 2) STP/SPM → JSON generado en preview_folder_contents
-        # ------------------------------------------------------------
         if path_lower.endswith((".stp", ".spm", ".stm")):
             return {}
 
-        # ------------------------------------------------------------
         # 3) ASD → JSON generado en preview_folder_contents
-        # ------------------------------------------------------------
         if path_lower.endswith(".asd"):
             return {}
 
-        # ------------------------------------------------------------
-        # 4) TIFF normal → intentar leer tags TIFF
-        # ------------------------------------------------------------
+        # 4) TIFF normal → intentar leer JSON global
         if path_lower.endswith(".tif"):
-            # Usar solo JSON si existe
-            base = os.path.splitext(path)[0]
             out_json = base + ".json"
-
             if os.path.exists(out_json):
                 try:
                     with open(out_json, "r") as f:
                         return json.load(f)
                 except Exception as e:
-                    print("DEBUG error leyendo JSON:", e)
+                    print("DEBUG error reading JSON:", e)
                     return {}
-
-            # Si no hay JSON, no intentamos leer tags TIFF
             return {}
 
-
-
-        # ------------------------------------------------------------
-        # 5) JPK → lógica completa original
-        # ------------------------------------------------------------
-        if path_lower.endswith(".jpk"):
-
+        # 5) JPK y JPK-QI-IMAGE → lógica completa original
+        if path_lower.endswith(".jpk") or path_lower.endswith(".jpk-qi-image"):
             scan_fields = {
                 "x_origin_nm": 32832,
                 "y_origin_nm": 32833,
@@ -968,6 +1342,7 @@ class AFMLoaderWidget(QWidget):
             feedback_keys = {
                 "setpoint-feedback-settings.relative-setpoint"
             }
+            
 
             def extract_scan(tags):
                 scan = {}
@@ -1029,28 +1404,33 @@ class AFMLoaderWidget(QWidget):
                     meta.update(cantilever)
                     meta.update(feedback)
 
-                    if "channel" not in meta:
+                    if "channel" not in meta and "channel1" in meta:
+                        meta["channel"] = meta["channel1"]
+                    elif "channel" not in meta and "channel1" not in meta:
                         meta["channel"] = None
+
+                    # --- Convertir Z solo si proviene de JPK-QI-IMAGE ---
+                    if path_lower.endswith(".jpk-qi-image"):
+                        if "z_piezo_extension" in meta:
+                            ext = float(meta["z_piezo_extension"])
+                            gain = float(meta.get("z_piezo_gain", 1.0))
+
+                            # Convertir a nanómetros
+                            ext_nm = ext * 1e9
+
+                            # Sobrescribir valores en nm
+                            meta["z_piezo_extension"] = ext_nm
+                            meta["z_display_min_nm"] = 0.0
+                            meta["z_display_max_nm"] = ext_nm * gain
+
 
                     return meta
 
             except Exception:
                 return {}
 
-        # ------------------------------------------------------------
         # 6) Otros formatos → sin metadatos
-        # ------------------------------------------------------------
         return {}
-
-    def resolve_meta_value(self, meta_dict, key):
-        """
-        Devuelve el valor del metadato 'key' buscando en todas sus equivalencias.
-        """
-        aliases = self.meta_aliases.get(key, [key])
-        for name in aliases:
-            if name in meta_dict:
-                return meta_dict[name]
-        return None
 
     def _is_metadata_frame(self, frame):
         # Si los primeros bytes son ASCII → es metadatos
@@ -1087,259 +1467,128 @@ class AFMLoaderWidget(QWidget):
     def load_tiff_with_metadata(self, tiff_path):
         frame = tifffile.imread(tiff_path)
 
-        # Link TIFF → JPK
-        jpk_path = tiff_path.replace(".tif", ".jpk")
-        json_path = tiff_path.replace(".tif", ".json")
+        base = os.path.splitext(tiff_path)[0]
 
-        # Prefer JSON metadata (faster)
+
+        # --- Posibles archivos originales ---
+        jpk_path = base + ".jpk"
+        qi_path  = base + ".jpk-qi-image"
+        asd_path = base + ".asd"
+
+        # --- JSON global ---
+        json_path = base + ".json"
+
+        # 1) Si existe JSON → usarlo
         if os.path.exists(json_path):
             with open(json_path, "r") as f:
                 meta = json.load(f)
-        else:
-            # Fallback: read metadata from JPK
+
+        # 2) Si existe archivo JPK → leer metadatos JPK
+        elif os.path.exists(jpk_path):
             meta = self._read_metadata_jpk(jpk_path)
 
+        # 3) Si existe archivo JPK-QI-IMAGE → leer metadatos JPK
+        elif os.path.exists(qi_path):
+            meta = self._read_metadata_jpk(qi_path)
+
+        # 4) Si existe archivo ASD → leer metadatos ASD
+        elif os.path.exists(asd_path):
+            meta = self._read_metadata_jpk(asd_path)
+
+        # 5) Si no existe nada → vacío
+        else:
+            meta = {}
+
         meta = dict(meta or {})
+
+        # --- Marcar formato ---
         if os.path.isfile(jpk_path):
             meta["_source_format"] = "jpk"
-        frame_base = os.path.splitext(tiff_path)[0]
-        if "_frame" in frame_base and os.path.isfile(frame_base.rsplit("_frame", 1)[0] + ".asd"):
+        elif os.path.isfile(qi_path):
+            meta["_source_format"] = "jpk"
+        elif os.path.isfile(asd_path):
             meta["_source_format"] = "asd"
+
         return frame, meta
 
+
     def _read_file_to_frames(self, p):
-        """
-        Return (frames_array, file_meta). Robust extraction of common metadata keys.
-        If playnano is available, try many attribute names. If HDF5, inspect attrs.
-        """
-        # --- LECTURA DE VIDEOS AVI CON METADATOS INCRUSTADOS ---
         ext = os.path.splitext(p)[1].lower()
-        # ------------------------------------------------------------
-        # STP / SPM files (Bruker) — MODE A: TIFF PER FRAME
-        # ------------------------------------------------------------
-        if p.lower().endswith((".stp", ".spm", ".stm")):
-            from AFMReader.stp import load_spm
 
+        # ------------------------------------------------------------
+        # Rutas especiales que se mantienen
+        # ------------------------------------------------------------
+        if ext == ".asd":
+            return self._load_asd(p)
+
+        if ext in (".stp", ".spm", ".stm"):
+            return self._load_stp_spm(p)
+
+        if ext in (".h5", ".hdf5"):
+            return self._load_hdf5(p)
+
+        if ext == ".avi":
+            return self._load_avi(p)
+
+        # ------------------------------------------------------------
+        # RUTA ESPECIAL PARA .jpk-qi-image → convertir a TIFF + JSON
+        # ------------------------------------------------------------
+        if p.lower().endswith(".jpk-qi-image"):
             base = os.path.splitext(p)[0]
             out_json = base + ".json"
+            tif_name = os.path.basename(base) + ".tif"
+            tif_path = os.path.join(os.path.dirname(p), tif_name)
 
-            # Si ya existe JSON y TIFF → no reprocesar
-            if os.path.exists(out_json):
+            # ------------------------------------------------------------
+            # Si ya existe TIFF y JSON → no reprocesar
+            # ------------------------------------------------------------
+            if os.path.exists(tif_path) and os.path.exists(out_json):
+                print("--- DEBUG: Using existing TIFF and JSON for JPK-QI-IMAGE ---")
+                frame = tifffile.imread(tif_path)
                 with open(out_json, "r") as f:
                     meta = json.load(f)
+                return np.array([frame]), meta
 
-                tiffs = sorted([f for f in os.listdir(os.path.dirname(p))
-                                if f.startswith(os.path.basename(base) + "_frame") and f.lower().endswith(".tif")])
-                if len(tiffs) == 1:
-                    frames = [tifffile.imread(os.path.join(os.path.dirname(p), t)) for t in tiffs]
-                    frames = np.stack(frames, axis=0)
-                    if "z_scale_max_nm" not in meta:
-                        meta = _persist_z_scale_metadata(meta, frames, out_json)
-                    return frames, meta
+            # ------------------------------------------------------------
+            # Leer metadatos del archivo original .jpk-qi-image
+            # ------------------------------------------------------------
+            meta = self._read_metadata_jpk(p)
+            # ------------------------------------------------------------
+            # Selección automática del frame útil (solo 1 frame)
+            # ------------------------------------------------------------
+            with tifffile.TiffFile(p) as tif:
+                best_page = max(tif.pages, key=lambda pg: np.nanstd(pg.asarray()))
+                frame = best_page.asarray().astype(np.float32)
 
-            # Decodificar STP
-            image, px_nm = load_spm(p, channel="Height")
-            frames = image[np.newaxis, ...]
+            # ------------------------------------------------------------
+            # Guardar TIFF sin _frameXXXX
+            # ------------------------------------------------------------
+            if not os.path.exists(tif_path):
+                tifffile.imwrite(tif_path, frame)
 
-            meta = {
-                "pixel_size_nm": px_nm,
-                "x_pixels": frames.shape[2],
-                "y_pixels": frames.shape[1],
-                "x_range_nm": frames.shape[2] * px_nm,
-                "y_range_nm": frames.shape[1] * px_nm,
-                "frame_rate": None,
-                "channel": "Height",
-                "num_imgs": frames.shape[0]
-            }
-            meta = _persist_z_scale_metadata(meta, frames, out_json)
-
-            # Guardar TIFF por frame
-            for i, frame in enumerate(frames):
-                tif_path = f"{base}_frame{i}.tif"
-                if not os.path.exists(tif_path):
-                    tifffile.imwrite(tif_path, frame.astype(np.float32))
-
-            return frames, meta
-
-
-        # ------------------------------------------------------------
-        # ASD files (Asylum Research) — MODE A: TIFF PER FRAME
-        # ------------------------------------------------------------
-        if p.lower().endswith(".asd"):
-            from AFMReader.asd import load_asd
-
-
-            base = os.path.splitext(p)[0]
-            out_json = base + ".json"
-
-            # Si ya existe JSON y TIFFs → no reprocesar
-            if os.path.exists(out_json):
-                # cargar metadatos
-                with open(out_json, "r") as f:
-                    meta = json.load(f)
-
-                # cargar todos los TIFF generados
-                tiffs = sorted([f for f in os.listdir(os.path.dirname(p))
-                                if f.startswith(os.path.basename(base) + "_frame") and f.lower().endswith(".tif")])
-                expected_frames = meta.get("num_imgs")
-                if tiffs and (expected_frames is None or len(tiffs) == expected_frames):
-                    frames = [tifffile.imread(os.path.join(os.path.dirname(p), t)) for t in tiffs]
-                    meta = dict(meta)
-                    meta["_source_format"] = "asd"
-                    return np.stack(frames, axis=0), meta
-
-            # Decodificar ASD
-            obj = load_asd(p)
-            frames = obj.data
-            meta = obj.metadata or {}
-
-            # Normalizar
-            if frames.ndim == 2:
-                frames = frames[np.newaxis, ...]
-
-            # Guardar TIFF por frame
-            for i, frame in enumerate(frames):
-                tif_path = f"{base}_frame{i:04d}.tif"
-                if not os.path.exists(tif_path):
-                    tifffile.imwrite(tif_path, frame.astype(np.float32))
-
-            # Guardar metadatos globales
+            # ------------------------------------------------------------
+            # Guardar JSON con metadatos completos
+            # ------------------------------------------------------------
             with open(out_json, "w") as f:
                 json.dump(meta, f, indent=2)
 
-            meta = dict(meta)
-            meta["_source_format"] = "asd"
-            return frames, meta
-
-        # TIFF: load the image and its JSON/JPK metadata.
-        if ext == ".jpk":
-            raise ValueError("Direct JPK loading is disabled. Use TIFF+JSON preloader.")
-
-        if ext == ".tif":
-            frame, meta = self.load_tiff_with_metadata(p)
             return np.array([frame]), meta
 
-        if p.lower().endswith(".avi"):
-            cap = cv2.VideoCapture(p)
-            ok, first_frame = cap.read()
-
-            if not ok:
-                raise ValueError("Cannot read AVI file")
-
-            # Detectar si el primer frame es metadatos
-            if self._is_metadata_frame(first_frame):
-                meta = self._parse_metadata_frame(first_frame)
-
-                # Leer frames reales
-                frames = []
-                while True:
-                    ok, f = cap.read()
-                    if not ok:
-                        break
-                    frames.append(f)
-
-                cap.release()
-
-                # Convertir a numpy
-                frames = np.array(frames)
-
-                # Devolver frames + metadatos reconstruidos
-                return frames, meta
-
-            else:
-                # AVI normal sin metadatos incrustados
-                frames = []
-                while True:
-                    ok, f = cap.read()
-                    if not ok:
-                        break
-                    frames.append(f)
-
-                cap.release()
-
-                return np.array(frames), {"source_file": p}
+        # ------------------------------------------------------------
+        # RUTA MINIMALISTA UNIFICADA PARA TIFF / JPK
+        # ------------------------------------------------------------
+        if ext in (".tif", ".jpk"):
+            frame = tifffile.imread(p)
+            meta = self._read_metadata_jpk(p)
+            return np.array([frame]), meta
+       
+        # ------------------------------------------------------------
+        # Formato no soportado
+        # ------------------------------------------------------------
+        raise ValueError("Unsupported file format")
 
             
-
-        try:
-
-            with h5py.File(p, "r") as f:
-                # find dataset
-                def find_dataset(group):
-                    for k, v in group.items():
-                        if isinstance(v, h5py.Dataset):
-                            if v.ndim in (2, 3):
-                                return v
-                        elif isinstance(v, h5py.Group):
-                            res = find_dataset(v)
-                            if res is not None:
-                                return res
-                    return None
-                ds = find_dataset(f)
-                if ds is None:
-                    raise ValueError("No image dataset found in HDF5")
-                arr = np.asarray(ds)
-                frames = arr if arr.ndim == 3 else arr[np.newaxis, ...]
-
-                # collect attrs
-                attrs = {}
-                try:
-                    attrs.update({k: v for k, v in f.attrs.items()})
-                except Exception:
-                    pass
-                # flatten group attrs too (first level)
-                for name, grp in f.items():
-                    try:
-                        if hasattr(grp, "attrs"):
-                            for k, v in grp.attrs.items():
-                                if k not in attrs:
-                                    attrs[k] = v
-                    except Exception:
-                        pass
-
-                def pick_first(values, keys):
-                    for key in keys:
-                        if key in values:
-                            value = values[key]
-                            if isinstance(value, bytes):
-                                value = value.decode("utf-8", errors="replace")
-                            return value
-                    return None
-
-                # Pick known metadata keys.
-                file_meta = {}
-                file_meta["pixel_size_nm"] = pick_first(attrs, ["pixel_size_nm", "pixel_size", "pixel_size_x"])
-                file_meta["frame_rate"] = pick_first(attrs, ["frame_rate", "fps"])
-                file_meta["x_range_nm"] = pick_first(attrs, ["x_range_nm", "x_range"])
-                file_meta["y_range_nm"] = pick_first(attrs, ["y_range_nm", "y_range"])
-                file_meta["pixels"] = (frames.shape[2], frames.shape[1])
-                file_meta["channel"] = pick_first(attrs, ["channel", "channel_name"]) or "unknown"
-                file_meta["line_rate"] = pick_first(attrs, ["line_rate", "lines_per_second"])
-                file_meta["source_file"] = p
-
-                return np.asarray(frames), file_meta
-        except Exception:
-            pass
-        
-        cap = cv2.VideoCapture(p)
-        if cap.isOpened():
-            frames_list = []
-            while True:
-                ret, frame = cap.read()
-                if not ret:
-                    break
-                gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-                frames_list.append(gray)
-            cap.release()
-            if len(frames_list) == 0:
-                raise ValueError("No frames in video")
-            frames = np.stack(frames_list, axis=0)
-            file_meta = {"pixel_size_nm": None, "frame_rate": None, "source_file": p, "channel": "unknown"}
-            
-            return frames, file_meta
-        raise ValueError("Unsupported file format or missing playnano/h5py")
-        
-    def _make_thumbnail(self, frame, thumb_w=160, thumb_h=160):
+    def _make_thumbnail(self, frame, thumb_w=260, thumb_h=260):
         """
         Crear miniatura segura a partir de cualquier tipo de frame.
         Usa frame_to_qimage_safe para normalizar y copiar datos.
@@ -1355,68 +1604,89 @@ class AFMLoaderWidget(QWidget):
         except Exception:
             return QPixmap(thumb_w, thumb_h)
 
+    def update_metadata_json(self, path, extra_meta, read_metadata_func):
+        base = os.path.splitext(path)[0]
+        frame_json = base + ".json"
+        global_json = base.split("_frame")[0] + ".json"
+
+        # 1) Leer metadatos COMPLETOS del archivo original (ASD/JPK)
+        # Leer SIEMPRE el JSON global original del ASD
+        if os.path.exists(global_json):
+            with open(global_json, "r") as f:
+                original_meta = json.load(f)
+        else:
+            original_meta = {}
+        # 2) Fusionar metadatos completos + metadatos por-frame
+        merged = {**original_meta, **extra_meta}
+
+        # 3) Guardar JSON por-frame con TODOS los metadatos
+        with open(frame_json, "w") as f:
+            json.dump(merged, f, indent=4)
+
+        # 4) Mantener JSON global intacto (no tocarlo)
+        return merged
+
     def update_metadata_panel(self):
-        # Num Imgs
-        num_imgs = self.meta.get("total_frames")
+       
+
+        # --- Num Imgs ---
+        num_imgs = self.resolve_meta_value(self.meta, "num_imgs")
         if num_imgs is None and self.original_stack is not None:
             num_imgs = self.original_stack.shape[0]
         self.meta_labels["num_imgs"].setText(str(num_imgs) if num_imgs is not None else "-")
 
-        # --- X/Y pixels: usar SIEMPRE los metadatos JPK si existen ---
-        x_pixels = self.meta.get("x_pixels")
-        y_pixels = self.meta.get("y_pixels")
+        # --- X/Y pixels ---
+        x_pixels = self.resolve_meta_value(self.meta, "x_pixels")
+        y_pixels = self.resolve_meta_value(self.meta, "y_pixels")
 
-        # fallback solo si no hay metadatos
         if (x_pixels is None or y_pixels is None) and self.original_stack is not None:
             y_pixels = self.original_stack.shape[-2]
             x_pixels = self.original_stack.shape[-1]
 
-        self.meta_labels["x_pixels"].setText(str(x_pixels) if x_pixels is not None else "-")
-        self.meta_labels["y_pixels"].setText(str(y_pixels) if y_pixels is not None else "-")
+        self.meta_labels["x_pixels"].setText(f"{int(round(x_pixels))}" if x_pixels is not None else "-")
+        self.meta_labels["y_pixels"].setText(f"{int(round(y_pixels))}" if y_pixels is not None else "-")
+
 
         # --- FPS reales ---
-        frame_rate = self.meta.get("frame_rate")
-        real_fps = self.meta.get("real_fps") or self.meta.get("real_FPS")
-        try:
-            if real_fps is None and frame_rate is not None and x_pixels not in (None, 0):
-                real_fps = float(frame_rate) / float(x_pixels)
-        except Exception:
-            real_fps = None
-        if real_fps is not None:
-            self.meta["real_fps"] = float(real_fps)
+        real_fps = self.resolve_meta_value(self.meta, "real_fps")
 
         self.meta_labels["real_fps"].setText(f"{real_fps:.3f}" if real_fps is not None else "-")
 
+        # --- X-Range (nm) ---
+        x_range = self.resolve_meta_value(self.meta, "x_range_nm")
+        self.meta_labels["x_range_nm"].setText(f"{int(round(x_range))}" if x_range is not None else "-")
 
-        # X-Range (nm)
-        x_range = self.meta.get("x_range_nm")
-        self.meta_labels["x_range_nm"].setText(str(x_range) if x_range is not None else "-")
+        # --- Z min / Z max ---
+        z_min = self.resolve_meta_value(self.meta, "z_display_min_nm") or \
+                self.resolve_meta_value(self.meta, "z_data_min_nm")
+        z_max = self.resolve_meta_value(self.meta, "z_display_max_nm") or \
+                self.resolve_meta_value(self.meta, "z_data_max_nm")
 
-        z_display_min = self.meta.get("z_display_min_nm", self.meta.get("z_data_min_nm"))
-        z_display_max = self.meta.get("z_display_max_nm", self.meta.get("z_data_max_nm"))
         self.meta_labels["z_display_min_nm"].setText(
-            f"{float(z_display_min):.6g}" if z_display_min is not None else "-"
+            f"{float(z_min):.2f}" if z_min is not None else "-"
         )
         self.meta_labels["z_display_max_nm"].setText(
-            f"{float(z_display_max):.6g}" if z_display_max is not None else "-"
+            f"{float(z_max):.2f}" if z_max is not None else "-"
         )
 
-        # Frame rate
-        frame_rate = self.meta.get("frame_rate")
+
+        # --- Frame rate (raw) ---
+        frame_rate = self.resolve_meta_value(self.meta, "frame_rate")
         self.meta_labels["frame_rate"].setText(str(frame_rate) if frame_rate is not None else "-")
 
-        # Channel
-        channel = self.meta.get("channel")
+        # --- Channel ---
+        channel = self.resolve_meta_value(self.meta, "channel")
         self.meta_labels["channel"].setText(str(channel) if channel not in (None, "unknown") else "-")
 
-        # Pixel size (si quieres derivarlo)
-        pixel_size = self.meta.get("pixel_size_nm")
+        # --- Pixel size (nm/pixel) ---
+        pixel_size = self.resolve_meta_value(self.meta, "pixel_size_nm")
         if pixel_size is None and x_range is not None and x_pixels not in (None, 0):
             pixel_size = x_range / x_pixels
-        self.meta_labels["pixel_size_nm"].setText(str(pixel_size) if pixel_size is not None else "-")
 
+        self.meta_labels["pixel_size_nm"].setText(
+            f"{pixel_size:.2f}" if pixel_size is not None else "-"
+        )
 
-            
     def open_selected_folder_in_explorer(self):
         """
         Abre un cuadro de diálogo para elegir una carpeta
@@ -1455,7 +1725,11 @@ class AFMLoaderWidget(QWidget):
         # Añadir contenido del folder
         for entry in sorted(os.listdir(folder)):
             full_path = os.path.join(folder, entry)
-            self.combo_parent_files.addItem(full_path)
+            basename = os.path.basename(full_path)
+            display_text = f".../{basename}"
+
+            self.combo_parent_files.addItem(display_text)
+            self.combo_parent_files.setItemData(self.combo_parent_files.count()-1, full_path)
 
         # Actualizar panel inferior si se selecciona algo
         self.refresh_file_preview()
@@ -1470,6 +1744,9 @@ class AFMLoaderWidget(QWidget):
             self.list_file_preview.clear()
             return
 
+        # ⭐ PREPROCESADO AUTOMÁTICO AL SELECCIONAR LA CARPETA EN EL COMBO
+        self._preprocess_folder_if_needed(folder)
+
         self.list_file_preview.clear()
 
         for entry in sorted(os.listdir(folder)):
@@ -1480,6 +1757,25 @@ class AFMLoaderWidget(QWidget):
             item = QListWidgetItem(icon, entry)
             item.setData(Qt.UserRole, full_path)
             self.list_file_preview.addItem(item)
+
+        # ⭐ PANEL INFERIOR: rellenar con TIFF/AVI del folder
+        self.list_files.clear()
+        tif_files = []
+
+        for entry in sorted(os.listdir(folder)):
+            full_path = os.path.join(folder, entry)
+            if os.path.isfile(full_path) and entry.lower().endswith((".tif", ".avi")):
+                it = QListWidgetItem(entry)
+                it.setData(Qt.UserRole, full_path)
+                self.list_files.addItem(it)
+                tif_files.append(full_path)
+
+        # thumbnails
+        self._populate_from_file_list(tif_files)
+
+        if self.list_files.count() > 0:
+            self.list_files.setCurrentRow(0)
+
 
     # -------------------------
     # Selection handler (now implemented)
@@ -1498,10 +1794,6 @@ class AFMLoaderWidget(QWidget):
         if not selected_items:
             return
 
-        # Reset metadata
-        self.meta = {}
-
-        # Collect selected supported files.
         sel_paths = sorted(
             (it.data(Qt.UserRole) for it in selected_items if it.data(Qt.UserRole)),
             key=_natural_path_key,
@@ -1509,109 +1801,159 @@ class AFMLoaderWidget(QWidget):
         if not sel_paths:
             self.status_label.setText("No valid files selected.")
             return
-
+    
         all_frames = []
         total_frames = 0
-
-        # ---------------------------------------------------------
-        # 1) Load frames through the format-aware loader.
-        # ---------------------------------------------------------
         file_metas = []
+    
         for p in sel_paths:
             try:
                 img, file_meta = self._read_file_to_frames(p)
-
-                # Ensure 3D stack
+    
                 if img.ndim == 2:
                     img = img[np.newaxis, ...]
-                elif img.ndim == 3:
-                    pass
-                else:
+                elif img.ndim != 3:
                     raise ValueError(f"Invalid TIFF shape: {img.shape}")
-
-                if (file_meta or {}).get("_source_format") == "asd":
+    
+                if (file_meta or {}).get("_source_format") in ("asd", "jpk"):
                     img = _zero_baseline_per_frame(img)
+    
                 all_frames.append(img)
                 file_metas.append(file_meta or {})
                 total_frames += img.shape[0]
-
+    
             except Exception as e:
                 self.status_label.setText(f"Error loading {os.path.basename(p)}: {e}")
                 return
-
-        # ---------------------------------------------------------
-        # 2) Concatenate frames
-        # ---------------------------------------------------------
         try:
-            new_stack = np.concatenate(all_frames, axis=0)
+            # --- Protección contra tamaños distintos ---
+            if self.chk_allow_mixed_sizes.isChecked():
+                if len(all_frames) > 1:
+                    self.status_label.setText(
+                        "No se puede concatenar múltiples archivos cuando 'tamaños mixtos' está activado."
+                    )
+                    return
+                # Si solo hay uno, no hay problema
+                new_stack = all_frames[0].astype(np.float32)
+            else:
+                # Modo estricto: verificar que todos los frames tienen el mismo tamaño
+                shapes = [f.shape[1:] for f in all_frames]  # (H, W)
+                if len(set(shapes)) != 1:
+                    self.status_label.setText(
+                        "Los archivos seleccionados tienen tamaños distintos. Desactiva 'tamaños mixtos' para verlos individualmente."
+                    )
+                    return
+
+                new_stack = np.concatenate(all_frames, axis=0).astype(np.float32)
+
         except Exception as e:
             self.status_label.setText(f"Error concatenating selected frames: {e}")
             return
 
-        # ---------------------------------------------------------
-        # 3) Assign stacks
-        # ---------------------------------------------------------
         self.original_stack = new_stack.astype(np.float32)
         self.current_stack = self.original_stack.copy()
         self.processed_stack = None
         self.current_frame = 0
+        self.list_history.clear()
+        self.meta["processing_history"] = []
 
-        # ---------------------------------------------------------
-        # 4) Use metadata returned by the same loader as the first file.
-        # ---------------------------------------------------------
         meta_json = file_metas[0] if file_metas else {}
         for panel_key in self.meta_aliases.keys():
             val = self.resolve_meta_value(meta_json, panel_key)
             if val is not None:
                 self.meta[panel_key] = val
-
+    
         self.meta["total_frames"] = total_frames
         self.meta["source_files"] = sel_paths
-        finite_values = new_stack[np.isfinite(new_stack)]
-        if finite_values.size:
-            stack_min = float(np.min(finite_values))
-            observed_max = float(np.max(finite_values))
-            self.meta["z_data_min_nm"] = stack_min
-            self.meta["z_data_max_nm"] = observed_max
-            is_jpk_stack = bool(file_metas) and all(
-                file_meta.get("_source_format") == "jpk" for file_meta in file_metas
-            )
-            is_asd_stack = bool(file_metas) and all(
-                file_meta.get("_source_format") == "asd" for file_meta in file_metas
-            )
-            if not is_jpk_stack:
-                self.meta["z_display_min_nm"] = 0.0 if stack_min >= 0 else stack_min
-                if is_asd_stack:
-                    frame_maxima = [
-                        float(np.max(frame[np.isfinite(frame)]))
-                        for frame in new_stack if np.isfinite(frame).any()
-                    ]
-                    self.meta["z_auto_display_max_nm"] = float(np.mean(frame_maxima)) if frame_maxima else observed_max
-                    self.meta["z_display_max_nm"] = self.meta["z_auto_display_max_nm"]
-                else:
-                    calibrated_limits = [
-                        limit for limit in (_z_scale_limit_nm(file_meta) for file_meta in file_metas)
-                        if limit is not None
-                    ]
-                    self.meta["z_display_max_nm"] = max([observed_max, *calibrated_limits])
-                self._set_grayscale_z_max_text()
+    
+        # Derive real_fps generically
+        real_fps = self.resolve_meta_value(self.meta, "real_fps")
+        frame_rate = self.resolve_meta_value(self.meta, "frame_rate")
+        x_pixels = self.resolve_meta_value(self.meta, "x_pixels")
+        y_pixels = self.resolve_meta_value(self.meta, "y_pixels")
 
-        # ---------------------------------------------------------
-        # 5) Update UI
-        # ---------------------------------------------------------
+        if real_fps is None:
+            try:
+                if frame_rate is not None and y_pixels not in (None, 0):
+                    self.meta["real_fps"] = float(frame_rate) / float(y_pixels)
+                elif frame_time is not None:
+                    self.meta["real_fps"] = 1000.0 / float(frame_time)
+                else:
+                    fps_alias = self.resolve_meta_value(self.meta, "real_fps")
+                    if fps_alias is not None:
+                        self.meta["real_fps"] = float(fps_alias)
+            except Exception:
+                pass
+    
+        # ------------------------------------------------------------
+        # NORMALIZACIÓN Z: cada frame parte de cero
+        # ------------------------------------------------------------
+        stack = new_stack.astype(np.float32).copy()
+
+        zmax_list = []
+
+        for i in range(stack.shape[0]):
+            frame = stack[i]
+            finite = np.isfinite(frame)
+            if finite.any():
+                fmin = np.min(frame[finite])
+                frame[finite] -= fmin               # Zmin = 0
+                fmax = np.max(frame[finite])        # altura real del frame
+                zmax_list.append(fmax)
+            stack[i] = frame
+
+        self.original_stack = stack
+        self.current_stack = stack.copy()
+
+        # ------------------------------------------------------------
+        # Zmax global del stack
+        # ------------------------------------------------------------
+        if zmax_list:
+            zmax_global = float(np.max(zmax_list))
+            self.meta["z_display_min_nm"] = 0.0
+            self.meta["z_display_max_nm"] = zmax_global
+
+        # ------------------------------------------------------------
+        # Grayscale Z max (nm): mediana de alturas máximas
+        # ------------------------------------------------------------
+        if zmax_list:
+            grayscale_auto = float(np.median(zmax_list))
+            self.meta["z_auto_display_max_nm"] = grayscale_auto
+
+            # actualizar el campo del menú automáticamente
+            self.z_grayscale_max_input.blockSignals(True)
+            self.z_grayscale_max_input.setText(f"{grayscale_auto:.6g}")
+            self.z_grayscale_max_input.blockSignals(False)
+
+
+    
         self.spin_frame.setMaximum(len(self.current_stack) - 1)
         self.slider_time.setMaximum(len(self.current_stack) - 1)
         self.spin_frame.setValue(0)
         self.slider_time.setValue(0)
-
+    
         self.update_preview()
         self.update_metadata_panel()
-
+    
         self.status_label.setText(
             f"Loaded {total_frames} frames from {len(sel_paths)} selected files"
         )
+    def _on_toggle_mixed_sizes(self, checked):
+        """
+        Si se permiten tamaños mixtos:
+        - Desactivar selección múltiple
+        - Solo permitir SingleSelection
+        Si NO:
+        - Volver a ExtendedSelection
+        """
+        if checked:
+            self.list_files.setSelectionMode(QListWidget.SingleSelection)
+            self.status_label.setText("Modo tamaños mixtos: selección múltiple desactivada")
+        else:
+            self.list_files.setSelectionMode(QListWidget.ExtendedSelection)
+            self.status_label.setText("Modo estricto: selección múltiple activada")
 
-    # -------------------------
+            # -------------------------
     # Histogram preview sliders
     # -------------------------
     def _set_grayscale_z_max_text(self):
@@ -1731,15 +2073,17 @@ class AFMLoaderWidget(QWidget):
                 frame = np.clip(frame, low_value, high_value)
             elif flat_method == "Polynomial":
                 frame = polynomial_flatten(frame, order=2)
-
-
             stack[i] = frame
 
         self.processed_stack = stack.astype(np.float32)
         self.update_preview()
-        self.status_label.setText("Basic filters applied using PlayNano filters.py.")
+        self._recompute_grayscale_max(self.processed_stack)
+        self.meta.setdefault("processing_history", []).append(
+            f"Basic filters applied: level={self.combo_level.currentText()}, flatten={self.combo_flatten.currentText()}"
+        )
+        self.list_history.addItem(self.meta["processing_history"][-1])
 
-       
+        self.status_label.setText("Basic filters applied using PlayNano filters.py.")
 
     def _after_basic_filters(self, basic_stack):
         if basic_stack is None or not isinstance(basic_stack, np.ndarray):
@@ -1757,7 +2101,11 @@ class AFMLoaderWidget(QWidget):
             return
 
         self.current_stack = self.processed_stack.copy()
+        self.meta.setdefault("processing_history", []).append("Preview accepted")
+        self.list_history.addItem("Preview accepted")
+
         self.status_label.setText("Preview accepted. Current stack updated.")
+    
     def restart_editing(self):
         if self.original_stack is None:
             self.status_label.setText("No original stack loaded.")
@@ -1766,6 +2114,9 @@ class AFMLoaderWidget(QWidget):
         self.current_stack = self.original_stack.copy()
         self.processed_stack = self.current_stack.copy()
         self.update_preview()
+        self._recompute_grayscale_max(self.current_stack)
+        self.meta.setdefault("processing_history", []).append("Editing restarted")
+        self.list_history.clear("Editing restarted")
         self.status_label.setText("Editing restarted. Current stack reset.")
 
     def _on_processing_finished(self, stack):
@@ -1776,6 +2127,12 @@ class AFMLoaderWidget(QWidget):
         #self.update_histogram()
         self.update_metadata_panel()
         self.status_label.setText("Filters applied")
+    def _update_smooth_controls(self, *_):
+        method = self.combo_smooth.currentText()
+        self.spin_smooth_sigma.setEnabled(method == "Gaussian smooth")
+        self.spin_smooth_size.setEnabled(method in ("Kernel (mean) smooth", "Savitzky-Golay smooth"))
+        self.spin_smooth_order.setEnabled(method == "Savitzky-Golay smooth")
+
     def apply_advanced_pipeline(self, base_stack):
         if base_stack is None:
             self.status_label.setText("No stack loaded.")
@@ -1804,17 +2161,214 @@ class AFMLoaderWidget(QWidget):
             if self.chk_median_filter.isChecked():
                 frame = median_filter(frame, size=self.spin_median_size.value())
             if self.chk_despike.isChecked():
-                frame, _ = despike_outliers(
+                frame, mask_pix, mask_line = despike_outliers(
                     frame,
                     k_sigma=float(self.spin_despike_sigma.value()),
                     neigh=self.spin_despike_neighborhood.value(),
-                )
+            )
+
+            frame = smooth_filter(
+                frame, self.combo_smooth.currentText(), sigma=self.spin_smooth_sigma.value(),
+                size=self.spin_smooth_size.value(), polyorder=self.spin_smooth_order.value(),
+            )
             stack[index] = frame
 
         self.processed_stack = stack.astype(np.float32)
         self.update_preview()
+        self._recompute_grayscale_max(self.processed_stack)
+        self.meta.setdefault("processing_history", []).append(
+            f"Advanced leveling: plane order {self.spin_plane_order.value()}, "
+            f"robust passes {self.spin_plane_iterations.value()}, "
+            f"line leveling {self.combo_line_level.currentText()}, "
+            f"median kernel {self.spin_median_size.value()}, "
+            f"despike sigma {self.spin_despike_sigma.value()}, radius {self.spin_despike_neighborhood.value()}"
+        )
+        self.list_history.addItem(self.meta["processing_history"][-1])
         self.status_label.setText("Advanced AFM filters applied.")
+    def _show_mask_preview(self, mask):
+        import numpy as np
 
+        # Imagen real del visor
+        frame = np.asarray(self.current_stack[self.current_frame], dtype=np.float32)
+
+        # Normalizar
+        frame_norm = (frame - np.min(frame)) / (np.max(frame) - np.min(frame) + 1e-9)
+
+        # Overlay 2D (compatible con anotaciones)
+        overlay = frame_norm.copy()
+        overlay[mask] = 1.0   # blanco para objetos detectados
+
+        # Mostrar como stack temporal
+        self.processed_stack = np.array([overlay], dtype=np.float32)
+
+        # Usar visor normal
+        self.update_preview()
+
+    def _compute_mask_direct(self):
+        # Imagen real del visor
+        img = np.asarray(self.current_stack[self.current_frame], dtype=np.float32)
+
+        mask = self.compute_mask_from_params(
+            img,
+            threshold=self.slider_detect_threshold.value(),
+            smoothing=self.slider_detect_smoothing.value()
+        )
+
+        self.detected_masks = mask
+
+        self._show_mask_preview(mask)
+
+
+    def compute_mask_from_params(self, img, threshold, smoothing):
+        img = np.asarray(img, dtype=float)
+
+        # 1. Threshold
+        mask = img > threshold
+
+        # 2. Gaussian smoothing
+        if smoothing > 0:
+            sm = gaussian_filter(mask.astype(float), smoothing)
+            mask = sm > 0.5
+
+        return mask.astype(bool)
+    
+    def advanced_flatten(self, frame, mask):
+        # 1. Inpaint surface without objects
+        surface = frame.copy()
+        surface[mask] = np.nan
+
+        # Interpolate missing values using RBF
+        y, x = np.indices(surface.shape)
+        valid = ~np.isnan(surface)
+        rbf = Rbf(x[valid], y[valid], surface[valid], function="thin_plate")
+        surface = rbf(x, y)
+
+        # 2. Horizontal and vertical profiles
+        profile_x = np.nanmedian(surface, axis=1)
+        profile_y = np.nanmedian(surface, axis=0)
+
+        # 3. Fit splines
+        sx = UnivariateSpline(np.arange(len(profile_x)), profile_x, s=len(profile_x)*0.1)
+        sy = UnivariateSpline(np.arange(len(profile_y)), profile_y, s=len(profile_y)*0.1)
+
+        # 4. Reconstruct 2D model
+        model_2d = sx(np.arange(surface.shape[0]))[:, None] + sy(np.arange(surface.shape[1]))[None, :]
+
+        # 5. Subtract model
+        flattened = frame - model_2d
+
+        # 6. Restore objects
+        flattened[mask] = frame[mask]
+
+        return flattened.astype(np.float32)
+    def _apply_advanced_flatten(self):
+                img = self.current_stack[self.current_frame]
+        
+                if self.detected_masks is None:
+                    QMessageBox.warning(self, "MoviTrack", "No mask detected. Press 'Detect objects' first.")
+                    return
+        
+                flattened = self.advanced_flatten(img, self.detected_masks)
+                # Mostrar el resultado como stack temporal
+                self.processed_stack = np.array([flattened], dtype=np.float32)
+                # Usar tu visor normal
+                self.update_preview()
+                self.list_history.addItem("Advanced flatten applied")
+    def _apply_fft_clean(self):
+            if not hasattr(self, "detected_masks"):
+                self.status_label.setText("No object mask available. Run detection first.")
+                return
+
+            new_stack = []
+            for f, frame in enumerate(self.current_stack):
+                mask = self.detected_masks[f]
+                cleaned = self.fft_clean(frame, mask)
+                new_stack.append(cleaned)
+
+            self.processed_stack = np.array(new_stack, dtype=np.float32)
+            self.update_preview()
+            self.status_label.setText("FFT artifact removal applied.")
+            self.list_history.addItem("FFT artifact removal applied")
+    
+    def fft_clean(self, frame, mask):
+        # Ignore objects in FFT
+        clean_input = frame.copy()
+        clean_input[mask] = np.nanmedian(clean_input)
+
+        F = np.fft.fft2(clean_input)
+        Fshift = np.fft.fftshift(F)
+        power = np.abs(Fshift)
+
+        # Detect significant peaks
+        threshold = np.percentile(power, 99.5)
+        peaks = power > threshold
+
+        # Suppress peaks
+        Fshift[peaks] = 0
+
+        # Inverse FFT
+        cleaned = np.real(np.fft.ifft2(np.fft.ifftshift(Fshift)))
+
+        # Restore objects
+        cleaned[mask] = frame[mask]
+
+        return cleaned.astype(np.float32)
+        
+    def _recompute_grayscale_max(self, stack):
+        
+        if stack is None or not isinstance(stack, np.ndarray):
+            return
+
+        # Zmax por frame
+        zmax_list = []
+        for frame in stack:
+            finite = np.isfinite(frame)
+            if finite.any():
+                zmax_list.append(np.max(frame[finite]))
+
+        if not zmax_list:
+            return
+
+        # Valor actual que usas como auto-grayscale
+        grayscale_auto = float(np.median(zmax_list))
+
+        # NUEVO: mediana global del stack
+        finite_all = np.isfinite(stack)
+        if finite_all.any():
+            median_height = float(np.median(stack[finite_all]))
+        else:
+            median_height = 0.0
+
+        # NUEVO: máximo global del stack
+        max_height = float(np.max(stack[finite_all])) if finite_all.any() else 0.0
+
+        # Guardar en metadata
+        self.meta["z_auto_display_max_nm"] = grayscale_auto
+        self.meta["z_median_height_nm"] = median_height
+        self.meta["z_max_height_nm"] = max_height
+
+        # Actualizar el campo del menú con el valor auto
+        self.z_grayscale_max_input.blockSignals(True)
+        self.z_grayscale_max_input.setText(f"{grayscale_auto:.6g}")
+        self.z_grayscale_max_input.blockSignals(False)
+    
+    def _set_grayscale_to_median(self):
+        val = self.meta.get("z_median_height_nm", None)
+        if val is not None:
+            # Actualizar QLineEdit
+            self.z_grayscale_max_input.setText(f"{val:.6g}")
+            # Actualizar metadata usada por el viewer
+            self.meta["z_display_max_nm"] = val
+            # Refrescar viewer
+            self.update_preview()
+
+    def _set_grayscale_to_max(self):
+        val = self.meta.get("z_max_height_nm", None)
+        if val is not None:
+            self.z_grayscale_max_input.setText(f"{val:.6g}")
+            self.meta["z_display_max_nm"] = val
+            self.update_preview()
+    
     # -------------------------
     # Overlay and preview helpers
     # -------------------------
@@ -1829,10 +2383,6 @@ class AFMLoaderWidget(QWidget):
             scale_bar_color=self.combo_scale_bar_color.currentText(),
             color_palette=self.combo_color_palette.currentText(),
         )
-
-
-
-
     def update_preview(self):
         """
         Mostrar el frame actual usando frame_to_qimage_safe.
@@ -1857,7 +2407,6 @@ class AFMLoaderWidget(QWidget):
         pix = pix.scaled(self.label_preview.width(), self.label_preview.height(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
         self.label_preview.setPixmap(pix)
 
-        
     #def update_histogram(self):
     #    if self.processed_stack is None:
     #        self.label_hist.setText("Histogram")
@@ -1871,23 +2420,28 @@ class AFMLoaderWidget(QWidget):
         if self.current_stack is None:
             self.status_label.setText("No stack to play")
             return
+        interval = self._playback_interval_ms()
+        self._timer.start(interval)
+        self.status_label.setText("Playing")
+
+    def _playback_interval_ms(self):
         try:
             fps = float(self.meta.get("real_fps") or self.meta.get("frame_rate") or 10)
         except (TypeError, ValueError):
             fps = 10.0
-        interval = int(max(1, fps / self.speed_multiplier))
-        self._timer.start(interval)
-        self.status_label.setText("Playing")
+        return max(1, int(round(1000.0 / (fps * self.speed_multiplier))))
+
     def update_speed(self):
         try:
             m = float(self.speed_input.text())
             if m <= 0:
                 raise ValueError
             self.speed_multiplier = m
+            if self._timer.isActive():
+                self._timer.setInterval(self._playback_interval_ms())
             self.status_label.setText(f"Speed multiplier set to {m}")
-        except:
+        except ValueError:
             self.status_label.setText("Invalid speed multiplier")
-
 
     def stop_play(self):
         self._timer.stop()
@@ -1936,7 +2490,16 @@ class AFMLoaderWidget(QWidget):
             self.status_label.setText("Sent stack to drift panel")
         else:
             self.status_label.setText("ERROR: main_window not assigned")
-
+     
+    def open_movitrack(self):
+        if self.current_stack is None:
+            self.status_label.setText("No current stack available")
+            return
+    
+        from gui.movitrack_window import MoviTrackWindow
+        self.movitrack_window = MoviTrackWindow(stack=self.current_stack, meta=self.meta)
+        self.movitrack_window.show()
+        
     def save_metadata_and_video(self):
         if self.current_stack is None:
             self.status_label.setText("No processed stack to save")
@@ -1947,7 +2510,6 @@ class AFMLoaderWidget(QWidget):
             "",
             "AVI Files (*.avi);;MP4 Files (*.mp4)"
         )
-
         if not path:
             return
         folder = os.path.dirname(path)
@@ -1960,7 +2522,7 @@ class AFMLoaderWidget(QWidget):
             return
         try:
             stack = np.asarray(self.current_stack)
-            H, W = stack[0].shape
+            H, W = self._overlay_frame(stack[0], 0).shape[:2]
             fourcc = cv2.VideoWriter_fourcc(*"XVID")
             fps = self.meta.get("frame_rate", 10) or 10
             writer = cv2.VideoWriter(path, fourcc, float(fps), (W, H), True)
@@ -1987,7 +2549,227 @@ class AFMLoaderWidget(QWidget):
                 flat[i] = b
 
         return frame
+    def _add_template_operation(self):
+            label = self.cb_template_op.currentText()
+            op, params = self.template_operations[label]
 
+            # Dynamic parameters
+            if op == "zmax":
+                params = {"zmax": self.z_grayscale_max_input.text()}
+            elif op == "plane_current":
+                params = {
+                    "order": self.spin_plane_order.value(),
+                    "iters": self.spin_plane_iterations.value()
+                }
+            elif op == "despike":
+                params = {
+                    "sigma": self.spin_despike_sigma.value(),
+                    "neigh": self.spin_despike_neighborhood.value()
+                }
+            elif op == "smooth":
+                params = {
+                    "method": self.combo_smooth.currentText(),
+                    "sigma": self.spin_smooth_sigma.value(),
+                    "size": self.spin_smooth_size.value(),
+                    "polyorder": self.spin_smooth_order.value()
+                }
+            else:
+                params = dict(params)
+
+            self.current_template.append((op, params))
+            self._refresh_template_table()
+
+    def _refresh_template_table(self):
+        self.template_table.setRowCount(len(self.current_template))
+        for i, (op, params) in enumerate(self.current_template):
+            self.template_table.setItem(i, 0, QTableWidgetItem(op))
+            self.template_table.setItem(i, 1, QTableWidgetItem(str(params)))
+    def _apply_template(self, template):
+        stack = self.current_stack.copy()
+
+        for op, params in template:
+            if op == "plane":
+                stack = np.array([plane_fit_subtract(f, **params) for f in stack])
+            elif op == "line":
+                stack = np.array([line_level(f, **params) for f in stack])
+            elif op == "advanced_flatten":
+                if not hasattr(self, "detected_masks"):
+                    self.status_label.setText("No object mask available. Run 'Detect objects' first.")
+                    continue
+                new_stack = []
+                for f, frame in enumerate(stack):
+                    mask = self.detected_masks[f]
+                    flattened = advanced_flatten(frame, mask)
+                    new_stack.append(flattened)
+
+                stack = np.array(new_stack)
+                self.status_label.setText("Advanced flatten applied.")
+
+            elif op == "median":
+                stack = np.array([median_filter(f, **params) for f in stack])
+            elif op == "despike":
+                sigma = float(self.spin_despike_sigma.value())
+                neigh = int(self.spin_despike_neighborhood.value())
+
+                stack = np.array([
+                    despike_outliers(f, k_sigma=sigma, neigh=neigh)[0]
+                    for f in stack
+                ])
+            elif op == "smooth":
+                method = self.combo_smooth.currentText()
+                sigma = self.spin_smooth_sigma.value()
+                size = self.spin_smooth_size.value()
+                order = self.spin_smooth_order.value()
+
+                stack = np.array([
+                    smooth_filter(f, method, sigma=sigma, size=size, polyorder=order)
+                    for f in stack
+                ])
+            elif op == "histogram":
+                low = params["low"]
+                high = params["high"]
+                stack = np.array([
+                    np.clip(f, np.percentile(f, low), np.percentile(f, high))
+                    for f in stack
+                ])
+
+            elif op == "polynomial":
+                order = params.get("order", 2)
+                stack = np.array([polynomial_flatten(f, order=order) for f in stack])
+            elif op == "zmax":
+                # Apply current grayscale Z max to all frames
+                try:
+                    zmax = float(self.z_grayscale_max_input.text())
+                except ValueError:
+                    self.status_label.setText("Invalid Z max value.")
+                    continue
+
+                stack = np.array([
+                    np.clip(f, np.nanmin(f), zmax)
+                    for f in stack
+                ])
+            elif op == "plane_current":
+                order = self.spin_plane_order.value()
+                iters = self.spin_plane_iterations.value()
+
+                stack = np.array([
+                    plane_fit_subtract(f, order=order, robust=True, iters=iters)
+                    for f in stack
+                ])
+                
+            elif op == "detect_objects":
+                # Auto-detect objects using threshold + smoothing
+                masks = []
+                for frame in stack:
+                    mask = self.compute_mask_from_params(
+                        frame,
+                        threshold=self.slider_detect_threshold.value(),
+                        smoothing=self.slider_detect_smoothing.value()
+                    )
+                    masks.append(mask)
+
+                self.detected_masks = np.array(masks)
+                self.status_label.setText("Object masks detected automatically.")
+
+            elif op == "fft_clean":
+                if not hasattr(self, "detected_masks"):
+                    self.status_label.setText("No object mask available. Run 'Detect objects' first.")
+                    continue
+
+                new_stack = []
+                for f, frame in enumerate(stack):
+                    mask = self.detected_masks[f]
+                    cleaned = fft_clean(frame, mask)
+                    new_stack.append(cleaned)
+
+                stack = np.array(new_stack)
+                self.status_label.setText("FFT artifact removal applied.")
+                
+            
+
+        self.processed_stack = stack.astype(np.float32)
+        self.update_preview()
+        self._recompute_grayscale_max(self.processed_stack)
+        self.status_label.setText("Template applied.")
+        name = getattr(self, "current_template_name", None)
+        if not name:
+            name = "unnamed"
+        self.list_history.addItem(f"Template '{name}' applied")
+
+    def _delete_template_operation(self):
+        row = self.template_table.currentRow()
+        if row < 0:
+            self.status_label.setText("No operation selected.")
+            return
+
+        del self.current_template[row]
+        self._refresh_template_table()
+        self.status_label.setText("Operation removed.")
+
+    def _apply_current_template(self):
+        if not self.current_template:
+            self.status_label.setText("No template defined.")
+            return
+
+        self._apply_template(self.current_template)
+    def _on_template_clicked(self, item):
+        name = item.text()
+        template = self.meta["processing_templates"].get(name)
+        if template:
+            self._apply_template(template)
+    def _save_current_template(self):
+        if not self.current_template:
+            self.status_label.setText("No template to save.")
+            return
+
+        path = QFileDialog.getSaveFileName(
+            self, "Save template", "template.json", "JSON Files (*.json)"
+        )[0]
+
+        if not path:
+            return
+
+        with open(path, "w") as fh:
+            json.dump(self.current_template, fh, indent=2)
+
+        self.status_label.setText(f"Template saved to {path}")
+    def _load_template(self):
+        # Ask user for a JSON template file
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Load processing template",
+            "",
+            "Template files (*.json);;All files (*)"
+        )
+        if not path:
+            return
+
+        # Load JSON
+        try:
+            with open(path, "r") as fh:
+                template = json.load(fh)
+        except Exception as e:
+            QMessageBox.warning(self, "MoviTrack", f"Could not load template:\n{e}")
+            return
+
+        # Validate template format
+        if not isinstance(template, list):
+            QMessageBox.warning(self, "MoviTrack", "Invalid template format.")
+            return
+
+        # Add template to internal dictionary
+        name = os.path.basename(path)
+        self.meta["processing_templates"][name] = template
+
+        # Add to template list
+        self.list_templates.addItem(name)
+
+        # Populate Template Builder UI
+        self.current_template = template
+        self.current_template_name = name
+        self._refresh_template_table()
+        self.status_label.setText(f"Template '{name}' loaded.")
+    
     # -------------------------
     # Helpers
     # -------------------------
@@ -2015,8 +2797,6 @@ class AFMLoaderWidget(QWidget):
         except Exception:
             # No queremos que un error de redibujo rompa el resize
             pass
-
-
 
 # Backwards compatibility name
 AFMLoaderWindow = AFMLoaderWidget
