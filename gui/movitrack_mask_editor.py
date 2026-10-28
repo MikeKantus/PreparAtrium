@@ -221,12 +221,12 @@ class MaskEditorDialog(QDialog):
         self.sp_brush = self._spin(QSpinBox, 1, 100, 5)
         self.cb_scope = QComboBox()
         self.cb_scope.addItems(SCOPES)
-        
-        pg.addWidget(QLabel("Units"), r, 0)
-        pg.addWidget(self.cb_units, r, 1)
-
         params = QGroupBox("Detection and editing")
         pg = QGridLayout(params)
+        r = 0
+        pg.addWidget(QLabel("Units"), r, 0)
+        pg.addWidget(self.cb_units, r, 1)
+        
         for r, (text, w) in enumerate([
             ("Min length (skeleton px)", self.sp_minlen), ("Min width (px)", self.sp_minw),
             ("Max profile width (px)", self.sp_maxw), ("Brush radius (px)", self.sp_brush),

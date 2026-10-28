@@ -414,8 +414,21 @@ class AFMLoaderWidget(QWidget):
         #  D1 — SAVE + DRIFT
         # ============================================================
 
-        self.btn_send = QPushButton("Send to Drift")
-        self.btn_save = QPushButton("Save metadata + video")
+        self.group_send_to = QGroupBox("Send To")
+        layout_ST = QHBoxLayout()
+        self.group_send_to.setStyleSheet("QGroupBox { margin-top: 4px; }")
+        layout_ST.setContentsMargins(4, 4, 4, 4)
+        layout_ST.setSpacing(4)
+
+        self.btn_send = QPushButton("Drift correction")
+        self.btn_open_movitrack = QPushButton("MoviTrack")
+        self.btn_save = QPushButton("Save Video and metadata")
+
+        layout_ST.addWidget(self.btn_send)
+        layout_ST.addWidget(self.btn_open_movitrack)
+        layout_ST.addWidget(self.btn_save)
+
+        self.group_send_to.setLayout(layout_ST)       
 
         # ============================================================
         #  B2 — HISTORIAL
@@ -430,7 +443,7 @@ class AFMLoaderWidget(QWidget):
         delete_history = QHBoxLayout()
         delete_history.addWidget(self.btn_delete_history)
         self.btn_load_template = QPushButton("Load template")
-        self.btn_load_template.clicked.connect(self._load_template)
+       
 
         delete_history.addWidget(self.btn_load_template)
 
@@ -553,6 +566,8 @@ class AFMLoaderWidget(QWidget):
         self.list_files.itemSelectionChanged.connect(self.on_list_selection_changed)
         self.chk_allow_mixed_sizes.toggled.connect(self._on_toggle_mixed_sizes)
 
+        self.btn_load_template.clicked.connect(self._load_template)
+
         self.btn_apply.clicked.connect(self.apply_filters)
         self.btn_apply_advanced.clicked.connect(lambda: self.apply_advanced_pipeline(self.current_stack))
         self.btn_accept.clicked.connect(self.accept_preview)
@@ -576,6 +591,7 @@ class AFMLoaderWidget(QWidget):
         self.btn_set_speed.clicked.connect(self.update_speed)
 
         self.btn_send.clicked.connect(self.send_to_drift)
+        self.btn_open_movitrack.clicked.connect(self.open_movitrack)
         self.btn_save.clicked.connect(self.save_metadata_and_video)
         # ============================================================
         #  COLUMNAS A1–D2
@@ -665,8 +681,10 @@ class AFMLoaderWidget(QWidget):
         template_col.addWidget(self.btn_add_template_op)
         template_col.addWidget(self.btn_delete_template_op)
         template_col.addWidget(self.template_table)
+        template_col.addWidget(self.btn_load_template)
         template_col.addWidget(self.btn_apply_template)
         template_col.addWidget(self.btn_save_template)
+       
 
 
         meta_col = QVBoxLayout()
@@ -681,8 +699,7 @@ class AFMLoaderWidget(QWidget):
         display_col.addWidget(self.status_label)
         display_col.addWidget(self.progress)
        
-        display_col.addWidget(self.btn_send)
-        display_col.addWidget(self.btn_save)
+        display_col.addWidget(self.group_send_to)
 
 
         # ============================================================
@@ -2256,6 +2273,7 @@ class AFMLoaderWidget(QWidget):
                 self.processed_stack = np.array([flattened], dtype=np.float32)
                 # Usar tu visor normal
                 self.update_preview()
+                self.list_history.addItem("Advanced flatten applied")
     def _apply_fft_clean(self):
             if not hasattr(self, "detected_masks"):
                 self.status_label.setText("No object mask available. Run detection first.")
@@ -2270,6 +2288,7 @@ class AFMLoaderWidget(QWidget):
             self.processed_stack = np.array(new_stack, dtype=np.float32)
             self.update_preview()
             self.status_label.setText("FFT artifact removal applied.")
+            self.list_history.addItem("FFT artifact removal applied")
     
     def fft_clean(self, frame, mask):
         # Ignore objects in FFT
@@ -2471,7 +2490,16 @@ class AFMLoaderWidget(QWidget):
             self.status_label.setText("Sent stack to drift panel")
         else:
             self.status_label.setText("ERROR: main_window not assigned")
-
+     
+    def open_movitrack(self):
+        if self.current_stack is None:
+            self.status_label.setText("No current stack available")
+            return
+    
+        from gui.movitrack_window import MoviTrackWindow
+        self.movitrack_window = MoviTrackWindow(stack=self.current_stack, meta=self.meta)
+        self.movitrack_window.show()
+        
     def save_metadata_and_video(self):
         if self.current_stack is None:
             self.status_label.setText("No processed stack to save")
@@ -2656,12 +2684,18 @@ class AFMLoaderWidget(QWidget):
 
                 stack = np.array(new_stack)
                 self.status_label.setText("FFT artifact removal applied.")
+                
+            
 
         self.processed_stack = stack.astype(np.float32)
         self.update_preview()
         self._recompute_grayscale_max(self.processed_stack)
         self.status_label.setText("Template applied.")
-    
+        name = getattr(self, "current_template_name", None)
+        if not name:
+            name = "unnamed"
+        self.list_history.addItem(f"Template '{name}' applied")
+
     def _delete_template_operation(self):
         row = self.template_table.currentRow()
         if row < 0:
@@ -2732,8 +2766,8 @@ class AFMLoaderWidget(QWidget):
 
         # Populate Template Builder UI
         self.current_template = template
+        self.current_template_name = name
         self._refresh_template_table()
-
         self.status_label.setText(f"Template '{name}' loaded.")
     
     # -------------------------
