@@ -8,6 +8,7 @@ import os
 
 import numpy as np
 from scipy import ndimage as ndi
+from scipy.optimize import curve_fit
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
 from matplotlib.figure import Figure
 from matplotlib.widgets import RectangleSelector
@@ -24,7 +25,7 @@ from PySide6.QtWidgets import (
 
 from core.polymer_tools import (
     cross_section, cut_mask_along_centerline, detect_polymers_from_skeleton,
-    draw_centerline_mask, join_mask_endpoints, measure_diameter, polyline_length, sample_along,
+    draw_centerline_mask, join_mask_endpoints, measure_diameter, polyline_length, sample_along, persistence_length
 )
 from core.segmentation_tools import (
     BACKGROUNDS, DEFAULT_PARAMS, METHODS, apply_brightness_contrast, segment_frame,
@@ -147,6 +148,9 @@ class MaskEditorDialog(QDialog):
         self.lbl_contrast = QLabel("x1.00")
         self.sl_upper = self._slider(0, 1000, 1000)  # tenths of % of the data range
         self.lbl_upper = QLabel("off")
+        self.cb_units = QComboBox()
+        self.cb_units.addItems(["px", "nm"])
+        self.cb_units.currentIndexChanged.connect(self._change_units)
         self.sp_k = self._spin(QDoubleSpinBox, -5.0, 10.0, d["k"], 0.1, 1)
         self.sp_block = self._spin(QSpinBox, 3, 501, d["block"], 2)
         self.sp_hyst = self._spin(QDoubleSpinBox, 0.0, 50.0, d["hyst"], 1.0, 1)
@@ -217,6 +221,10 @@ class MaskEditorDialog(QDialog):
         self.sp_brush = self._spin(QSpinBox, 1, 100, 5)
         self.cb_scope = QComboBox()
         self.cb_scope.addItems(SCOPES)
+        
+        pg.addWidget(QLabel("Units"), r, 0)
+        pg.addWidget(self.cb_units, r, 1)
+
         params = QGroupBox("Detection and editing")
         pg = QGridLayout(params)
         for r, (text, w) in enumerate([
@@ -372,8 +380,15 @@ class MaskEditorDialog(QDialog):
         self._update_param_states()
 
     def _make_table(self, button_text, button_slot):
-        headers = ["#", "Fr", "Type", f"Len ({self.xy_unit})", f"Wid ({self.xy_unit})",
-                   f"H ({self.z_unit})", "Hmax", ""]
+        headers = ["#", "Fr", "Type",
+           f"Len ({self.xy_unit})",
+           f"Wid ({self.xy_unit})",
+           f"H ({self.z_unit})",
+           "Hmax",
+           f"Lp ({self.xy_unit})",
+           "px",
+           ""]
+
         t = QTableWidget(0, len(headers))
         t.setHorizontalHeaderLabels(headers)
         t.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
@@ -591,10 +606,19 @@ class MaskEditorDialog(QDialog):
         step = np.diff(cl, axis=0)
         arc = np.concatenate([[0.0], np.cumsum(np.hypot(step[:, 0] * self.px_y, step[:, 1] * self.px_x))])
         widths = diam_px * self.px_mean
-        it.update(arc=arc, heights=heights, widths=widths,
-                  length=polyline_length(cl, self.px_x, self.px_y),
-                  width=float(np.nanmean(widths)) if np.any(np.isfinite(widths)) else np.nan,
-                  height=float(np.nanmean(heights)), height_max=float(np.nanmax(heights)))
+        Lp = persistence_length(cl, self.px_x, self.px_y)
+
+        it.update(
+            arc=arc,
+            heights=heights,
+            widths=widths,
+            length=polyline_length(cl, self.px_x, self.px_y),
+            width=float(np.nanmean(widths)) if np.any(np.isfinite(widths)) else np.nan,
+            height=float(np.nanmean(heights)),
+            height_max=float(np.nanmax(heights)),
+            persistence_length=Lp,
+            n_pixels=len(cl)
+        )
 
     def _remeasure_all(self):
         for it in self.items:
@@ -686,6 +710,15 @@ class MaskEditorDialog(QDialog):
         self._pending = []
         self._redraw()
 
+        def exp_decay(x, Lp):
+            return np.exp(-x / Lp)
+
+        try:
+            popt, _ = curve_fit(exp_decay, s, C, p0=[50])
+            return float(popt[0])
+        except Exception:
+            return np.nan
+
     # ------------------------------------------------------------
     #                          Drawing
     # ------------------------------------------------------------
@@ -742,13 +775,23 @@ class MaskEditorDialog(QDialog):
         text, slot = table._button
         table.setRowCount(len(items))
         for r, it in enumerate(items):
-            vals = [str(r), str(it["frame"]), it["kind"], f"{it['length']:.1f}", f"{it['width']:.2f}",
-                    f"{it['height']:.2f}", f"{it['height_max']:.2f}"]
-            for c, v in enumerate(vals):
-                table.setItem(r, c, QTableWidgetItem(v))
-            b = QPushButton(text)
-            b.clicked.connect(lambda _=False, r=r: slot(r))
-            table.setCellWidget(r, 7, b)
+           vals = [
+                str(r),
+                str(it["frame"]),
+                it["kind"],
+                f"{it['length']:.1f}",
+                f"{it['width']:.2f}",
+                f"{it['height']:.2f}",
+                f"{it['height_max']:.2f}",
+                f"{it.get('persistence_length', float('nan')):.1f}",
+                str(it.get("n_pixels", "")),
+            ]
+            
+        for c, v in enumerate(vals):
+            table.setItem(r, c, QTableWidgetItem(v))
+        b = QPushButton(text)
+        b.clicked.connect(lambda _=False, r=r: slot(r))
+        table.setCellWidget(r, 7, b)
 
     def _refresh_table(self):
         self._shown_item = None
@@ -863,12 +906,27 @@ class MaskEditorDialog(QDialog):
         stem = os.path.splitext(path)[0]
         with open(path, "w", newline="") as fh:
             w = csv.writer(fh)
-            w.writerow(["id", "frame", "type", f"length_{self.xy_unit}", f"width_mean_{self.xy_unit}",
-                        f"width_std_{self.xy_unit}", f"height_mean_{self.z_unit}", f"height_max_{self.z_unit}"])
+            w.writerow(["id", "frame", "type",
+                f"length_{self.xy_unit}",
+                f"width_mean_{self.xy_unit}",
+                f"width_std_{self.xy_unit}",
+                f"height_mean_{self.z_unit}",
+                f"height_max_{self.z_unit}",
+                "n_pixels",
+                f"persistence_length_{self.xy_unit}"])
+
             for i, it in enumerate(self.saved):
                 std = float(np.nanstd(it["widths"])) if np.any(np.isfinite(it["widths"])) else ""
-                w.writerow([i, it["frame"], it["kind"], f"{it['length']:.4f}", f"{it['width']:.4f}",
-                            std if std == "" else f"{std:.4f}", f"{it['height']:.4f}", f"{it['height_max']:.4f}"])
+                w.writerow([
+                    i, it["frame"], it["kind"],
+                    f"{it['length']:.4f}",
+                    f"{it['width']:.4f}",
+                    std if std == "" else f"{std:.4f}",
+                    f"{it['height']:.4f}",
+                    f"{it['height_max']:.4f}",
+                    it.get("n_pixels", ""),
+                    f"{it.get('persistence_length', float('nan')):.4f}"
+                ])
         with open(stem + "_points.csv", "w", newline="") as fh:
             w = csv.writer(fh)
             w.writerow(["id", "frame", "type", f"distance_{self.xy_unit}", f"height_{self.z_unit}", f"width_{self.xy_unit}"])
@@ -879,6 +937,22 @@ class MaskEditorDialog(QDialog):
                                 wd if wd == "" or not np.isfinite(wd) else f"{wd:.4f}"])
         self.status_label.setText(f"Saved {os.path.basename(path)} and {os.path.basename(stem)}_points.csv")
 
+    def _change_units(self):
+        mode = self.cb_units.currentText()
+        if mode == "px":
+            self.xy_unit = "px"
+            self.px_x = 1.0
+            self.px_y = 1.0
+        else:
+            # restore calibrated values
+            self.xy_unit = "nm"
+            # px_x_nm and px_y_nm were stored in __init__
+            self.px_x = float(self.px_x_nm)
+            self.px_y = float(self.px_y_nm)
+
+        self._remeasure_all()
+        self._refresh_table()
+        self._redraw()
 
 class RoiPickerDialog(QDialog):
     """Drag a rectangle over the image; result is (x0, y0, x1, y1) in pixels."""

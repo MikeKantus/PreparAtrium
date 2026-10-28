@@ -12,12 +12,14 @@ import matplotlib.pyplot as plt
 import h5py
 import tifffile
 from PySide6.QtWidgets import (
-    QWidget, QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QListWidget,
+    QTableWidgetItem, QWidget, QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QListWidget,
     QFileDialog, QComboBox, QSlider, QProgressBar, QApplication,
     QSpinBox, QSizePolicy, QCheckBox, QListWidgetItem, QFrame, QGridLayout,
-    QToolButton, QSplitter, QGroupBox, QLineEdit, QDoubleSpinBox, QListView
+    QToolButton, QSplitter, QGroupBox, QLineEdit, QDoubleSpinBox, QListView, 
+    QTableWidget, QHeaderView, QAbstractItemView
 )
-
+from scipy.interpolate import Rbf
+from scipy.interpolate import UnivariateSpline
 from PySide6.QtGui import QPixmap, QImage, QIcon, QFont
 from AFMReader.asd import load_asd
 from AFMReader.spm import load_spm
@@ -29,6 +31,7 @@ from core.afm_filters import (
     smooth_filter, despike_outliers, line_level, median_filter, plane_fit_subtract, smooth_filter,
 )
 from core.video_annotations import annotate_frame
+from gui.movitrack_mask_editor import MaskEditorDialog
 from playnano.processing.filters import (
     remove_plane,
     row_median_align,
@@ -154,8 +157,6 @@ class AFMLoaderWidget(QWidget):
         self.btn_open_in_explorer.setText("Open folder")
 
         top_bar = QHBoxLayout()
-        top_bar.addWidget(QLabel("Explore:"))
-
         top_buttonsOpen = QHBoxLayout()
         top_buttonsOpen.addWidget(self.combo_parent_files)
         
@@ -209,93 +210,188 @@ class AFMLoaderWidget(QWidget):
         level_grid.addWidget(QLabel("Flatten"), 1, 0)
         level_grid.addWidget(self.combo_flatten, 1, 1)
 
-        # Advanced filters
-        self.group_advanced = QGroupBox("Advanced Leveling / Flattening")
-        layout_adv = QVBoxLayout()
+        # ============================================================
+        #  ADVANCED LEVELING (GROUP 1)
+        # ============================================================
 
-        # Plane leveling
-        self.chk_plane_level = QCheckBox("Robust plane leveling")
+        self.group_advanced_level = QGroupBox("Advanced Leveling")
+        layout_advL = QVBoxLayout()
+        self.group_advanced_level.setStyleSheet("QGroupBox { margin-top: 4px; }")
+        layout_advL.setContentsMargins(4, 4, 4, 4)
+        layout_advL.setSpacing(4)
+        
+        plane_line_row = QHBoxLayout()
+
+        self.chk_plane_level = QCheckBox("Robust leveling")
+        plane_line_row.addWidget(self.chk_plane_level)
+
+        plane_line_row.addWidget(QLabel("Order"))
         self.spin_plane_order = QSpinBox()
         self.spin_plane_order.setRange(1, 3)
+        self.spin_plane_order.setFixedWidth(55)
+        plane_line_row.addWidget(self.spin_plane_order)
+
+        plane_line_row.addWidget(QLabel("Passes"))
         self.spin_plane_iterations = QSpinBox()
         self.spin_plane_iterations.setRange(1, 10)
+        self.spin_plane_iterations.setFixedWidth(55)
+        plane_line_row.addWidget(self.spin_plane_iterations)
 
-        plane_row = QHBoxLayout()
-        plane_row.addWidget(QLabel("Order"))
-        plane_row.addWidget(self.spin_plane_order)
-        plane_row.addWidget(QLabel("Passes"))
-        plane_row.addWidget(self.spin_plane_iterations)
-
-        layout_adv.addWidget(self.chk_plane_level)
-        layout_adv.addLayout(plane_row)
-
-        # Line leveling
+        plane_line_row.addWidget(QLabel("Line leveling"))
         self.combo_line_level = QComboBox()
         self.combo_line_level.addItems([
             "No line leveling", "Median offset", "Median slope",
             "Mean offset", "Mean slope"
         ])
-        layout_adv.addWidget(QLabel("Line leveling"))
-        layout_adv.addWidget(self.combo_line_level)
+        plane_line_row.addWidget(self.combo_line_level)
 
-        # Median filter
+        layout_advL.addLayout(plane_line_row)
+        self.group_advanced_level.setLayout(layout_advL)
+
+
+        # ============================================================
+        #  ADVANCED SMOOTHING AND DENOISING (GROUP 2)
+        # ============================================================
+
+        self.group_advanced_smooth = QGroupBox("Advanced Smoothing and Denoising")
+        layout_SD = QVBoxLayout()
+        self.group_advanced_smooth.setStyleSheet("QGroupBox { margin-top: 4px; }")
+        layout_SD.setContentsMargins(4, 4, 4, 4)
+        layout_SD.setSpacing(4)
+        # Median + Kernel + Smooth dropdown
+        median_smooth_row = QHBoxLayout()
+
         self.chk_median_filter = QCheckBox("Median filter")
-        self.chk_median_filter.setChecked(False)
+        median_smooth_row.addWidget(self.chk_median_filter)
+
+        median_smooth_row.addWidget(QLabel("Kernel"))
         self.spin_median_size = QSpinBox()
         self.spin_median_size.setRange(1, 15)
-        median_row = QHBoxLayout()
-        median_row.addWidget(self.chk_median_filter)
-        median_row.addWidget(QLabel("Kernel"))
-        median_row.addWidget(self.spin_median_size)
-        layout_adv.addLayout(median_row)
+        self.spin_median_size.setFixedWidth(55)
+        median_smooth_row.addWidget(self.spin_median_size)
 
-        # Despike
-        self.chk_despike = QCheckBox("Remove spikes")
-        self.spin_despike_sigma = QSpinBox()
-        self.spin_despike_sigma.setRange(1, 10)
-        self.spin_despike_neighborhood = QSpinBox()
-        self.spin_despike_neighborhood.setRange(1, 7)
-        despike_row = QHBoxLayout()
-        despike_row.addWidget(self.chk_despike)
-        despike_row.addWidget(QLabel("Sigma"))
-        despike_row.addWidget(self.spin_despike_sigma)
-        despike_row.addWidget(QLabel("Radius"))
-        despike_row.addWidget(self.spin_despike_neighborhood)
-        layout_adv.addLayout(despike_row)
-
-        # Smooth
+        median_smooth_row.addWidget(QLabel("Smooth"))
         self.combo_smooth = QComboBox()
-        self.combo_smooth.addItems(["None", "Gaussian smooth", "Kernel (mean) smooth", "Savitzky-Golay smooth"])
+        self.combo_smooth.addItems([
+            "None", "Gaussian smooth", "Kernel (mean) smooth", "Savitzky-Golay smooth"
+        ])
+        median_smooth_row.addWidget(self.combo_smooth)
+
+        layout_SD.addLayout(median_smooth_row)
+
+        # Smooth parameters
+        smooth_row = QHBoxLayout()
+
+        smooth_row.addWidget(QLabel("Sigma"))
         self.spin_smooth_sigma = QDoubleSpinBox()
         self.spin_smooth_sigma.setRange(0.1, 10.0)
+        self.spin_smooth_sigma.setFixedWidth(65)
+        smooth_row.addWidget(self.spin_smooth_sigma)
+
+        smooth_row.addWidget(QLabel("Window"))
         self.spin_smooth_size = QSpinBox()
         self.spin_smooth_size.setRange(3, 51)
+        self.spin_smooth_size.setFixedWidth(55)
+        smooth_row.addWidget(self.spin_smooth_size)
+
+        smooth_row.addWidget(QLabel("Order"))
         self.spin_smooth_order = QSpinBox()
         self.spin_smooth_order.setRange(1, 6)
+        self.spin_smooth_order.setFixedWidth(55)
+        smooth_row.addWidget(self.spin_smooth_order)
 
-        smooth_grid = QGridLayout()
-        smooth_grid.addWidget(QLabel("Smoothing"), 0, 0)
-        smooth_grid.addWidget(self.combo_smooth, 0, 1, 1, 3)
-        smooth_grid.addWidget(QLabel("Sigma"), 1, 0)
-        smooth_grid.addWidget(self.spin_smooth_sigma, 1, 1)
-        smooth_grid.addWidget(QLabel("Window"), 1, 2)
-        smooth_grid.addWidget(self.spin_smooth_size, 1, 3)
-        smooth_grid.addWidget(QLabel("Order"), 2, 2)
-        smooth_grid.addWidget(self.spin_smooth_order, 2, 3)
-        layout_adv.addLayout(smooth_grid)
+        layout_SD.addLayout(smooth_row)
 
-        # Advanced buttons
+        # Despike
+        despike_row = QHBoxLayout()
+
+        self.chk_despike = QCheckBox("Remove spikes")
+        despike_row.addWidget(self.chk_despike)
+
+        despike_row.addWidget(QLabel("Sigma"))
+        self.spin_despike_sigma = QSpinBox()
+        self.spin_despike_sigma.setRange(1, 10)
+        self.spin_despike_sigma.setFixedWidth(55)
+        despike_row.addWidget(self.spin_despike_sigma)
+
+        despike_row.addWidget(QLabel("Radius"))
+        self.spin_despike_neighborhood = QSpinBox()
+        self.spin_despike_neighborhood.setRange(1, 7)
+        self.spin_despike_neighborhood.setFixedWidth(55)
+        despike_row.addWidget(self.spin_despike_neighborhood)
+
+        layout_SD.addLayout(despike_row)
+
+        self.group_advanced_smooth.setLayout(layout_SD)
+       
+        # ============================================================
+        #  ADVANCED FLATTENING PANEL
+        # ============================================================
+
+        self.group_advanced_flat = QGroupBox("Advanced Flattening")
+        layout_advF = QVBoxLayout()
+        self.group_advanced_flat.setStyleSheet("QGroupBox { margin-top: 4px; }")
+        layout_advF.setContentsMargins(4, 4, 4, 4)
+        layout_advF.setSpacing(4)
+
+        # --- Object detection ---
+        self.btn_detect_objects = QPushButton("Detect objects (MaskEditor)")
+        self.btn_detect_objects.clicked.connect(self._run_mask_editor)
+
+        # --- Detection sliders ---
+        self.slider_detect_threshold = QSlider(Qt.Horizontal)
+        self.slider_detect_threshold.setRange(0, 100)
+        self.slider_detect_threshold.setValue(50)
+
+        self.slider_detect_smoothing = QSlider(Qt.Horizontal)
+        self.slider_detect_smoothing.setRange(0, 10)
+        self.slider_detect_smoothing.setValue(2)
+
+        detect_layout = QGridLayout()
+        detect_layout.addWidget(QLabel("Detection threshold"), 0, 0)
+        detect_layout.addWidget(self.slider_detect_threshold, 0, 1)
+        detect_layout.addWidget(QLabel("Detection smoothing"), 1, 0)
+        detect_layout.addWidget(self.slider_detect_smoothing, 1, 1)
+
+        # --- Advanced flatten ---
+        self.btn_apply_adv_flat = QPushButton("Apply advanced flatten")
+        self.btn_apply_adv_flat.clicked.connect(self._apply_advanced_flatten)
+
+        # --- FFT cleaning ---
+        self.btn_apply_fft = QPushButton("Apply FFT artifact removal")
+        self.btn_apply_fft.clicked.connect(self._apply_fft_clean)
+
+        # Add widgets to panel
+        layout_advF.addWidget(self.btn_detect_objects)
+        layout_advF.addLayout(detect_layout)
+        buttons_advF = QHBoxLayout()
+        buttons_advF.addWidget(self.btn_apply_adv_flat)
+        buttons_advF.addWidget(self.btn_apply_fft)
+
+        layout_advF.addLayout(buttons_advF)
+
+
+        self.group_advanced_flat.setLayout(layout_advF)
+
+        # ============================================================
+        #  ADVANCED ACTIONS (GROUP 3)
+        # ============================================================
+
+        self.group_advanced_actions = QGroupBox("Advanced Actions")
+        layout_PB = QHBoxLayout()
+        self.group_advanced_actions.setStyleSheet("QGroupBox { margin-top: 4px; }")
+        layout_PB.setContentsMargins(4, 4, 4, 4)
+        layout_PB.setSpacing(4)
+
         self.btn_apply_advanced = QPushButton("Apply Advanced")
         self.btn_accept = QPushButton("Accept preview")
         self.btn_restart = QPushButton("Restart editing")
 
-        adv_buttons = QHBoxLayout()
-        adv_buttons.addWidget(self.btn_apply_advanced)
-        adv_buttons.addWidget(self.btn_accept)
-        adv_buttons.addWidget(self.btn_restart)
-        layout_adv.addLayout(adv_buttons)
+        layout_PB.addWidget(self.btn_apply_advanced)
+        layout_PB.addWidget(self.btn_accept)
+        layout_PB.addWidget(self.btn_restart)
 
-        self.group_advanced.setLayout(layout_adv)
+        self.group_advanced_actions.setLayout(layout_PB)
 
         # ============================================================
         #  C1 — VIDEO DISPLAY
@@ -325,7 +421,11 @@ class AFMLoaderWidget(QWidget):
         self.list_templates.itemClicked.connect(self._on_template_clicked)
         delete_history = QHBoxLayout()
         delete_history.addWidget(self.btn_delete_history)
-       
+        self.btn_load_template = QPushButton("Load template")
+        self.btn_load_template.clicked.connect(self._load_template)
+
+        delete_history.addWidget(self.btn_load_template)
+
 
         self.meta["processing_templates"]["HS-AFM standard"] = [
             ("plane", {"order": 1, "robust": True, "iters": 3}),
@@ -486,7 +586,11 @@ class AFMLoaderWidget(QWidget):
         filters_col = QVBoxLayout()
         filters_col.addLayout(level_grid)
         filters_col.addWidget(self.btn_apply)
-        filters_col.addWidget(self.group_advanced)
+        filters_col.addWidget(self.group_advanced_level)
+        filters_col.addWidget(self.group_advanced_smooth)
+        filters_col.addWidget(self.group_advanced_flat)
+        filters_col.addWidget(self.group_advanced_actions)
+
 
         history_col = QVBoxLayout()
         history_col.addWidget(self.list_history)
@@ -495,8 +599,67 @@ class AFMLoaderWidget(QWidget):
         video_col = QVBoxLayout()
         video_col.addWidget(self.label_preview)
 
+        # -------------------------------
+        # Template Builder Panel
+        # -------------------------------
+
+        self.template_operations = {
+            "Plane leveling": ("plane", {"order": 1, "robust": True, "iters": 2}),
+            "Line leveling": ("line", {"method": "median", "fit": "offset"}),
+            "Histogram flatten": ("histogram", {"low": 1, "high": 99}),
+            "Polynomial flatten": ("polynomial", {"order": 2}),
+            "Advanced flatten": ("advanced_flatten", {}),
+            "Median filter": ("median", {"size": 3}),
+            "Despike outliers": ("despike", {"k_sigma": 3.0, "neigh": 3}),
+            "Smooth filter": ("smooth", {
+                "method": "Gaussian smooth",
+                "sigma": 1.0,
+                "size": 3,
+                "polyorder": 2
+            }),
+            "FFT clean": ("fft_clean", {}),
+        }
+        self.template_operations.update({
+            "Set grayscale Z max": ("zmax", {}),
+            "Robust plane leveling (current settings)": ("plane_current", {}),
+            "Despike (current settings)": ("despike_current", {}),
+            "Smooth (current settings)": ("smooth_current", {}),
+            "Detect objects (MaskEditor)": ("detect_objects", {}),
+        })
+
+        self.current_template = []
+
+        self.cb_template_op = QComboBox()
+        self.cb_template_op.addItems(self.template_operations.keys())
+
+        self.btn_add_template_op = QPushButton("Add operation")
+        self.btn_add_template_op.clicked.connect(self._add_template_operation)
+
+        self.template_table = QTableWidget(0, 2)
+        self.template_table.setHorizontalHeaderLabels(["Operation", "Parameters"])
+        self.template_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.template_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.template_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+
+        
+
+        self.btn_apply_template = QPushButton("Apply template")
+        self.btn_apply_template.clicked.connect(self._apply_current_template)
+        self.btn_delete_template_op = QPushButton("Delete selected")
+        self.btn_delete_template_op.clicked.connect(self._delete_template_operation)
+        
+        self.btn_save_template = QPushButton("Save template")
+        self.btn_save_template.clicked.connect(self._save_current_template)
+
         template_col = QVBoxLayout()
-        template_col.addWidget(self.list_templates)
+        template_col.addWidget(QLabel("Template builder"))
+        template_col.addWidget(self.cb_template_op)
+        template_col.addWidget(self.btn_add_template_op)
+        template_col.addWidget(self.btn_delete_template_op)
+        template_col.addWidget(self.template_table)
+        template_col.addWidget(self.btn_apply_template)
+        template_col.addWidget(self.btn_save_template)
+
 
         meta_col = QVBoxLayout()
         meta_col.addWidget(self.meta_frame)
@@ -528,10 +691,10 @@ class AFMLoaderWidget(QWidget):
         main_layout.addLayout(meta_col, 0, 3)       # D1
 
         # Row 2
-        main_layout.addLayout(history_col, 1, 0)      # A2
+        main_layout.addLayout(template_col, 1, 0)      # A2
         main_layout.addLayout(filters_col, 1, 1)    # B2
         main_layout.addLayout(display_col, 1, 2)   # C2
-        main_layout.addLayout(template_col, 1, 3)    # D2
+        main_layout.addLayout(history_col, 1, 3)    # D2
 
         # Column stretch (vídeo más ancho)
         main_layout.setColumnStretch(0, 2)
@@ -541,7 +704,7 @@ class AFMLoaderWidget(QWidget):
 
         # Row stretch
         main_layout.setRowStretch(0, 3)
-        main_layout.setRowStretch(1, 2)
+        main_layout.setRowStretch(1, 5)
 
         # ============================================================
         #  TIMER + INITIAL LOAD
@@ -1455,8 +1618,9 @@ class AFMLoaderWidget(QWidget):
             y_pixels = self.original_stack.shape[-2]
             x_pixels = self.original_stack.shape[-1]
 
-        self.meta_labels["x_pixels"].setText(str(x_pixels) if x_pixels is not None else "-")
-        self.meta_labels["y_pixels"].setText(str(y_pixels) if y_pixels is not None else "-")
+        self.meta_labels["x_pixels"].setText(f"{int(round(x_pixels))}" if x_pixels is not None else "-")
+        self.meta_labels["y_pixels"].setText(f"{int(round(y_pixels))}" if y_pixels is not None else "-")
+
 
         # --- FPS reales ---
         real_fps = self.resolve_meta_value(self.meta, "real_fps")
@@ -1465,7 +1629,7 @@ class AFMLoaderWidget(QWidget):
 
         # --- X-Range (nm) ---
         x_range = self.resolve_meta_value(self.meta, "x_range_nm")
-        self.meta_labels["x_range_nm"].setText(str(x_range) if x_range is not None else "-")
+        self.meta_labels["x_range_nm"].setText(f"{int(round(x_range))}" if x_range is not None else "-")
 
         # --- Z min / Z max ---
         z_min = self.resolve_meta_value(self.meta, "z_display_min_nm") or \
@@ -1474,11 +1638,12 @@ class AFMLoaderWidget(QWidget):
                 self.resolve_meta_value(self.meta, "z_data_max_nm")
 
         self.meta_labels["z_display_min_nm"].setText(
-            f"{float(z_min):.6g}" if z_min is not None else "-"
+            f"{float(z_min):.2f}" if z_min is not None else "-"
         )
         self.meta_labels["z_display_max_nm"].setText(
-            f"{float(z_max):.6g}" if z_max is not None else "-"
+            f"{float(z_max):.2f}" if z_max is not None else "-"
         )
+
 
         # --- Frame rate (raw) ---
         frame_rate = self.resolve_meta_value(self.meta, "frame_rate")
@@ -1493,7 +1658,9 @@ class AFMLoaderWidget(QWidget):
         if pixel_size is None and x_range is not None and x_pixels not in (None, 0):
             pixel_size = x_range / x_pixels
 
-        self.meta_labels["pixel_size_nm"].setText(str(pixel_size) if pixel_size is not None else "-")
+        self.meta_labels["pixel_size_nm"].setText(
+            f"{pixel_size:.2f}" if pixel_size is not None else "-"
+        )
 
     def open_selected_folder_in_explorer(self):
         """
@@ -1601,7 +1768,7 @@ class AFMLoaderWidget(QWidget):
         selected_items = self.list_files.selectedItems()
         if not selected_items:
             return
-    
+
         sel_paths = sorted(
             (it.data(Qt.UserRole) for it in selected_items if it.data(Qt.UserRole)),
             key=_natural_path_key,
@@ -1657,12 +1824,14 @@ class AFMLoaderWidget(QWidget):
         except Exception as e:
             self.status_label.setText(f"Error concatenating selected frames: {e}")
             return
-    
+
         self.original_stack = new_stack.astype(np.float32)
         self.current_stack = self.original_stack.copy()
         self.processed_stack = None
         self.current_frame = 0
-    
+        self.list_history.clear()
+        self.meta["processing_history"] = []
+
         meta_json = file_metas[0] if file_metas else {}
         for panel_key in self.meta_aliases.keys():
             val = self.resolve_meta_value(meta_json, panel_key)
@@ -1991,6 +2160,60 @@ class AFMLoaderWidget(QWidget):
         )
         self.list_history.addItem(self.meta["processing_history"][-1])
         self.status_label.setText("Advanced AFM filters applied.")
+    def advanced_flatten(frame, mask):
+        # 1. Inpaint surface without objects
+        surface = frame.copy()
+        surface[mask] = np.nan
+
+        # Interpolate missing values using RBF
+        y, x = np.indices(surface.shape)
+        valid = ~np.isnan(surface)
+        rbf = Rbf(x[valid], y[valid], surface[valid], function="thin_plate")
+        surface = rbf(x, y)
+
+        # 2. Horizontal and vertical profiles
+        profile_x = np.nanmedian(surface, axis=1)
+        profile_y = np.nanmedian(surface, axis=0)
+
+        # 3. Fit splines
+        sx = UnivariateSpline(np.arange(len(profile_x)), profile_x, s=len(profile_x)*0.1)
+        sy = UnivariateSpline(np.arange(len(profile_y)), profile_y, s=len(profile_y)*0.1)
+
+        # 4. Reconstruct 2D model
+        model_2d = sx(np.arange(surface.shape[0]))[:, None] + sy(np.arange(surface.shape[1]))[None, :]
+
+        # 5. Subtract model
+        flattened = frame - model_2d
+
+        # 6. Restore objects
+        flattened[mask] = frame[mask]
+
+        return flattened.astype(np.float32)
+
+    def fft_clean(frame, mask):
+        # Ignore objects in FFT
+        clean_input = frame.copy()
+        clean_input[mask] = np.nanmedian(clean_input)
+
+        F = np.fft.fft2(clean_input)
+        Fshift = np.fft.fftshift(F)
+        power = np.abs(Fshift)
+
+        # Detect significant peaks
+        threshold = np.percentile(power, 99.5)
+        peaks = power > threshold
+
+        # Suppress peaks
+        Fshift[peaks] = 0
+
+        # Inverse FFT
+        cleaned = np.real(np.fft.ifft2(np.fft.ifftshift(Fshift)))
+
+        # Restore objects
+        cleaned[mask] = frame[mask]
+
+        return cleaned.astype(np.float32)
+        
     def _recompute_grayscale_max(self, stack):
         
         if stack is None or not isinstance(stack, np.ndarray):
@@ -2045,6 +2268,26 @@ class AFMLoaderWidget(QWidget):
             self.z_grayscale_max_input.setText(f"{val:.6g}")
             self.meta["z_display_max_nm"] = val
             self.update_preview()
+    
+    def _run_mask_editor(self):
+        dlg = MaskEditorDialog(
+            stack=self.current_stack,
+            px_x_nm=self.meta.get("pixel_size_nm"),
+            px_y_nm=self.meta.get("pixel_size_nm"),
+            z_amp_nm=self.meta.get("z_display_max_nm"),
+            parent=self
+        )
+
+        def _store_masks(m):
+            self.detected_masks = m
+
+        dlg.mask_applied.connect(_store_masks)
+        dlg.exec()
+
+        if hasattr(self, "detected_masks"):
+            self.status_label.setText("Object masks detected.")
+        else:
+            self.status_label.setText("Object detection cancelled.")
 
     # -------------------------
     # Overlay and preview helpers
@@ -2217,7 +2460,41 @@ class AFMLoaderWidget(QWidget):
                 flat[i] = b
 
         return frame
-    
+    def _add_template_operation(self):
+            label = self.cb_template_op.currentText()
+            op, params = self.template_operations[label]
+
+            # Dynamic parameters
+            if op == "zmax":
+                params = {"zmax": self.z_grayscale_max_input.text()}
+            elif op == "plane_current":
+                params = {
+                    "order": self.spin_plane_order.value(),
+                    "iters": self.spin_plane_iterations.value()
+                }
+            elif op == "despike":
+                params = {
+                    "sigma": self.spin_despike_sigma.value(),
+                    "neigh": self.spin_despike_neighborhood.value()
+                }
+            elif op == "smooth":
+                params = {
+                    "method": self.combo_smooth.currentText(),
+                    "sigma": self.spin_smooth_sigma.value(),
+                    "size": self.spin_smooth_size.value(),
+                    "polyorder": self.spin_smooth_order.value()
+                }
+            else:
+                params = dict(params)
+
+            self.current_template.append((op, params))
+            self._refresh_template_table()
+
+    def _refresh_template_table(self):
+        self.template_table.setRowCount(len(self.current_template))
+        for i, (op, params) in enumerate(self.current_template):
+            self.template_table.setItem(i, 0, QTableWidgetItem(op))
+            self.template_table.setItem(i, 1, QTableWidgetItem(str(params)))
     def _apply_template(self, template):
         stack = self.current_stack.copy()
 
@@ -2226,22 +2503,213 @@ class AFMLoaderWidget(QWidget):
                 stack = np.array([plane_fit_subtract(f, **params) for f in stack])
             elif op == "line":
                 stack = np.array([line_level(f, **params) for f in stack])
+            elif op == "advanced_flatten":
+                if not hasattr(self, "detected_masks"):
+                    self.status_label.setText("No object mask available. Run 'Detect objects' first.")
+                    continue
+                new_stack = []
+                for f, frame in enumerate(stack):
+                    mask = self.detected_masks[f]
+                    flattened = advanced_flatten(frame, mask)
+                    new_stack.append(flattened)
+
+                stack = np.array(new_stack)
+                self.status_label.setText("Advanced flatten applied.")
+
             elif op == "median":
                 stack = np.array([median_filter(f, **params) for f in stack])
             elif op == "despike":
-                stack = np.array([despike_outliers(f, **params)[0] for f in stack])
+                sigma = float(self.spin_despike_sigma.value())
+                neigh = int(self.spin_despike_neighborhood.value())
+
+                stack = np.array([
+                    despike_outliers(f, k_sigma=sigma, neigh=neigh)[0]
+                    for f in stack
+                ])
             elif op == "smooth":
-                stack = np.array([smooth_filter(f, **params) for f in stack])
+                method = self.combo_smooth.currentText()
+                sigma = self.spin_smooth_sigma.value()
+                size = self.spin_smooth_size.value()
+                order = self.spin_smooth_order.value()
+
+                stack = np.array([
+                    smooth_filter(f, method, sigma=sigma, size=size, polyorder=order)
+                    for f in stack
+                ])
+            elif op == "histogram":
+                low = params["low"]
+                high = params["high"]
+                stack = np.array([
+                    np.clip(f, np.percentile(f, low), np.percentile(f, high))
+                    for f in stack
+                ])
+
+            elif op == "polynomial":
+                order = params.get("order", 2)
+                stack = np.array([polynomial_flatten(f, order=order) for f in stack])
+            elif op == "zmax":
+                # Apply current grayscale Z max to all frames
+                try:
+                    zmax = float(self.z_grayscale_max_input.text())
+                except ValueError:
+                    self.status_label.setText("Invalid Z max value.")
+                    continue
+
+                stack = np.array([
+                    np.clip(f, np.nanmin(f), zmax)
+                    for f in stack
+                ])
+            elif op == "plane_current":
+                order = self.spin_plane_order.value()
+                iters = self.spin_plane_iterations.value()
+
+                stack = np.array([
+                    plane_fit_subtract(f, order=order, robust=True, iters=iters)
+                    for f in stack
+                ])
+                
+            elif op == "detect_objects":
+                # Launch your MaskEditorDialog to obtain masks
+                dlg = MaskEditorDialog(
+                    stack=self.current_stack,
+                    px_x_nm=self.meta.get("pixel_size_nm"),
+                    px_y_nm=self.meta.get("pixel_size_nm"),
+                    z_amp_nm=self.meta.get("z_display_max_nm"),
+                    parent=self
+                )
+                def _store_masks(m):
+                    self.detected_masks = m
+
+                dlg.mask_applied.connect(_store_masks)
+                dlg.exec()
+
+                if hasattr(self, "detected_masks"):
+                    self.status_label.setText("Object masks detected.")
+                else:
+                    self.status_label.setText("Object detection cancelled.")
+            elif op == "fft_clean":
+                if not hasattr(self, "detected_masks"):
+                    self.status_label.setText("No object mask available. Run 'Detect objects' first.")
+                    continue
+
+                new_stack = []
+                for f, frame in enumerate(stack):
+                    mask = self.detected_masks[f]
+                    cleaned = fft_clean(frame, mask)
+                    new_stack.append(cleaned)
+
+                stack = np.array(new_stack)
+                self.status_label.setText("FFT artifact removal applied.")
 
         self.processed_stack = stack.astype(np.float32)
         self.update_preview()
         self._recompute_grayscale_max(self.processed_stack)
         self.status_label.setText("Template applied.")
+    
+    def _delete_template_operation(self):
+        row = self.template_table.currentRow()
+        if row < 0:
+            self.status_label.setText("No operation selected.")
+            return
+
+        del self.current_template[row]
+        self._refresh_template_table()
+        self.status_label.setText("Operation removed.")
+
+    def _apply_current_template(self):
+        if not self.current_template:
+            self.status_label.setText("No template defined.")
+            return
+
+        self._apply_template(self.current_template)
+    
+    def _apply_advanced_flatten(self):
+        if not hasattr(self, "detected_masks"):
+            self.status_label.setText("No object mask available. Run detection first.")
+            return
+        new_stack = []
+        for f, frame in enumerate(self.current_stack):
+            mask = self.detected_masks[f]
+            flattened = advanced_flatten(frame, mask)
+            new_stack.append(flattened)
+
+        self.processed_stack = np.array(new_stack, dtype=np.float32)
+        self.update_preview()
+        self.status_label.setText("Advanced flatten applied.")
+    def _apply_fft_clean(self):
+        if not hasattr(self, "detected_masks"):
+            self.status_label.setText("No object mask available. Run detection first.")
+            return
+
+        new_stack = []
+        for f, frame in enumerate(self.current_stack):
+            mask = self.detected_masks[f]
+            cleaned = fft_clean(frame, mask)
+            new_stack.append(cleaned)
+
+        self.processed_stack = np.array(new_stack, dtype=np.float32)
+        self.update_preview()
+        self.status_label.setText("FFT artifact removal applied.")
+
+
     def _on_template_clicked(self, item):
         name = item.text()
         template = self.meta["processing_templates"].get(name)
         if template:
             self._apply_template(template)
+    def _save_current_template(self):
+        if not self.current_template:
+            self.status_label.setText("No template to save.")
+            return
+
+        path = QFileDialog.getSaveFileName(
+            self, "Save template", "template.json", "JSON Files (*.json)"
+        )[0]
+
+        if not path:
+            return
+
+        with open(path, "w") as fh:
+            json.dump(self.current_template, fh, indent=2)
+
+        self.status_label.setText(f"Template saved to {path}")
+    def _load_template(self):
+        # Ask user for a JSON template file
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Load processing template",
+            "",
+            "Template files (*.json);;All files (*)"
+        )
+        if not path:
+            return
+
+        # Load JSON
+        try:
+            with open(path, "r") as fh:
+                template = json.load(fh)
+        except Exception as e:
+            QMessageBox.warning(self, "MoviTrack", f"Could not load template:\n{e}")
+            return
+
+        # Validate template format
+        if not isinstance(template, list):
+            QMessageBox.warning(self, "MoviTrack", "Invalid template format.")
+            return
+
+        # Add template to internal dictionary
+        name = os.path.basename(path)
+        self.meta["processing_templates"][name] = template
+
+        # Add to template list
+        self.list_templates.addItem(name)
+
+        # Populate Template Builder UI
+        self.current_template = template
+        self._refresh_template_table()
+
+        self.status_label.setText(f"Template '{name}' loaded.")
+
 
     # -------------------------
     # Helpers

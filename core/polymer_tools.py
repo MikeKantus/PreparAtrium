@@ -156,3 +156,37 @@ def cross_section(image, p0, p1, n_samples=None):
         fwhm = float(dist[idx[-1]] - dist[idx[0]])
     return dist, vals, fwhm, peak - base
 
+def persistence_length(centerline_px, px_x, px_y):
+    """Compute persistence length from a centerline in pixel coordinates."""
+    pts = np.asarray(centerline_px, float)
+    diffs = np.diff(pts, axis=0)
+
+    # Tangent angles
+    angles = np.arctan2(diffs[:, 0] * px_y, diffs[:, 1] * px_x)
+
+    # Correlation distances (in nm or px depending on px_x/px_y)
+    step_nm = np.hypot(diffs[:, 0] * px_y, diffs[:, 1] * px_x)
+    s_values = np.cumsum(step_nm)
+    max_s = len(angles) // 2
+
+    if max_s < 5:
+        return np.nan  # Not enough points
+
+    C = []
+    s = []
+    for k in range(1, max_s):
+        corr = np.cos(angles[:-k] - angles[k:])
+        C.append(np.mean(corr))
+        s.append(np.mean(s_values[k:] - s_values[:-k]))
+
+    C = np.asarray(C)
+    s = np.asarray(s)
+
+    def exp_decay(x, Lp):
+        return np.exp(-x / Lp)
+
+    try:
+        popt, _ = curve_fit(exp_decay, s, C, p0=[50])
+        return float(popt[0])
+    except Exception:
+        return np.nan
