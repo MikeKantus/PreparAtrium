@@ -19,6 +19,14 @@ from PySide6.QtWidgets import (
     QTableWidget, QHeaderView, QAbstractItemView
 )
 from scipy.interpolate import Rbf
+from scipy.ndimage import (
+            gaussian_filter,
+            median_filter,
+            binary_opening,
+            binary_closing,
+            binary_dilation,
+            binary_erosion
+        )
 from scipy.interpolate import UnivariateSpline
 from PySide6.QtGui import QPixmap, QImage, QIcon, QFont
 from AFMReader.asd import load_asd
@@ -31,7 +39,7 @@ from core.afm_filters import (
     smooth_filter, despike_outliers, line_level, median_filter, plane_fit_subtract, smooth_filter,
 )
 from core.video_annotations import annotate_frame
-from gui.movitrack_mask_editor import MaskEditorDialog
+
 from playnano.processing.filters import (
     remove_plane,
     row_median_align,
@@ -335,8 +343,8 @@ class AFMLoaderWidget(QWidget):
         layout_advF.setSpacing(4)
 
         # --- Object detection ---
-        self.btn_detect_objects = QPushButton("Detect objects (MaskEditor)")
-        self.btn_detect_objects.clicked.connect(self._run_mask_editor)
+        self.btn_detect_objects = QPushButton("Detect objects")
+        self.btn_detect_objects.clicked.connect(self._compute_mask_direct)
 
         # --- Detection sliders ---
         self.slider_detect_threshold = QSlider(Qt.Horizontal)
@@ -614,10 +622,10 @@ class AFMLoaderWidget(QWidget):
             "Smooth filter": ("smooth", {
                 "method": "Gaussian smooth",
                 "sigma": 1.0,
-                "size": 3,
+                "size": 3, 
                 "polyorder": 2
             }),
-            "FFT clean": ("fft_clean", {}),
+            "FFT clean": ("fft_cle+n", {}),
         }
         self.template_operations.update({
             "Set grayscale Z max": ("zmax", {}),
@@ -2160,7 +2168,54 @@ class AFMLoaderWidget(QWidget):
         )
         self.list_history.addItem(self.meta["processing_history"][-1])
         self.status_label.setText("Advanced AFM filters applied.")
-    def advanced_flatten(frame, mask):
+    def _show_mask_preview(self, mask):
+        import numpy as np
+
+        # Imagen real del visor
+        frame = np.asarray(self.current_stack[self.current_frame], dtype=np.float32)
+
+        # Normalizar
+        frame_norm = (frame - np.min(frame)) / (np.max(frame) - np.min(frame) + 1e-9)
+
+        # Overlay 2D (compatible con anotaciones)
+        overlay = frame_norm.copy()
+        overlay[mask] = 1.0   # blanco para objetos detectados
+
+        # Mostrar como stack temporal
+        self.processed_stack = np.array([overlay], dtype=np.float32)
+
+        # Usar visor normal
+        self.update_preview()
+
+    def _compute_mask_direct(self):
+        # Imagen real del visor
+        img = np.asarray(self.current_stack[self.current_frame], dtype=np.float32)
+
+        mask = self.compute_mask_from_params(
+            img,
+            threshold=self.slider_detect_threshold.value(),
+            smoothing=self.slider_detect_smoothing.value()
+        )
+
+        self.detected_masks = mask
+
+        self._show_mask_preview(mask)
+
+
+    def compute_mask_from_params(self, img, threshold, smoothing):
+        img = np.asarray(img, dtype=float)
+
+        # 1. Threshold
+        mask = img > threshold
+
+        # 2. Gaussian smoothing
+        if smoothing > 0:
+            sm = gaussian_filter(mask.astype(float), smoothing)
+            mask = sm > 0.5
+
+        return mask.astype(bool)
+    
+    def advanced_flatten(self, frame, mask):
         # 1. Inpaint surface without objects
         surface = frame.copy()
         surface[mask] = np.nan
@@ -2189,8 +2244,34 @@ class AFMLoaderWidget(QWidget):
         flattened[mask] = frame[mask]
 
         return flattened.astype(np.float32)
+    def _apply_advanced_flatten(self):
+                img = self.current_stack[self.current_frame]
+        
+                if self.detected_masks is None:
+                    QMessageBox.warning(self, "MoviTrack", "No mask detected. Press 'Detect objects' first.")
+                    return
+        
+                flattened = self.advanced_flatten(img, self.detected_masks)
+                # Mostrar el resultado como stack temporal
+                self.processed_stack = np.array([flattened], dtype=np.float32)
+                # Usar tu visor normal
+                self.update_preview()
+    def _apply_fft_clean(self):
+            if not hasattr(self, "detected_masks"):
+                self.status_label.setText("No object mask available. Run detection first.")
+                return
 
-    def fft_clean(frame, mask):
+            new_stack = []
+            for f, frame in enumerate(self.current_stack):
+                mask = self.detected_masks[f]
+                cleaned = self.fft_clean(frame, mask)
+                new_stack.append(cleaned)
+
+            self.processed_stack = np.array(new_stack, dtype=np.float32)
+            self.update_preview()
+            self.status_label.setText("FFT artifact removal applied.")
+    
+    def fft_clean(self, frame, mask):
         # Ignore objects in FFT
         clean_input = frame.copy()
         clean_input[mask] = np.nanmedian(clean_input)
@@ -2269,26 +2350,6 @@ class AFMLoaderWidget(QWidget):
             self.meta["z_display_max_nm"] = val
             self.update_preview()
     
-    def _run_mask_editor(self):
-        dlg = MaskEditorDialog(
-            stack=self.current_stack,
-            px_x_nm=self.meta.get("pixel_size_nm"),
-            px_y_nm=self.meta.get("pixel_size_nm"),
-            z_amp_nm=self.meta.get("z_display_max_nm"),
-            parent=self
-        )
-
-        def _store_masks(m):
-            self.detected_masks = m
-
-        dlg.mask_applied.connect(_store_masks)
-        dlg.exec()
-
-        if hasattr(self, "detected_masks"):
-            self.status_label.setText("Object masks detected.")
-        else:
-            self.status_label.setText("Object detection cancelled.")
-
     # -------------------------
     # Overlay and preview helpers
     # -------------------------
@@ -2569,24 +2630,19 @@ class AFMLoaderWidget(QWidget):
                 ])
                 
             elif op == "detect_objects":
-                # Launch your MaskEditorDialog to obtain masks
-                dlg = MaskEditorDialog(
-                    stack=self.current_stack,
-                    px_x_nm=self.meta.get("pixel_size_nm"),
-                    px_y_nm=self.meta.get("pixel_size_nm"),
-                    z_amp_nm=self.meta.get("z_display_max_nm"),
-                    parent=self
-                )
-                def _store_masks(m):
-                    self.detected_masks = m
+                # Auto-detect objects using threshold + smoothing
+                masks = []
+                for frame in stack:
+                    mask = self.compute_mask_from_params(
+                        frame,
+                        threshold=self.slider_detect_threshold.value(),
+                        smoothing=self.slider_detect_smoothing.value()
+                    )
+                    masks.append(mask)
 
-                dlg.mask_applied.connect(_store_masks)
-                dlg.exec()
+                self.detected_masks = np.array(masks)
+                self.status_label.setText("Object masks detected automatically.")
 
-                if hasattr(self, "detected_masks"):
-                    self.status_label.setText("Object masks detected.")
-                else:
-                    self.status_label.setText("Object detection cancelled.")
             elif op == "fft_clean":
                 if not hasattr(self, "detected_masks"):
                     self.status_label.setText("No object mask available. Run 'Detect objects' first.")
@@ -2622,36 +2678,6 @@ class AFMLoaderWidget(QWidget):
             return
 
         self._apply_template(self.current_template)
-    
-    def _apply_advanced_flatten(self):
-        if not hasattr(self, "detected_masks"):
-            self.status_label.setText("No object mask available. Run detection first.")
-            return
-        new_stack = []
-        for f, frame in enumerate(self.current_stack):
-            mask = self.detected_masks[f]
-            flattened = advanced_flatten(frame, mask)
-            new_stack.append(flattened)
-
-        self.processed_stack = np.array(new_stack, dtype=np.float32)
-        self.update_preview()
-        self.status_label.setText("Advanced flatten applied.")
-    def _apply_fft_clean(self):
-        if not hasattr(self, "detected_masks"):
-            self.status_label.setText("No object mask available. Run detection first.")
-            return
-
-        new_stack = []
-        for f, frame in enumerate(self.current_stack):
-            mask = self.detected_masks[f]
-            cleaned = fft_clean(frame, mask)
-            new_stack.append(cleaned)
-
-        self.processed_stack = np.array(new_stack, dtype=np.float32)
-        self.update_preview()
-        self.status_label.setText("FFT artifact removal applied.")
-
-
     def _on_template_clicked(self, item):
         name = item.text()
         template = self.meta["processing_templates"].get(name)
@@ -2709,8 +2735,7 @@ class AFMLoaderWidget(QWidget):
         self._refresh_template_table()
 
         self.status_label.setText(f"Template '{name}' loaded.")
-
-
+    
     # -------------------------
     # Helpers
     # -------------------------
