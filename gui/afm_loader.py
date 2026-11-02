@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QToolButton, QSplitter, QGroupBox, QLineEdit, QDoubleSpinBox, QListView, 
     QTableWidget, QHeaderView, QAbstractItemView
 )
+import warnings
 from scipy.interpolate import Rbf, RBFInterpolator
 from scipy.ndimage import (
             gaussian_filter,
@@ -240,8 +241,11 @@ class AFMLoaderWidget(QWidget):
         level_grid = QGridLayout()
         level_grid.addWidget(QLabel("Leveling"), 0, 0)
         level_grid.addWidget(self.combo_level, 0, 1)
-        level_grid.addWidget(QLabel("Flatten"), 1, 0)
-        level_grid.addWidget(self.combo_flatten, 1, 1)
+        level_grid.addWidget(QLabel("Flatten"), 0, 2)
+        level_grid.addWidget(self.combo_flatten, 0, 3)
+        level_grid.addWidget(self.btn_apply, 0, 4)
+        level_grid.setColumnStretch(1, 1)
+        level_grid.setColumnStretch(3, 1)
 
         # ============================================================
         #  ADVANCED LEVELING (GROUP 1)
@@ -395,6 +399,7 @@ class AFMLoaderWidget(QWidget):
         self.combo_detect_background.setCurrentText("Plane")
         self.combo_detect_polarity = QComboBox()
         self.combo_detect_polarity.addItems(["Bright objects", "Dark objects"])
+        self.combo_detect_polarity.setCurrentIndex(1)
 
         # Threshold offset in % of the data range; smoothing sigma in px
         self.slider_detect_threshold = QSlider(Qt.Horizontal)
@@ -408,14 +413,16 @@ class AFMLoaderWidget(QWidget):
         detect_layout = QGridLayout()
         detect_layout.addWidget(QLabel("Method"), 0, 0)
         detect_layout.addWidget(self.combo_detect_method, 0, 1)
-        detect_layout.addWidget(QLabel("Background"), 1, 0)
-        detect_layout.addWidget(self.combo_detect_background, 1, 1)
-        detect_layout.addWidget(QLabel("Objects"), 2, 0)
-        detect_layout.addWidget(self.combo_detect_polarity, 2, 1)
-        detect_layout.addWidget(QLabel("Threshold offset (%)"), 3, 0)
-        detect_layout.addWidget(self.slider_detect_threshold, 3, 1)
-        detect_layout.addWidget(QLabel("Smoothing (px)"), 4, 0)
-        detect_layout.addWidget(self.slider_detect_smoothing, 4, 1)
+        detect_layout.addWidget(QLabel("Background"), 0, 2)
+        detect_layout.addWidget(self.combo_detect_background, 0, 3)
+        detect_layout.addWidget(QLabel("Objects"), 1, 0)
+        detect_layout.addWidget(self.combo_detect_polarity, 1, 1, 1, 3)
+        detect_layout.addWidget(QLabel("Threshold offset (%)"), 2, 0)
+        detect_layout.addWidget(self.slider_detect_threshold, 2, 1, 1, 3)
+        detect_layout.addWidget(QLabel("Smoothing (px)"), 3, 0)
+        detect_layout.addWidget(self.slider_detect_smoothing, 3, 1, 1, 3)
+        detect_layout.setColumnStretch(1, 1)
+        detect_layout.setColumnStretch(3, 1)
         for w in (self.combo_detect_method, self.combo_detect_background, self.combo_detect_polarity):
             w.currentIndexChanged.connect(self._refresh_mask_overlay)
         for w in (self.slider_detect_threshold, self.slider_detect_smoothing):
@@ -675,7 +682,6 @@ class AFMLoaderWidget(QWidget):
 
         filters_col = QVBoxLayout()
         filters_col.addLayout(level_grid)
-        filters_col.addWidget(self.btn_apply)
         filters_col.addWidget(self.group_advanced_level)
         filters_col.addWidget(self.group_advanced_smooth)
         filters_col.addWidget(self.group_advanced_flat)
@@ -2384,26 +2390,28 @@ class AFMLoaderWidget(QWidget):
 
 
     def advanced_flatten(self, frame, mask):
-        # 1. Inpaint surface where objects are located
-        surface = frame.copy()
+        # 1. Objects are ignored (NaN) when estimating the X and Y background profiles
+        surface = frame.astype(np.float64).copy()
         surface[mask] = np.nan
 
-        # Interpolate only the masked pixels with a local thin-plate RBF.
-        # Valid pixels keep their original values (the old global Rbf was exact there
-        # too), so this is equivalent but avoids the dense N^2 x N^2 solve.
-        valid = ~np.isnan(surface)
-        masked = ~valid
-        if masked.any() and valid.sum() > 3:
-            y, x = np.indices(surface.shape)
-            rbf = RBFInterpolator(
-                np.column_stack([x[valid], y[valid]]).astype(float), surface[valid],
-                kernel="thin_plate_spline", neighbors=min(64, int(valid.sum())),
-            )
-            surface[masked] = rbf(np.column_stack([x[masked], y[masked]]).astype(float))
+        # 2. Horizontal and vertical profiles from background pixels only
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            profile_x = np.nanmedian(surface, axis=1)
+            profile_y = np.nanmedian(surface, axis=0)
 
-        # 2. Horizontal and vertical profiles
-        profile_x = np.nanmedian(surface, axis=1)
-        profile_y = np.nanmedian(surface, axis=0)
+        # Rows/columns fully covered by objects: interpolate from their neighbours
+        def _fill(p):
+            bad = ~np.isfinite(p)
+            if bad.all():
+                return np.zeros_like(p)
+            if bad.any():
+                idx = np.arange(len(p))
+                p = p.copy()
+                p[bad] = np.interp(idx[bad], idx[~bad], p[~bad])
+            return p
+
+        profile_x, profile_y = _fill(profile_x), _fill(profile_y)
 
         # 3. Fit splines
         sx = UnivariateSpline(np.arange(len(profile_x)), profile_x, s=len(profile_x)*0.1)
