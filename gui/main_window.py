@@ -32,14 +32,14 @@ class MainWindow(QMainWindow):
         self.overlay_layout = overlay_layout
 
         # ============================================================
-        #                   SPLITTER PRINCIPAL (3 cámaras)
+        #                   Main splitter (3 panels)
         # ============================================================
 
         self.splitter_main = QSplitter(Qt.Horizontal)
         self.splitter_main.setHandleWidth(4)
 
         # ============================================================
-        #                   PANEL IZQUIERDO — Cámara de Archivos
+        #                   Left panel — File browser
         # ============================================================
 
         self.left_panel = QFrame()
@@ -47,11 +47,12 @@ class MainWindow(QMainWindow):
         left_layout = QVBoxLayout(self.left_panel)
 
         self.loader = AFMLoaderWidget(main_window=self)
-        self.loader.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.loader.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         left_layout.addWidget(self.loader)
 
         # ============================================================
-        #                   PANEL CENTRAL — Cámara del Vídeo
+        #                   Central panel — Video area
+        # ============================================================
         # ============================================================
 
         self.center_panel = QFrame()
@@ -82,7 +83,7 @@ class MainWindow(QMainWindow):
         center_layout.addLayout(controls, stretch=1)
 
         # ============================================================
-        #                   PANEL DERECHO — Cámara de Herramientas
+        #                   Right panel — Tools panel
         # ============================================================
 
         self.right_panel = QFrame()
@@ -103,7 +104,7 @@ class MainWindow(QMainWindow):
         right_layout.addStretch()
 
         # ============================================================
-        #                   AÑADIR PANELES AL SPLITTER
+        #                   ADD PANELS TO SPLITTER
         # ============================================================
 
         self.splitter_main.addWidget(self.left_panel)
@@ -115,7 +116,7 @@ class MainWindow(QMainWindow):
         self.splitter_main.setSizes([1400, 0, 0])
 
         # ============================================================
-        #                   CONTENEDOR PRINCIPAL
+        #                   MAIN CONTAINER
         # ============================================================
 
         container = QWidget()
@@ -126,7 +127,7 @@ class MainWindow(QMainWindow):
         
         self.setCentralWidget(container)
         # ============================================================
-        #                   FONDO DEL TEMPLO
+        #                   BACKGROUND OF THE WINDOW
         # ============================================================
         import os
         bg_path = os.path.join(os.path.dirname(__file__), "assets", "Preparatrium_bg.png")
@@ -144,7 +145,7 @@ class MainWindow(QMainWindow):
 
 
         # ============================================================
-        #                   CAPA DE OPACIDAD DEL FONDO
+        #                   BACKGROUND OPACITY LAYER
         # ============================================================
 
         opacity_layer = QWidget(self)
@@ -152,14 +153,14 @@ class MainWindow(QMainWindow):
         opacity_layer.lower()
 
         # ============================================================
-        #                   OCULTAR PANELES AL INICIO
+        #                   HIDE PANELS AT START
         # ============================================================
 
         self.center_panel.hide()
         self.right_panel.hide()
         
         # ============================================================
-        #                   VARIABLES PARA DRIFT Y KYMO
+        #                   VARIABLES FOR DRIFT AND KYMO
         # ============================================================
 
         self.afm_stack = None
@@ -168,7 +169,7 @@ class MainWindow(QMainWindow):
         self.drift_widget = None
         self.kymo_panel = None
         # ============================================================
-        #                   White color
+        #                   WHITE COLOR
         # ============================================================
 
 
@@ -182,7 +183,7 @@ class MainWindow(QMainWindow):
 
 
     # ============================================================
-    #                   MÉTODOS DEL MAINWINDOW
+    #                   MAINWINDOW METHODS
     # ============================================================
 
     def load_afm(self, stack, meta):
@@ -203,7 +204,7 @@ class MainWindow(QMainWindow):
 
 
     # ============================================================
-    #                   ANIMACIÓN PANEL DERECHO
+    #                   RIGHT PANEL ANIMATION
     # ============================================================
 
     def animate_right_panel(self):
@@ -232,7 +233,7 @@ class MainWindow(QMainWindow):
 
     
     # ============================================================
-    #                   PANEL DE DRIFT (DESPLEGABLE)
+    #                   DRIFT PANEL (DROPDOWN)
     # ============================================================
     def resizeEvent(self, event):
         if hasattr(self, "_freeze_ratio") and self._freeze_ratio:
@@ -260,11 +261,11 @@ class MainWindow(QMainWindow):
             self.video_label.setText("Load and send an AFM stack first")
             return
 
-        # Parar el vídeo si existe
+        # Stop the video if it exists
         if hasattr(self, "video_timer"):
             self.video_timer.stop()
 
-        # Crear el widget de drift si no existe, o actualizar si ya existía
+        # Create the drift widget if it doesn't exist, or update if it already existed
         if self.drift_widget is None:
             self.drift_widget = DriftWindow(self.afm_stack, self.afm_meta)
             # Lo añadimos al right_panel layout
@@ -272,13 +273,14 @@ class MainWindow(QMainWindow):
         else:
             self.drift_widget.reset_and_load_stack(self.afm_stack, self.afm_meta)
 
-        # --- 1) Ocultar/colapsar el panel izquierdo (loader) y poner botón de retorno ---
+        # --- 1) Hide/collapse the left panel (loader) and add return button ---
         if not hasattr(self, "_loader_hidden") or not self._loader_hidden:
-            # ocultar loader
+            # hide loader
             self.loader.hide()
 
-            # crear botón vertical
-            self._return_btn_vertical = VerticalButton("Return")
+            # create vertical button
+            self._return_btn_vertical = VerticalButton("\u23ce")
+            self._return_btn_vertical.setToolTip("Return to AFM Loader")
             self._return_btn_vertical.clicked = self.close_drift_panel
 
             # Keep the loader in the layout so its geometry is restored when
@@ -291,21 +293,21 @@ class MainWindow(QMainWindow):
             self._loader_hidden = True
 
 
-        # --- 2) Reemplazar el panel central por un botón (ocultar preview) ---
-        # Ocultar controles de vídeo y mostrar botón de retorno grande en centro
-        self.center_panel.hide()  # ocultamos el panel central completo
-        # --- 3) Mostrar drift widget y ajustar tamaños para que ocupe mucho espacio ---
+        # --- 2) Replace the central panel with a button (hide preview) ---
+        # Hide video controls and show large return button in the center
+        self.center_panel.hide()  # hide the entire central panel
+        # --- 3) Show drift widget and adjust sizes so it occupies most space ---
         self.right_panel.setMaximumWidth(max(1, self.width()))
         self.right_panel.show()
         self.drift_widget.show()
 
-        # Calcular tamaños en píxeles según el ancho actual de la ventana
+        # Calculate sizes in pixels according to the current window width
         total_w = max(1, self.width())
         left_w = max(1, int(total_w * 0.05))   # 5%
         center_w = 0                           # colapsado
         right_w = max(1, total_w - left_w - center_w)  # 95%
 
-        # Animación del panel derecho: ajustar maximumWidth al ancho calculado
+        # Right panel animation: adjust maximumWidth to the calculated width
         anim_right = QPropertyAnimation(self.right_panel, b"maximumWidth")
         anim_right.setDuration(700)
         anim_right.setStartValue(self.right_panel.maximumWidth() or 1500)
@@ -313,7 +315,7 @@ class MainWindow(QMainWindow):
         anim_right.setEasingCurve(QEasingCurve.OutCubic)
         anim_right.start()
 
-        # Animación del panel central (lo colapsamos)
+        # Central panel animation (collapse it)
         anim_center = QPropertyAnimation(self.center_panel, b"maximumWidth")
         anim_center.setDuration(700)
         anim_center.setStartValue(self.center_panel.maximumWidth() or 10)
@@ -321,8 +323,8 @@ class MainWindow(QMainWindow):
         anim_center.setEasingCurve(QEasingCurve.OutCubic)
         anim_center.start()
 
-        # Ajuste final del splitter: left 5%, center 0, right 95%
-        # Qt espera valores en píxeles; pasamos la lista calculada.
+        # Final adjustment of the splitter: left 5%, center 0, right 95%
+        # Qt expects values in pixels; we pass the calculated list.
         total_w = max(1, self.width())
         left_w = max(int(total_w * 0.05), 140)   # 5% pero al menos 140 px para contener botones
         center_w = 0
@@ -336,19 +338,19 @@ class MainWindow(QMainWindow):
 
 
 
-        # Ocultar botones del panel derecho originales (si los hay)
+        # Hide original right panel buttons (if any)
         for i in range(self.right_panel.layout().count()):
             widget = self.right_panel.layout().itemAt(i).widget()
             if isinstance(widget, QPushButton) and widget is not self.drift_widget:
                 widget.hide()
 
-        # Asegurarse de ocultar controles de vídeo
+        # Ensure video controls are hidden
         for b in (self.btn_prev, self.btn_play, self.btn_pause, self.btn_next):
             b.hide()
 
 
     def close_drift_panel(self):
-        # Ocultar widget de drift
+        # Hide drift widget
         if self.drift_widget is not None:
             self.drift_widget.hide()
 
@@ -376,9 +378,9 @@ class MainWindow(QMainWindow):
         self._freeze_ratio = False
 
 
-        # Restaurar loader (panel izquierdo)
+        # Restore loader (left panel)
         if hasattr(self, "_loader_hidden") and self._loader_hidden:
-            # quitar botones de retorno añadidos
+            # remove added return buttons
             try:
                 self.left_panel.layout().removeWidget(self._return_btn_vertical)
                 self._return_btn_vertical.deleteLater()
@@ -392,17 +394,17 @@ class MainWindow(QMainWindow):
             self.left_panel.layout().activate()
             self._loader_hidden = False
 
-        # Restaurar controles del vídeo
+        # Restore video controls
         for b in (self.btn_prev, self.btn_play, self.btn_pause, self.btn_next):
             b.show()
 
-        # Restaurar botones del panel derecho
+        # Restore right panel buttons
         for i in range(self.right_panel.layout().count()):
             widget = self.right_panel.layout().itemAt(i).widget()
             if isinstance(widget, QPushButton):
                 widget.show()
 
-        # Reanudar vídeo si existía timer
+        # Resume video if timer existed
         if hasattr(self, "video_timer"):
             self.video_timer.start()
 

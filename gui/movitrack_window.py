@@ -1,3 +1,4 @@
+# MoviTrack
 """MoviTrack tools (residence heatmap and motion vector field) for PreparAtrium.
 
 Works on an already drift-corrected stack, so no alignment is done here.
@@ -17,6 +18,8 @@ from PySide6.QtWidgets import (
 )
 
 from gui.styles.app_theme import section_title
+from core.session_name import get_session_name, default_filename, save_dialog
+from core.video_annotations import COLOR_PALETTES
 
 VECTOR_STEP = 20
 GRID_PRESETS = {"32 x 32": (32, 32), "64 x 64": (64, 64)}
@@ -30,13 +33,22 @@ def _new_figure():
     return fig, fig.add_subplot(111)
 
 
-def _to_uint8(stack):
+def _to_uint8(stack, lo=None, hi=None):
     arr = np.asarray(stack)
-    if arr.dtype == np.uint8:
-        return arr
-    arr = arr.astype(np.float32)
-    lo, hi = np.nanmin(arr), np.nanmax(arr)
-    return ((arr - lo) / ((hi - lo) or 1.0) * 255.0).astype(np.uint8)
+    if lo is None or hi is None or not (np.isfinite(lo) and np.isfinite(hi) and hi > lo):
+        if arr.dtype == np.uint8:
+            return arr
+        lo, hi = np.nanmin(arr), np.nanmax(arr)
+    arr = np.nan_to_num(arr.astype(np.float32), nan=lo)
+    return (np.clip((arr - lo) / ((hi - lo) or 1.0), 0, 1) * 255.0).astype(np.uint8)
+
+
+def _meta_z_range(meta):
+    """Z display range (nm) chosen in AFM Loader, or (None, None)."""
+    try:
+        return float(meta.get("z_display_min_nm")), float(meta.get("z_display_max_nm"))
+    except (TypeError, ValueError, AttributeError):
+        return None, None
 
 
 def sample_mask_otsu(frame):
@@ -116,9 +128,9 @@ class MoviTrackWindow(QWidget):
         self.setWindowTitle("PreparAtrium – MoviTrack")
         self.resize(1500, 800)
 
-        self.stack = _to_uint8(stack)
-        self.raw_stack = np.asarray(stack, dtype=np.float32)
         self.meta = dict(meta) if meta else {}
+        self.stack = _to_uint8(stack, *_meta_z_range(self.meta))
+        self.raw_stack = np.asarray(stack, dtype=np.float32)
         self.custom_mask = None
         self._static_cache = None
         self.roi = None
@@ -134,6 +146,9 @@ class MoviTrackWindow(QWidget):
         self.btn_vectors_masked = QPushButton("Vector field (masked)")
         self.btn_export_heatmap = QPushButton("Export heatmap (PNG)")
         self.btn_export_vectors = QPushButton("Export vector field (CSV)")
+        self.btn_export_vector_image = QPushButton("Export vector field (PNG)")
+        self.btn_export_vector_image.setEnabled(False)
+
         self.btn_export_heatmap.setEnabled(False)
         self.btn_export_vectors.setEnabled(False)
 
@@ -141,12 +156,14 @@ class MoviTrackWindow(QWidget):
         self.display.setAlignment(Qt.AlignCenter)
         self.display.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         self.display.setMinimumSize(400, 400)
+        self.display.setMaximumSize(400, 400)
         self.status_label = QLabel()
 
         controls = QGridLayout()
         for i, b in enumerate((self.btn_heatmap, self.btn_heatmap_masked,
-                               self.btn_vectors, self.btn_vectors_masked,
-                               self.btn_export_heatmap, self.btn_export_vectors)):
+                            self.btn_vectors, self.btn_vectors_masked,
+                            self.btn_export_heatmap, self.btn_export_vectors,
+                            self.btn_export_vector_image)):
             controls.addWidget(b, i // 2, i % 2)
 
         self.btn_edit_mask = QPushButton("Edit mask / profiles...")
@@ -219,6 +236,8 @@ class MoviTrackWindow(QWidget):
         self.check_roi.toggled.connect(self.btn_roi.setEnabled)
         self.check_roi.toggled.connect(self._update_roi_label)
         self.btn_roi.clicked.connect(self.select_roi)
+        self.btn_export_vector_image.clicked.connect(self.export_vector_image)
+
         calib = _pixel_size_nm(self.meta, self.stack.shape[1:])
         if calib:
             self.status_label.setText(f"Calibration: {calib[0]:.3f} x {calib[1]:.3f} nm/px")
@@ -242,8 +261,8 @@ class MoviTrackWindow(QWidget):
         if self.custom_mask is None:
             self.status_label.setText("Create the per-frame masks first (Edit mask / profiles)")
             return
-        path = QFileDialog.getSaveFileName(
-            self, "Save masked video", "masked_video.npz", "Masked video (*.npz)")[0]
+        path = save_dialog(
+            self, "movitrack_masked_video", "Save masked video", default_filename("masked_video.npz", "_masked_video.npz"), "Masked video (*.npz)")[0]
         if not path:
             return
         if not path.lower().endswith(".npz"):
@@ -278,8 +297,8 @@ class MoviTrackWindow(QWidget):
             self.status_label.setText(f"Not a valid masked video: {exc}")
             return
         self.raw_stack = np.asarray(frames, dtype=np.float32)
-        self.stack = _to_uint8(self.raw_stack)
         self.meta = meta
+        self.stack = _to_uint8(self.raw_stack, *_meta_z_range(meta))
         self._static_cache = None
         self.roi = None
         self.residence_last = None
@@ -307,6 +326,7 @@ class MoviTrackWindow(QWidget):
             lab.setAlignment(Qt.AlignCenter)
             lab.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
             lab.setMinimumSize(240, 180)
+            lab.setMaximumSize(240, 180)
             return lab
 
         self.video_label = video_label()
@@ -315,6 +335,9 @@ class MoviTrackWindow(QWidget):
         self.btn_play = QPushButton("Play")
         self.btn_play.setCheckable(True)
         self.video_frame_label = QLabel("Frame 0")
+        self.combo_palette = QComboBox()
+        self.combo_palette.addItems(list(COLOR_PALETTES))
+        self.combo_palette.currentTextChanged.connect(lambda _t: self._show_video_frame(self.video_slider.value()))
         self._video_timer = QTimer(self)
         self.video_slider.valueChanged.connect(self._show_video_frame)
         self.btn_play.toggled.connect(self._toggle_video)
@@ -324,6 +347,8 @@ class MoviTrackWindow(QWidget):
         controls.addWidget(self.btn_play)
         controls.addWidget(self.video_slider, 1)
         controls.addWidget(self.video_frame_label)
+        controls.addWidget(QLabel("Palette"))
+        controls.addWidget(self.combo_palette)
         video_col = QVBoxLayout()
         video_col.addWidget(section_title("Video"))
         video_col.addWidget(self.video_label, 1)
@@ -371,11 +396,20 @@ class MoviTrackWindow(QWidget):
     def _show_video_frame(self, f):
         f = max(0, min(int(f), len(self.stack) - 1))
         original = self.stack[f]
-        masked = np.where(self._mask_for(f) > 0, original, 0).astype(np.uint8)
+        keep = self._mask_for(f) > 0
+        masked = np.where(keep, original, 0).astype(np.uint8)
+        cv_palette = COLOR_PALETTES.get(self.combo_palette.currentText())
         for label, gray in ((self.video_label, original), (self.masked_label, masked)):
             g = np.ascontiguousarray(gray)
             h, w = g.shape
-            qimg = QImage(g.data, w, h, w, QImage.Format_Grayscale8).copy()
+            if cv_palette is None:
+                qimg = QImage(g.data, w, h, w, QImage.Format_Grayscale8).copy()
+            else:
+                rgb = cv2.cvtColor(cv2.applyColorMap(g, cv_palette), cv2.COLOR_BGR2RGB)
+                if label is self.masked_label:
+                    rgb[~keep] = 0
+                rgb = np.ascontiguousarray(rgb)
+                qimg = QImage(rgb.data, w, h, rgb.strides[0], QImage.Format_RGB888).copy()
             label.setPixmap(QPixmap.fromImage(qimg).scaled(
                 label.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
         self.video_frame_label.setText(f"Frame {f} / {len(self.stack) - 1}")
@@ -484,7 +518,15 @@ class MoviTrackWindow(QWidget):
     def export_heatmap(self):
         if self.residence_last is None:
             return
-        path = QFileDialog.getSaveFileName(self, "Save heatmap", "", "PNG Files (*.png)")[0]
+        default_name = self._default_name_from_source(".png")
+        path = save_dialog(
+                self,
+                "movitrack_heatmap",
+                "Save heatmap",
+                default_name,
+                "PNG Files (*.png)"
+            )[0]
+
         if not path:
             return
         fig = self._heatmap_figure(self.residence_last, False)
@@ -535,8 +577,8 @@ class MoviTrackWindow(QWidget):
             mag_nm = np.full_like(mag_px, np.nan)
         self.vector_data = np.column_stack((xs, ys, dx, dy, mag_px, mag_nm, angle))
         self.vector_filename = "masked_vector_field.csv" if masked else "vector_field.csv"
+        self.btn_export_vector_image.setEnabled(True)
         self.btn_export_vectors.setEnabled(True)
-
         pano = np.mean(self.stack, axis=0).astype(np.uint8)
         if masked:
             region = (self.custom_mask.any(axis=0) if self.custom_mask is not None
@@ -554,11 +596,29 @@ class MoviTrackWindow(QWidget):
         unit = f"max |v| = {np.nanmax(mag_nm):.2f} nm" if calib else f"max |v| = {mag_px.max():.2f} px"
         self.status_label.setText(f"Vector field computed ({unit})")
 
+    def _default_name_from_source(self, suffix):
+        """Generate default filename based on the original source filename."""
+        name = get_session_name()
+        if name:
+            return default_filename("", suffix)
+        name = self.meta.get("source_filename")
+        if name:
+            base = os.path.splitext(name)[0]
+            return f"{base}{suffix}"
+        return f"output{suffix}"
+
     def export_vectors(self):
         if self.vector_data is None:
             return
-        path = QFileDialog.getSaveFileName(
-            self, "Save vector field", self.vector_filename, "CSV Files (*.csv)")[0]
+        default_name = self._default_name_from_source(".csv")
+        path = save_dialog(
+            self,
+            "movitrack_vector_csv",
+            "Save vector field",
+            default_name,
+            "CSV Files (*.csv)"
+        )[0]
+
         if not path:
             return
         if not path.lower().endswith(".csv"):
@@ -571,3 +631,30 @@ class MoviTrackWindow(QWidget):
             self.status_label.setText(f"Could not save vector output: {exc}")
             return
         self.status_label.setText("Vector field saved as CSV")
+    
+    def export_vector_image(self):
+        if self._last_fig_pixmap is None:
+            self.status_label.setText("No vector field image to export")
+            return
+
+        default_name = self._default_name_from_source("_vector_field.png")
+        path = save_dialog(
+            self,
+            "movitrack_vector_image",
+            "Save vector field image",
+            default_name,
+            "PNG Files (*.png)"
+        )[0]
+
+        if not path:
+            return
+
+        if not path.lower().endswith(".png"):
+            path += ".png"
+
+        try:
+            self._last_fig_pixmap.save(path, "PNG")
+            self.status_label.setText("Vector field image exported")
+        except Exception as exc:
+            self.status_label.setText(f"Could not save vector field image: {exc}")
+

@@ -23,6 +23,7 @@ from scipy.ndimage import shift as nd_shift
 
 from core.ui_utils import frame_to_qimage_safe
 from core.video_annotations import annotate_frame
+from core.session_name import get_session_name, default_filename, save_dialog
 from gui.styles.app_theme import section_title
 from core.drift_tools import (
     sample_mask_otsu,
@@ -460,6 +461,17 @@ class DriftWindow(QWidget):
         self.label_processed.clear()
         self.label_processed.setText("Processed stack not available")
         self.status_label.setText(f"Video reset & loaded from AFMLoader: {len(self.frames)} frames")
+    
+    def _default_name_from_source(self, suffix):
+        """Generate default filename based on the original source filename."""
+        name = get_session_name()
+        if name:
+            return default_filename("", suffix)
+        name = self.meta.get("source_filename")
+        if name:
+            base = os.path.splitext(name)[0]
+            return f"{base}{suffix}"
+        return f"output{suffix}"
 
     def open_kymo_panel(self):
         if self.current_stack is None:
@@ -588,7 +600,7 @@ class DriftWindow(QWidget):
         display = np.asarray(stack[idx]).copy()
         if mask_stack is not None and idx < len(mask_stack):
             display[np.asarray(mask_stack[idx]) == 0] = 255
-        annotated = self._annotate_frame(display, idx)
+        annotated = self._annotate_frame(display, idx, (max(1, label.width()), max(1, label.height())))
         rgb = np.ascontiguousarray(cv2.cvtColor(annotated, cv2.COLOR_BGR2RGB))
         qimg = QImage(rgb.data, rgb.shape[1], rgb.shape[0], rgb.strides[0], QImage.Format_RGB888).copy()
         pix = QPixmap.fromImage(qimg)
@@ -596,7 +608,7 @@ class DriftWindow(QWidget):
                          Qt.KeepAspectRatio, Qt.SmoothTransformation)
         label.setPixmap(pix)
 
-    def _annotate_frame(self, frame, index):
+    def _annotate_frame(self, frame, index, target_size=None):
         return annotate_frame(
             frame, index, self.meta,
             show_timestamp=self.checkbox_overlay.isChecked(),
@@ -606,6 +618,7 @@ class DriftWindow(QWidget):
             show_scale_bar=self.checkbox_scale_bar.isChecked(),
             scale_bar_color=self.combo_scale_bar_color.currentText(),
             color_palette=self.combo_color_palette.currentText(),
+            target_size=target_size,
         )
 
     def _refresh_annotation_previews(self, *_):
@@ -649,7 +662,7 @@ class DriftWindow(QWidget):
         if accepted_masks is not None and len(accepted_masks) == len(accepted_stack):
             try:
                 accepted_stack, accepted_masks = crop_to_used_area(
-                    accepted_stack, accepted_masks
+                    accepted_stack, accepted_masks, margin=0
                 )
             except (ValueError, IndexError):
                 # Keep the full preview if no valid coverage region exists.
@@ -767,17 +780,13 @@ class DriftWindow(QWidget):
             W_pad=W_pad
         )
 
-        # 5. Auto‑crop (MoviTrack pattern)
+        # 5. Auto-crop to the area valid in every frame
         valid_masks = ecc_masks_raw
-        mask_union = np.max(valid_masks, axis=0)
-        ys, xs = np.where(mask_union > 0)
-
-        if len(ys) > 0 and len(xs) > 0:
-            ymin, ymax = ys.min(), ys.max()
-            xmin, xmax = xs.min(), xs.max()
-
-            ecc_frames = ecc_frames[:, ymin:ymax+1, xmin:xmax+1]
-            valid_masks = valid_masks[:, ymin:ymax+1, xmin:xmax+1]
+        try:
+            ecc_frames, valid_masks = crop_to_used_area(ecc_frames, valid_masks)
+        except ValueError:
+            self.status_label.setText("ECC produced no valid frame coverage")
+            return
 
         # 6. Save results
         self.initial_ecc_frame = ecc_frames
@@ -922,36 +931,6 @@ class DriftWindow(QWidget):
         self.label_drift.setPixmap(
             pix.scaled(target_w, target_h, Qt.KeepAspectRatio, Qt.SmoothTransformation)
         )
-
-
-    # ============================================================
-    #                   OPTICAL FLOW
-    # ============================================================
-
-
-    # def align_optical_flow(self):
-    #     if self.initial_ecc_frame is None:
-    #         self.status_label.setText("Run ECC first")
-    #         return
-
-    #     self.status_label.setText("Aligning drift (Optical Flow)...")
-    #     self.progress.setValue(0)
-
-    #     from core.drift_pipeline import DriftPipeline
-    #     pipeline = DriftPipeline(self.initial_ecc_frame)
-
-    #     aligned, masks, drifts, conf = pipeline.run_tm_global(self.initial_ecc_frame)
-
-    #     self.drift_frames = aligned
-    #     self.drift_masks = masks
-    #     self.drift_drifts = drifts
-
-    #     self.slider_drift.setMaximum(len(self.drift_frames) - 1)
-    #     self.update_optical_flow_frame(0)
-
-    #     self.status_label.setText("Optical Flow drift completed")
-    #     self.progress.setValue(100)
-
 
     def finish_optical_flow(self, aligned, masks, drifts):
         """
@@ -1150,30 +1129,29 @@ class DriftWindow(QWidget):
         self.status_label.setText("Aligning fine ECC...")
         self.progress.setValue(0)
 
-        # Fine ECC must consume the stack produced by Template Matching.
-        # Its masks are already in the same canvas and coordinate system.
+        # Fine ECC must consume the stack produced by Template Matching, whose
+        # masks share its canvas. Accept the TM preview or run Fine ECC on it directly.
         frames = self.current_stack
-        masks = self.tm_masks if self.tm_masks is not None else None
-        if (masks is None or len(masks) != len(frames) or
+        masks = self.tm_masks
+        tm_frames = getattr(self, "tm_frames", None)
+        if (self.processed_stack is not None and tm_frames is not None
+                and self.processed_stack.shape == np.shape(tm_frames)):
+            frames = self.processed_stack
+        elif (masks is None or len(masks) != len(frames) or
                 getattr(masks[0], 'shape', None) != frames[0].shape):
-            masks = np.ones_like(frames, dtype=np.uint8)
+            self.status_label.setText(
+                "Fine ECC needs the Template Matching result: run it and keep/accept the preview")
+            return
 
         ecc_frames, ecc_masks_raw, ecc_transforms = ecc_align_final(
             frames, masks
         )
 
-        mask_ecc = ecc_masks_raw
-
-        mask_union = np.max(mask_ecc, axis=0)
-        ys, xs = np.where(mask_union > 0)
-
-        if len(ys) > 0 and len(xs) > 0:
-            ymin, ymax = ys.min(), ys.max()
-            xmin, xmax = xs.min(), xs.max()
-
-            ecc_frames = ecc_frames[:, ymin:ymax+1, xmin:xmax+1]
-            mask_ecc   = mask_ecc[:, ymin:ymax+1, xmin:xmax+1]
-
+        try:
+            ecc_frames, mask_ecc = crop_to_used_area(ecc_frames, ecc_masks_raw)
+        except ValueError:
+            self.status_label.setText("Fine ECC produced no valid frame coverage")
+            return
         self.ecc_frames = ecc_frames
         self.ecc_masks  = mask_ecc
         self._set_processed_stack(ecc_frames, mask_ecc)
@@ -1271,10 +1249,33 @@ class DriftWindow(QWidget):
             self.status_label.setText("No current stack to save")
             return
 
-        # Ask user for output path
-        path = QFileDialog.getSaveFileName(
-            self, "Save aligned video", "", "AVI Files (*.avi)"
-        )[0]
+        last_dir = self.meta.get("last_save_video_dir", "")
+        
+        # === Default filename based on first frame ===
+        default_name = "video"
+
+        # Si hay metadatos de frames, usamos el timestamp del primero
+        fm = self.meta.get("frame_metadata")
+        if isinstance(fm, list) and len(fm) > 0:
+            ts = fm[0].get("timestamp")
+            if ts is not None:
+                # Limpieza del timestamp para usarlo como nombre de archivo
+                safe_ts = str(ts).replace(":", "-").replace(" ", "_")
+                default_name = f"{safe_ts}"
+
+        default_name = "video"
+        if get_session_name():
+            default_name = default_filename("video", "")
+        default_path = os.path.join(last_dir, default_name + ".avi")
+
+        # Diálogo con nombre por defecto
+        path, _ = save_dialog(
+            self,
+            "drift_save_video",
+            "Save video",
+            default_path,
+            "AVI Files (*.avi);;MP4 Files (*.mp4)"
+        )
         if not path:
             return
 
@@ -1315,7 +1316,7 @@ class DriftWindow(QWidget):
             frames_uint8 = np.zeros(frames.shape, dtype=np.uint8)
 
         # --- Determine final frame size using annotated frame ---
-        sample_frame = self._annotate_frame(frames_uint8[0], 0)
+        sample_frame = self._annotate_frame(frames_uint8[0], 0, (1024, 1024))
         height, width = sample_frame.shape[:2]
 
         # --- Use XVID for maximum compatibility ---
@@ -1343,7 +1344,7 @@ class DriftWindow(QWidget):
         # --- Write frames ---
         try:
             for index, frame in enumerate(frames_uint8):
-                rgb_frame = self._annotate_frame(frame, index)
+                rgb_frame = self._annotate_frame(frame, index, (1024, 1024))
 
                 # Ensure RGB (3 channels)
                 if rgb_frame.ndim == 2:

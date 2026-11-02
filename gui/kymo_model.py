@@ -103,8 +103,8 @@ def _order_centerline_points(coords_yx):
 
 class KymoModel:
     """
-    Modelo científico para el panel de kymogramas.
-    No contiene GUI. Solo datos, metadatos y operaciones científicas.
+    Scientific model for the kymogram panel.
+    Contains no GUI. Only data, metadata, and scientific operations.
     """
 
     def __init__(self, stack, meta):
@@ -112,40 +112,40 @@ class KymoModel:
         Parameters
         ----------
         stack : np.ndarray
-            Vídeo final ECC (frames, height, width)
+            Final ECC video (frames, height, width)
         meta : dict
-            Metadatos extendidos (pixel_size_nm, real_fps, drift, ecc_transforms…)
+            Extended metadata (pixel_size_nm, real_fps, drift, ecc_transforms…)
         """
         self.stack = np.asarray(stack)
         self.meta = dict(meta) if meta is not None else {}
         # Nombre base del vídeo (si existe en metadatos)
         self.source_name = self.meta.get("source_name", "Exp")
 
-        # --- líneas manuales dibujadas por el usuario ---
+        # --- manual lines drawn by the user ---
         self.manual_lines = []
 
-        # --- polímeros detectados automáticamente (Size-o-Matic) ---
-        # Cada polímero es un dict con:
+        # --- automatically detected polymers (Size-o-Matic) ---
+        # Each polymer is a dict with:
         #   { "label", "mask", "centerline", "length", "mean_width" }
         self.polymers = []
 
-        # --- centerlines (manuales o automáticos) ---
+        # --- centerlines (manual or automatic) ---
         self.centerlines = []
-        # --- lista de kymogramas generados ---
+        # --- List of generated kymograms ---
         self.kymos = []
 
-        # --- cachés ---
+        # --- caches ---
         self._kymo_cache = {}
         self._panorama_cache = None
 
     # ============================================================
-    #                   METADATOS FÍSICOS
+    #                   PHYSICAL METADATA
     # ============================================================
 
     @property
     def pixel_size_nm(self):
         """
-        Devuelve el tamaño de pixel en nm/pixel.
+        Returns the pixel size in nm/pixel.
         """
         return (
             self.meta.get("pixel_size_nm")
@@ -157,7 +157,7 @@ class KymoModel:
     @property
     def real_fps(self):
         """
-        Devuelve la frecuencia de adquisición (frames/s).
+        Returns the acquisition rate (frames/s).
         """
         return (
             self.meta.get("real_fps")
@@ -168,7 +168,7 @@ class KymoModel:
     @property
     def time_per_frame(self):
         """
-        Devuelve el tiempo entre frames en segundos.
+        Returns the time between frames in seconds.
         """
         fr = self.real_fps
         return 1.0 / fr if fr else None
@@ -176,7 +176,7 @@ class KymoModel:
     @property
     def total_time_s(self):
         """
-        Devuelve la duración total del vídeo en segundos.
+        Returns the total video duration in seconds.
         """
         return self.meta.get("total_time_s")
 
@@ -189,13 +189,13 @@ class KymoModel:
         return self.stack.shape
 
     # ============================================================
-    #                   LÍNEAS MANUALES
+    #                   MANUAL LINES
     # ============================================================
 
     def add_manual_line(self, pts):
         """
-        Añade una línea manual dibujada por el usuario.
-        pts : lista de (x, y) en coordenadas de imagen.
+        pts : list of (x, y) in image coordinates.
+        # pts : list of (x, y) in image coordinates.
         """
         self.manual_lines.append(list(pts))
         self.centerlines.append(list(pts))
@@ -207,13 +207,13 @@ class KymoModel:
                 del self.centerlines[idx]
 
     # ============================================================
-    #                   POLÍMEROS DETECTADOS (Size-o-Matic)
+    #                   DETECTED POLYMERS (Size-o-Matic)
     # ============================================================
 
     def add_polymer(self, polymer_dict):
         """
-        Añade un polímero detectado automáticamente.
-        polymer_dict debe contener:
+        Adds an automatically detected polymer.
+        polymer_dict must contain:
             { "label", "mask", "centerline", "length", "mean_width" }
         """
         self.polymers.append(polymer_dict)
@@ -234,12 +234,12 @@ class KymoModel:
         frame_idx = max(0, min(self.n_frames - 1, frame_idx))
         raw_img = self.stack[frame_idx].astype(np.float32)
 
-        # Normalizar
+        # Normalize
         img = raw_img - np.nanmin(raw_img)
         if np.nanmax(img) > 0:
             img = img / np.nanmax(img)
 
-        # 1. Filtro Gaussiano para suavizar ruido
+        # 1. Gaussian filter to smooth noise
         if sigma > 0:
             if _HAS_SKIMAGE:
                 filtered_img = filters.gaussian(img, sigma=sigma)
@@ -248,7 +248,7 @@ class KymoModel:
         else:
             filtered_img = img
 
-        # 2. Umbralización (Thresholding)
+        # 2. Thresholding
         if threshold_method == "Percentil":
             perc = max(10.0, min(99.0, 90.0 / max(0.1, sensitivity)))
             th = np.percentile(filtered_img[~np.isnan(filtered_img)], perc)
@@ -264,7 +264,7 @@ class KymoModel:
 
         mask = filtered_img >= th
 
-        # 3. Limpieza morfológica
+        # 3. Morphological cleaning
         min_obj_size = max(1, int(min_size_px // 4))
         mask = morphology.remove_small_objects(mask, min_size=min_obj_size)
         mask = morphology.binary_closing(mask, morphology.disk(3))
@@ -438,25 +438,25 @@ class KymoModel:
         return canvas
 
     # ============================================================
-    #                   UTILIDADES
+    #                   UTILITIES
     # ============================================================
 
     def get_frame(self, idx):
         """
-        Devuelve el frame idx de forma segura.
+        Returns the frame idx safely.
         """
         idx = max(0, min(idx, len(self.stack) - 1))
         return self.stack[idx]
 
     def get_centerlines(self):
         """
-        Devuelve todas las centerlines (manuales + automáticas).
+        Returns all centerlines (manual + automatic).
         """
         return self.centerlines
 
     def clear_cache(self):
         """
-        Limpia el caché de kymogramas y panoramas.
+        Clears the cache of kymographs and panoramas.
         """
         self._kymo_cache = {}
         self._panorama_cache = None
@@ -466,22 +466,25 @@ class KymoModel:
             del self._pano_cnt
 
     # ============================================================
-    #                   KYMOGRAMAS GUARDADOS
+    #                   SAVED KYMOGRAPHS
     # ============================================================
 
     def add_kymograph_from_line(self, line, label=None, radius_px=0, method='mean', subpixel=False):
+        """
+        Adds a kymograph from a given line.
+        """
         result = self.generate_kymograph(line, radius_px=radius_px, method=method, subpixel=subpixel)
 
-        # Frame asociado al kymo (primer punto de la línea)
-        # Si la línea se dibuja en un frame concreto, el canvas ya sabe cuál es:
+        # Associated frame for the kymo (first point of the line)
+        # If the line is drawn on a specific frame, the canvas already knows which one:
         frame_idx = getattr(self, "current_frame", None)
         if frame_idx is None:
             frame_idx = 0
 
-        # Nombre base del experimento
+        # Base name of the experiment
         base = self.source_name
 
-        # Nombre del kymo
+        # Name of the kymo
         kymo_id = len(self.kymos) + 1
         label = label or f"{base}_frame{frame_idx:03d}_kymo_{kymo_id:03d}"
 
@@ -511,8 +514,9 @@ class KymoModel:
 
     def export_kymograph(self, idx, folder):
         import os, json, tifffile as tiff
+        from core.session_name import default_filename, get_session_name
         entry = self.kymos[idx]
-        base = os.path.join(folder, entry["label"])
+        base = os.path.join(folder, default_filename(entry["label"], "_" + entry["label"]) if get_session_name() else entry["label"])
 
         # TIFF
         tiff.imwrite(base + ".tif", entry["kymo"].astype(np.float32))

@@ -9,6 +9,9 @@ from PySide6.QtWidgets import (
     QLabel, QFileDialog, QTextEdit
 )
 from PySide6.QtGui import QPixmap, QImage
+from AFMReader.h5_jpk import load_h5jpk
+from AFMReader.general_loader import LoadFile
+
 
 
 # ------------------------------------------------------------
@@ -55,6 +58,7 @@ def read_metadata_jpk(path):
         return {}
 
     # 5) JPK → lógica completa original
+    # 5) JPK → lógica completa original + DEBUG para QI
     if path_lower.endswith(".jpk") or path_lower.endswith(".jpk-qi-image"):
         scan_fields = {
             "x_origin_nm": 32832,
@@ -127,17 +131,12 @@ def read_metadata_jpk(path):
                 cantilever = {}
                 feedback = {}
 
-                for page in tif.pages:
-                    tags = {tag.code: tag.value for tag in page.tags.values()}
-
-                    if not scan:
-                        scan = extract_scan(tags)
-
-                    for value in tags.values():
-                        if isinstance(value, str) and "cantilever-calibration-info" in value:
-                            c, f = extract_cantilever_and_feedback(value)
-                            cantilever.update(c)
-                            feedback.update(f)
+                    # Extract cantilever + feedback
+                for value in tags.values():
+                    if isinstance(value, str) and "cantilever-calibration-info" in value:
+                        c, f = extract_cantilever_and_feedback(value)
+                        cantilever.update(c)
+                        feedback.update(f)
 
                 meta.update(scan)
                 meta.update(cantilever)
@@ -147,10 +146,13 @@ def read_metadata_jpk(path):
                     meta["channel"] = meta["channel1"]
                 elif "channel" not in meta and "channel1" not in meta:
                     meta["channel"] = None
+
+                print("DEBUG META AFTER QI PROCESS:", meta)
                 return meta
 
         except Exception:
             return {}
+
 
     # 6) Otros formatos → sin metadatos
     return {}
@@ -207,41 +209,65 @@ class MinimalReader(QWidget):
         self.meta_view.setReadOnly(True)
         self.meta_view.setPlaceholderText("Metadata will appear here...")
         layout.addWidget(self.meta_view)
+    
 
     def open_file(self):
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Open file", "", "All Files (*.*)"
-        )
+        path, _ = QFileDialog.getOpenFileName(self, "Open file", "", "All Files (*.*)")
         if not path:
             return
 
-        self.label.setText(f"Trying to load:\n{path}")
+        lower = path.lower()
 
-        # --- Load image ---
-        arr = try_load_tiff(path)
-        if arr is None:
-            self.label.setText("❌ Could not load as TIFF.\nThis file is NOT a TIFF.")
-            self.img_label.clear()
-            self.meta_view.clear()
+        # --- CASE A: formatos AFM soportados por AFMReader ---
+        try:
+            loader = LoadFile(path, channel="height_trace")
+            image, px_nm = loader.load()
+
+            if isinstance(image, Exception):
+                raise ValueError("AFMReader could not load this file.")
+
+            print("\n=== DEBUG AFMReader ===")
+            print(f"Loaded via AFMReader: {path}")
+            print(f"DEBUG: image shape = {image.shape}")
+            print(f"DEBUG: pixel size (nm) = {px_nm}")
+
+            # Mostrar imagen
+            qimg = numpy_to_qimage(image if image.ndim == 2 else image[0])
+            self.img_label.setPixmap(QPixmap.fromImage(qimg))
+
+            # Mostrar metadatos
+            meta = {
+                "pixel_size_nm": px_nm,
+                "height_min_nm": float(np.nanmin(image)),
+                "height_max_nm": float(np.nanmax(image)),
+            }
+            self.meta_view.setText(json.dumps(meta, indent=2))
             return
 
-        self.label.setText(
-            f"✔ Loaded successfully!\nShape: {arr.shape}, dtype: {arr.dtype}"
-        )
+        except Exception:
+            pass  # No es un formato AFMReader → intentar TIFF
 
-        # Show image
+
+        # --- CASE B: TIFF (QI o cualquier otro TIFF) ---
+        print("\n=== DEBUG TIFF ===")
+        print(f"Loading TIFF: {path}")
+
+        arr = try_load_tiff(path)
+        if arr is None:
+            self.label.setText("❌ Could not load TIFF.")
+            return
+
         qimg = numpy_to_qimage(arr)
-        pix = QPixmap.fromImage(qimg)
-        self.img_label.setPixmap(pix)
+        self.img_label.setPixmap(QPixmap.fromImage(qimg))
 
-        # --- Load metadata using your full loader logic ---
         meta = read_metadata_jpk(path)
-
         if not meta:
-            self.meta_view.setText("No metadata found.")
+            self.meta_view.setText("Height is relative (a.u.)")
         else:
             self.meta_view.setText(json.dumps(meta, indent=2))
 
+        
+   
 if __name__ == "__main__":
     app = QApplication(sys.argv)
     w = MinimalReader()

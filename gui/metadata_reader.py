@@ -108,7 +108,7 @@ def read_metadata_jpk(path):
                         cantilever.update(c)
                         feedback.update(f)
 
-            # fusionar todo
+            # finalize metadata dictionary
             meta.update(scan)
             meta.update(cantilever)
             meta.update(feedback)

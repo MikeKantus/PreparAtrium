@@ -3,6 +3,7 @@
 import sys
 import time
 import numpy as np
+from core.session_name import save_dialog
 import cv2
 import matplotlib.pyplot as plt
 
@@ -706,8 +707,8 @@ class MainWindow(QWidget):
             self.status_label.setText("No ECC frames to save")
             return
 
-        path = QFileDialog.getSaveFileName(
-            self, "Save aligned video", "", "AVI Files (*.avi)"
+        path = save_dialog(
+            self, "drift_aligned_video", "Save aligned video", "", "AVI Files (*.avi)"
         )[0]
         if not path:
             return

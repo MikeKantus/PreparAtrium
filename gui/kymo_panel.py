@@ -2,6 +2,7 @@
 # Fixed-size Qt kymograph workspace backed by the MVC components.
 import threading
 import numpy as np
+from core.session_name import folder_dialog
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
@@ -240,7 +241,7 @@ class KymoPanel(QWidget):
     def export_all_kymos(self):
         if not self.model.kymos:
             return
-        folder = QFileDialog.getExistingDirectory(self, "Select folder")
+        folder = folder_dialog(self, "kymo_export", "Select folder")
         if folder:
             self.model.export_all_kymographs(folder)
 

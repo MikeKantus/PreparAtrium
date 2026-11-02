@@ -25,13 +25,14 @@ from PySide6.QtWidgets import (
 
 from core.polymer_tools import (
     cross_section, cut_mask_along_centerline, detect_polymers_from_skeleton,
-    draw_centerline_mask, join_mask_endpoints, measure_diameter, polyline_length, sample_along, persistence_length
+    draw_centerline_mask, join_mask_endpoints, measure_diameter, polyline_length, sample_along, persistence_length, persistence_stats, clean_centerline
 )
 from core.segmentation_tools import (
     BACKGROUNDS, DEFAULT_PARAMS, METHODS, apply_brightness_contrast, segment_frame,
     temporal_majority,
 )
 from gui.movitrack_msd_panel import MsdPanel
+from core.session_name import default_filename, save_dialog
 
 COLORS = ["#e41a1c", "#377eb8", "#4daf4a", "#984ea3", "#ff7f00", "#ffff33", "#a65628", "#f781bf"]
 MAX_UNDO = 8
@@ -66,10 +67,10 @@ class MaskEditorDialog(QDialog):
         self.px_mean = 0.5 * (self.px_x + self.px_y)
         self.xy_unit = "nm" if self.calibrated_xy else "px"
 
-        # Heights: min-max mapped to the Z range when known, otherwise arbitrary units.
-        lo, hi = float(np.nanmin(raw)), float(np.nanmax(raw))
-        if z_amp_nm and hi > lo:
-            self.height_stack = (raw - lo) / (hi - lo) * float(z_amp_nm)
+        # Heights: the AFM stack is already in nm, so keep it as is. Rescaling to the
+        # display Z max would distort heights whenever that limit is not the data maximum.
+        if z_amp_nm:
+            self.height_stack = raw
             self.z_unit = "nm"
         else:
             self.height_stack = raw
@@ -347,7 +348,6 @@ class MaskEditorDialog(QDialog):
         measured_col = QVBoxLayout()
         measured_col.addWidget(QLabel("Measured profiles"))
         measured_col.addWidget(btn_save_all)
-        measured_col.addWidget(btn_save_all)
         measured_col.addWidget(scroll_measured, 1)
 
         scroll_saved = QScrollArea()
@@ -386,7 +386,12 @@ class MaskEditorDialog(QDialog):
            f"H ({self.z_unit})",
            "Hmax",
            f"Lp ({self.xy_unit})",
+           f"Lp min ({self.xy_unit})",
+           f"Lp max ({self.xy_unit})",
+           "Circ",
+           "Tort",
            "px",
+           "Br",
            ""]
 
         t = QTableWidget(0, len(headers))
@@ -559,6 +564,8 @@ class MaskEditorDialog(QDialog):
         out = np.zeros_like(self.masks)
         for it in rows:
             m = draw_centerline_mask(self.shape, it["centerline"], width=0)
+            for b in it.get("branches", []):
+                m |= draw_centerline_mask(self.shape, b, width=0)
             width_px = np.nanmean(it["widths"]) / self.px_mean if np.any(np.isfinite(it["widths"])) else 4
             out[it["frame"]] |= ndi.binary_dilation(m, disk(max(1, int(round(width_px / 2)))))
         self.mask_applied.emit(out)
@@ -574,7 +581,9 @@ class MaskEditorDialog(QDialog):
         self.items = [it for it in self.items
                       if not (it["kind"] == "auto" and it["frame"] == self.frame)]
         for d in found:
-            self.items.append(self._new_polymer(d["centerline"], "auto"))
+            it = self._new_polymer(d["centerline"], "auto")
+            it["branches"] = [np.asarray(b, dtype=float) for b in d.get("branches", [])]
+            self.items.append(it)
         self._refresh_table()
         self._redraw()
         self.status_label.setText(f"{len(found)} polymers detected in frame {self.frame}")
@@ -606,7 +615,8 @@ class MaskEditorDialog(QDialog):
         step = np.diff(cl, axis=0)
         arc = np.concatenate([[0.0], np.cumsum(np.hypot(step[:, 0] * self.px_y, step[:, 1] * self.px_x))])
         widths = diam_px * self.px_mean
-        Lp = persistence_length(cl, self.px_x, self.px_y)
+        stats = persistence_stats(cl, self.px_x, self.px_y)
+        Lp = stats["Lp"]
 
         it.update(
             arc=arc,
@@ -617,6 +627,10 @@ class MaskEditorDialog(QDialog):
             height=float(np.nanmean(heights)),
             height_max=float(np.nanmax(heights)),
             persistence_length=Lp,
+            lp_min=stats["Lp_min"],
+            lp_max=stats["Lp_max"],
+            circularity=stats["circularity"],
+            tortuosity=stats["tortuosity"],
             n_pixels=len(cl)
         )
 
@@ -752,6 +766,8 @@ class MaskEditorDialog(QDialog):
             else:
                 cl = it["centerline"]
                 ax.plot(cl[:, 1], cl[:, 0], "-", color=color, lw=lw)
+                for b in it.get("branches", []):
+                    ax.plot(b[:, 1], b[:, 0], "-", color=color, lw=lw)
                 pos = cl[0]
             ax.text(pos[1], pos[0], str(i), color=color, fontsize=9, weight="bold")
         if self._pending:
@@ -774,8 +790,9 @@ class MaskEditorDialog(QDialog):
     def _fill_table(self, table, items):
         text, slot = table._button
         table.setRowCount(len(items))
+
         for r, it in enumerate(items):
-           vals = [
+            vals = [
                 str(r),
                 str(it["frame"]),
                 it["kind"],
@@ -784,15 +801,24 @@ class MaskEditorDialog(QDialog):
                 f"{it['height']:.2f}",
                 f"{it['height_max']:.2f}",
                 f"{it.get('persistence_length', float('nan')):.1f}",
+                f"{it.get('lp_min', float('nan')):.1f}",
+                f"{it.get('lp_max', float('nan')):.1f}",
+                f"{it.get('circularity', float('nan')):.3f}",
+                f"{it.get('tortuosity', float('nan')):.2f}",
                 str(it.get("n_pixels", "")),
+                str(len(it.get("branches", []))) if it["kind"] != "section" else "",
             ]
-            
-        for c, v in enumerate(vals):
-            table.setItem(r, c, QTableWidgetItem(v))
-        b = QPushButton(text)
-        b.clicked.connect(lambda _=False, r=r: slot(r))
-        table.setCellWidget(r, 7, b)
 
+            # Rellenar columnas de datos
+            for c, v in enumerate(vals):
+                table.setItem(r, c, QTableWidgetItem(v))
+
+            # Botón en la última columna SIEMPRE
+            last_col = table.columnCount() - 1
+            b = QPushButton(text)
+            b.clicked.connect(lambda _=False, r=r: slot(r))
+            table.setCellWidget(r, last_col, b)
+            
     def _refresh_table(self):
         self._shown_item = None
         self._fill_table(self.table, self.items)
@@ -880,7 +906,6 @@ class MaskEditorDialog(QDialog):
         if self._shown_item is None and ev.inaxes is not None and ev.xdata is not None:
             self.slider.setValue(int(np.clip(round(ev.xdata), 0, self.n_frames - 1)))
     def _save_all_items(self):
-        # Añadir todos los items que no estén ya guardados
         for it in self.items:
             if not any(s["uid"] == it["uid"] for s in self.saved):
                 self.saved.append(dict(it))
@@ -898,44 +923,57 @@ class MaskEditorDialog(QDialog):
         if not self.saved:
             QMessageBox.information(self, "MoviTrack", "No saved profiles to export (use >> to store them).")
             return
-        path = QFileDialog.getSaveFileName(self, "Save profile summary", "profiles.csv", "CSV Files (*.csv)")[0]
+        path = save_dialog(self, "movitrack_profiles", "Save profile summary", default_filename("profiles.csv", "_profiles.csv"), "CSV Files (*.csv)")[0]
         if not path:
             return
         if not path.lower().endswith(".csv"):
             path += ".csv"
         stem = os.path.splitext(path)[0]
-        with open(path, "w", newline="") as fh:
-            w = csv.writer(fh)
-            w.writerow(["id", "frame", "type",
+        points_path = stem + "_points.csv"
+
+        def num(v, nd=4):
+            return "" if v is None or not np.isfinite(v) else f"{float(v):.{nd}f}"
+
+        summary_hdr = ["id", "frame", "type",
                 f"length_{self.xy_unit}",
                 f"width_mean_{self.xy_unit}",
                 f"width_std_{self.xy_unit}",
                 f"height_mean_{self.z_unit}",
                 f"height_max_{self.z_unit}",
                 "n_pixels",
-                f"persistence_length_{self.xy_unit}"])
+                f"persistence_length_{self.xy_unit}",
+                f"persistence_length_min_{self.xy_unit}",
+                f"persistence_length_max_{self.xy_unit}",
+                "circularity", "tortuosity", "n_branches"]
+        points_hdr = ["id", "frame", "type", f"distance_{self.xy_unit}",
+                      f"height_{self.z_unit}", f"width_{self.xy_unit}"]
+        nan = float("nan")
 
-            for i, it in enumerate(self.saved):
-                std = float(np.nanstd(it["widths"])) if np.any(np.isfinite(it["widths"])) else ""
-                w.writerow([
-                    i, it["frame"], it["kind"],
-                    f"{it['length']:.4f}",
-                    f"{it['width']:.4f}",
-                    std if std == "" else f"{std:.4f}",
-                    f"{it['height']:.4f}",
-                    f"{it['height_max']:.4f}",
-                    it.get("n_pixels", ""),
-                    f"{it.get('persistence_length', float('nan')):.4f}"
-                ])
-        with open(stem + "_points.csv", "w", newline="") as fh:
-            w = csv.writer(fh)
-            w.writerow(["id", "frame", "type", f"distance_{self.xy_unit}", f"height_{self.z_unit}", f"width_{self.xy_unit}"])
-            for i, it in enumerate(self.saved):
-                widths = it["widths"] if it["kind"] != "section" else [""] * len(it["arc"])
-                for a, h, wd in zip(it["arc"], it["heights"], widths):
-                    w.writerow([i, it["frame"], it["kind"], f"{a:.4f}", f"{h:.4f}",
-                                wd if wd == "" or not np.isfinite(wd) else f"{wd:.4f}"])
-        self.status_label.setText(f"Saved {os.path.basename(path)} and {os.path.basename(stem)}_points.csv")
+        try:
+            with open(path, "w", newline="") as fs, open(points_path, "w", newline="") as fp:
+                ws, wp = csv.writer(fs), csv.writer(fp)
+                ws.writerow(summary_hdr)
+                wp.writerow(points_hdr)
+                for i, it in enumerate(self.saved):
+                    finite = np.any(np.isfinite(it["widths"]))
+                    ws.writerow([
+                        i, it["frame"], it["kind"],
+                        num(it["length"]), num(it["width"]),
+                        num(np.nanstd(it["widths"])) if finite else "",
+                        num(it["height"]), num(it["height_max"]),
+                        it.get("n_pixels", ""),
+                        num(it.get("persistence_length", nan)),
+                        num(it.get("lp_min", nan)), num(it.get("lp_max", nan)),
+                        num(it.get("circularity", nan)), num(it.get("tortuosity", nan)),
+                        len(it.get("branches", [])) if it["kind"] != "section" else "",
+                    ])
+                    widths = it["widths"] if it["kind"] != "section" else [None] * len(it["arc"])
+                    for a, h, wd in zip(it["arc"], it["heights"], widths):
+                        wp.writerow([i, it["frame"], it["kind"], num(a), num(h), num(wd)])
+        except OSError as exc:
+            QMessageBox.warning(self, "MoviTrack", f"Could not save {path}:\n{exc}")
+            return
+        self.status_label.setText(f"Saved {os.path.basename(path)} and {os.path.basename(points_path)}")
 
     def _change_units(self):
         mode = self.cb_units.currentText()

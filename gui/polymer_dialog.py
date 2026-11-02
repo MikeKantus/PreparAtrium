@@ -22,20 +22,20 @@ class PolymerDetectionDialog(QDialog):
         self.model = panel.model
         self.canvas = panel.canvas
 
-        # Copiar estado inicial de polímeros para restaurarlo si el usuario cancela
+        # Copy initial polymer state to restore if the user cancels
         self._initial_polymers = copy.deepcopy(self.model.polymers)
 
         self.setWindowTitle("Detección de Polímeros y Filtros")
         self.setMinimumWidth(400)
         self._build_ui()
 
-        # Generar vista previa inicial
+        # Generate initial preview
         self.run_preview()
 
     def _build_ui(self):
         layout = QVBoxLayout(self)
 
-        # Grupo de controles de filtro y binarización
+        # Filter and binarization controls group
         group = QGroupBox("Parámetros de Filtro y Segmentación")
         form = QFormLayout(group)
 
@@ -79,30 +79,30 @@ class PolymerDetectionDialog(QDialog):
 
         layout.addWidget(group)
 
-        # Opción de Vista Previa Automática
+        # Live Preview Option
         self.chk_live_preview = QCheckBox("Previsualizar en tiempo real en el video")
         self.chk_live_preview.setChecked(True)
         layout.addWidget(self.chk_live_preview)
 
-        # Etiqueta de Estado / Recuento
+        # Status / Count Label
         self.lbl_status = QLabel("Polímeros detectados: 0")
         self.lbl_status.setStyleSheet("font-weight: bold; color: #00bcd4; font-size: 13px;")
         layout.addWidget(self.lbl_status)
 
-        # Botón extra: Convertir polímeros a quimogramas
+        # Extra button: Convert polymers to kymographs
         self.btn_extract_kymos = QPushButton("Extraer quimogramas de polímeros detectados")
         self.btn_extract_kymos.setToolTip("Añade los polímeros detectados como líneas de quimograma a la lista.")
         self.btn_extract_kymos.clicked.connect(self._on_extract_kymos)
         layout.addWidget(self.btn_extract_kymos)
 
-        # Conectar cambios en controles para actualización en tiempo real
+        # Connect control changes for real-time update
         self.spin_sigma.valueChanged.connect(self._on_param_changed)
         self.combo_method.currentIndexChanged.connect(self._on_param_changed)
         self.spin_sensitivity.valueChanged.connect(self._on_param_changed)
         self.spin_min_size.valueChanged.connect(self._on_param_changed)
         self.spin_elongation.valueChanged.connect(self._on_param_changed)
 
-        # Botones OK / Cancel
+        # OK / Cancel Buttons
         btn_box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         btn_box.button(QDialogButtonBox.Ok).setText("Aplicar")
         btn_box.button(QDialogButtonBox.Cancel).setText("Cancelar")

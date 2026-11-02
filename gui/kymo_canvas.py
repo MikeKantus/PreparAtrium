@@ -26,24 +26,24 @@ class KymoCanvas(QWidget):
         self.panel = None
 
 
-        # Estado de visualización
+        # Visualization state
         self.current_frame = 0
         self.panorama_overlay = False
         self.zoom = 1.0
         self.pan_x = 0
         self.pan_y = 0
 
-        # Edición de líneas
-        self.active_line = []          # línea que el usuario está editando
+        # Line editing state
+        self.active_line = []          # line currently being edited by the user
         self.selected_kymo_line_index = None
-        self.selected_point = None     # índice del punto seleccionado
+        self.selected_point = None     # index of the selected point
         self.dragging = False
 
-        # Panning con botón derecho
+        # Right-button panning state
         self._right_drag = False
         self._last_mouse_pos = None
 
-        # Parámetros visuales
+        # Visual parameters
         self.line_width = 2
         self.manual_color = QColor(255, 0, 0)
         self.polymer_color = QColor(255, 255, 0)  # polymers: yellow
@@ -59,7 +59,7 @@ class KymoCanvas(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
 
-        # --- dibujar frame ---
+        # --- draw frame ---
         frame = self.model.get_frame(self.current_frame)
         qimg = frame_to_qimage_safe(frame)
         pix = QPixmap.fromImage(qimg)
@@ -71,7 +71,7 @@ class KymoCanvas(QWidget):
         image_y = self.pan_y + max(0, (self.height() - pix.height()) / 2)
         painter.drawPixmap(int(image_x), int(image_y), pix)
 
-        # --- dibujar panorama overlay si existe y está activado ---
+        # --- draw panorama overlay if it exists and is enabled ---
         if self.panorama_overlay:
             pano = self.model.build_panorama()
             try:
@@ -101,7 +101,7 @@ class KymoCanvas(QWidget):
             except Exception as e:
                 print("Error drawing panorama overlay:", e)
 
-        # --- dibujar polímeros detectados ---
+        # --- draw detected polymers ---
         for poly in self.model.polymers:
             # draw mask as semi-transparent overlay
             mask = poly.get('mask')
@@ -143,17 +143,17 @@ class KymoCanvas(QWidget):
                 painter.setPen(QPen(QColor(0, 229, 255)))
                 painter.drawText(int(tx) + 4, int(ty) - 4, str(label_text))
 
-        # --- dibujar líneas manuales ---
+        # --- draw manual lines ---
         for index, line in enumerate(self.model.manual_lines):
             color = QColor(0, 200, 0) if index == self.selected_kymo_line_index else self.manual_color
             self._draw_line(painter, line, color)
 
-        # --- dibujar línea activa ---
+        # --- draw active line ---
         if self.active_line:
             self._draw_line(painter, self.active_line, self.active_color)
 
     # ============================================================
-    #                   DIBUJO DE LÍNEAS
+    #                   DRAWING LINES
     # ============================================================
 
     def _draw_line(self, painter, pts, color):
@@ -175,12 +175,12 @@ class KymoCanvas(QWidget):
             painter.drawEllipse(QPointF(x, y), 3, 3)
 
     # ============================================================
-    #                   COORDENADAS
+    #                   COORDINATES
     # ============================================================
 
     def _to_canvas(self, pt):
         """
-        Convierte coordenadas de imagen → canvas (zoom + pan).
+        Convert image coordinates → canvas (zoom + pan).
         """
         frame = self.model.get_frame(self.current_frame)
         x = pt[0] * self.zoom + self.pan_x + max(0, (self.width() - frame.shape[1] * self.zoom) / 2)
@@ -189,7 +189,7 @@ class KymoCanvas(QWidget):
 
     def _from_canvas(self, x, y):
         """
-        Convierte coordenadas canvas → imagen.
+        Convert canvas coordinates → image.
         """
         frame = self.model.get_frame(self.current_frame)
         offset_x = self.pan_x + max(0, (self.width() - frame.shape[1] * self.zoom) / 2)
@@ -199,7 +199,7 @@ class KymoCanvas(QWidget):
         return ix, iy
 
     # ============================================================
-    #                   INTERACCIÓN DEL RATÓN
+    #                   MOUSE INTERACTION
     # ============================================================
 
     def mousePressEvent(self, event):
@@ -209,18 +209,18 @@ class KymoCanvas(QWidget):
             if not (0 <= img_x < frame.shape[1] and 0 <= img_y < frame.shape[0]):
                 return
 
-            # ¿estamos editando una línea activa?
+            # Are we editing an active line?
             if self.active_line:
                 idx = self._find_nearest_point(self.active_line, img_x, img_y)
                 if idx is not None:
                     self.selected_point = idx
                     self.dragging = True
                 else:
-                    # añadir punto nuevo
+                    # add new point
                     self.active_line.append([img_x, img_y])
                     self.update()
             else:
-                # empezar una nueva línea
+                # start a new line
                 self.active_line = [[img_x, img_y]]
                 self.update()
 

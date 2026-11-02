@@ -419,22 +419,57 @@ def align_with_auto_canvas(frames, drifts):
     return np.array(aligned), np.array(masks)
 
 
-def crop_to_used_area(aligned, masks):
-    """
-    Crop unused padding while preserving all pixels required by any frame.
-    """
-    combined = np.any(np.asarray(masks, dtype=bool), axis=0)
+def _largest_true_rectangle(valid):
+    """Return (y0, y1, x0, x1), end-exclusive, of the largest all-True rectangle."""
+    H, W = valid.shape
+    heights = np.zeros(W, dtype=int)
+    best = (0, 0, 0, 0, 0)  # area, y0, y1, x0, x1
+    for y in range(H):
+        heights = np.where(valid[y], heights + 1, 0)
+        stack = []
+        for x in range(W + 1):
+            cur = heights[x] if x < W else 0
+            start = x
+            while stack and stack[-1][1] >= cur:
+                s, h = stack.pop()
+                area = h * (x - s)
+                if area > best[0]:
+                    best = (area, y - h + 1, y + 1, s, x)
+                start = s
+            stack.append((start, cur))
+    return best[1:]
 
-    ys, xs = np.where(combined)
-    if len(ys) == 0:
+
+def crop_to_used_area(aligned, masks, margin=1):
+    """
+    Remove the padding introduced by alignment, keeping only the largest
+    rectangle that is valid in every frame (no black borders in any frame).
+    `margin` extra pixels are trimmed around invalid areas to drop edge pixels
+    blended by sub-pixel interpolation; use margin=0 to make re-cropping a no-op.
+    Falls back to the union of valid pixels if no common area exists.
+    """
+    aligned = np.asarray(aligned)
+    masks = np.asarray(masks)
+    valid_all = masks > 0
+    union = np.any(valid_all, axis=0)
+    if not union.any():
         raise ValueError("Masks do not contain any valid video pixels")
-    y_min, y_max = ys.min(), ys.max()
-    x_min, x_max = xs.min(), xs.max()
 
-    cropped_frames = aligned[:, y_min:y_max+1, x_min:x_max+1]
-    cropped_masks  = masks[:,  y_min:y_max+1, x_min:x_max+1]
+    common = np.all(valid_all, axis=0)
+    if margin > 0 and common.any():
+        k = 2 * margin + 1
+        common = cv2.erode(common.astype(np.uint8), np.ones((k, k), np.uint8)) > 0
 
-    return cropped_frames, cropped_masks
+    if common.any():
+        ys, xs = np.where(common)
+        y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
+        if not common[y0:y1, x0:x1].all():
+            y0, y1, x0, x1 = _largest_true_rectangle(common)
+    else:
+        ys, xs = np.where(union)
+        y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
+
+    return aligned[:, y0:y1, x0:x1], masks[:, y0:y1, x0:x1]
 # ============================================================
 #                   MASK PROPAGATION
 # ============================================================

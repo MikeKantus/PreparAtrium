@@ -3,7 +3,7 @@ import tkinter as tk
 from tkinter import filedialog
 
 # ============================================================
-# Selección de archivo
+# File Selection
 # ============================================================
 
 root = tk.Tk()
@@ -22,7 +22,7 @@ print(f"\nArchivo seleccionado: {path}\n")
 
 
 # ============================================================
-# SCAN
+# SCAN METADATA
 # ============================================================
 
 def extract_scan(tags):
@@ -54,7 +54,7 @@ def extract_scan(tags):
 
 
 # ============================================================
-# CANTILEVER + FEEDBACK
+# CANTILEVER AND FEEDBACK METADATA
 # ============================================================
 
 def extract_cantilever_and_feedback(text):
@@ -104,7 +104,7 @@ def extract_cantilever_and_feedback(text):
 
 
 # ============================================================
-# LECTURA DEL ARCHIVO
+# READ THE FILE
 # ============================================================
 
 scan = {}
@@ -128,7 +128,7 @@ with tifffile.TiffFile(path) as tif:
 
 
 # ============================================================
-# IMPRESIÓN FINAL
+# FINAL PRINT
 # ============================================================
 
 print("=== METADATOS SCAN ===")
