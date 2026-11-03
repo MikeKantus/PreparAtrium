@@ -116,7 +116,8 @@ def _find_branches(skeleton, main_path, min_length_px):
     return branches
 
 
-def detect_polymers_from_skeleton(mask, min_length_px=50, min_width_px=2, max_paths=10):
+def detect_polymers_from_skeleton(mask, min_length_px=50, min_width_px=2, max_paths=10,
+                                  allow_branching=True):
     """Longest skeleton path per connected object, plus its side branches.
 
     A side branch is kept only if it is at least min_length_px long, so a polymer
@@ -150,7 +151,8 @@ def detect_polymers_from_skeleton(mask, min_length_px=50, min_width_px=2, max_pa
         if len(path) < int(min_length_px) or mean_width < min_width_px:
             continue
 
-        branches = [clean_centerline(b) for b in _find_branches(skeleton, path, min_length_px)]
+        branches = ([clean_centerline(b) for b in _find_branches(skeleton, path, min_length_px)]
+                    if allow_branching else [])
         centerline = clean_centerline(centerline)
         poly_mask = draw_centerline_mask(mask.shape, centerline, width=2)
         for b in branches:

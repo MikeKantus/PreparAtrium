@@ -235,8 +235,10 @@ class MaskEditorDialog(QDialog):
         ]):
             pg.addWidget(QLabel(text), r, 0)
             pg.addWidget(w, r, 1)
-
-        # Interaction modes
+        self.check_branch = QCheckBox("Allow branching")
+        self.check_branch.setChecked(True)
+        self.check_branch.setToolTip("Detect side branches at least as long as 'Min length' and count them (Br column).\nOff: only the longest path is kept.")
+        pg.addWidget(self.check_branch, pg.rowCount(), 0, 1, 2)
         self.mode = "navigate"
         modes = QGroupBox("Mouse mode")
         mv = QVBoxLayout(modes)
@@ -577,7 +579,8 @@ class MaskEditorDialog(QDialog):
     def _detect(self):
         """Detect polymers in the mask of the displayed frame; replaces earlier auto results there."""
         found = detect_polymers_from_skeleton(
-            self.mask, min_length_px=self.sp_minlen.value(), min_width_px=self.sp_minw.value())
+            self.mask, min_length_px=self.sp_minlen.value(), min_width_px=self.sp_minw.value(),
+            allow_branching=self.check_branch.isChecked())
         self.items = [it for it in self.items
                       if not (it["kind"] == "auto" and it["frame"] == self.frame)]
         for d in found:
