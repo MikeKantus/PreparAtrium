@@ -107,6 +107,91 @@ def _zero_baseline_per_frame(frames):
         if finite.any():
             frame[finite] -= np.min(frame[finite])
     return normalized
+
+
+def _zero_asd_z_offset(frames, metadata):
+    """Remove one ASD stack-wide Z offset and record its actual height range."""
+    normalized = np.asarray(frames, dtype=np.float32).copy()
+    finite = np.isfinite(normalized)
+    if finite.any():
+        z_min = float(np.min(normalized[finite]))
+        z_max = float(np.max(normalized[finite]))
+        normalized[finite] -= z_min
+        height_range = z_max - z_min
+    else:
+        z_min = height_range = 0.0
+    metadata.update({
+        "_source_format": "asd",
+        "asd_z_offset_corrected": True,
+        "asd_z_offset_nm": z_min,
+        "z_scale_min_nm": 0.0,
+        "z_scale_max_nm": height_range,
+        "z_display_min_nm": 0.0,
+        "z_display_max_nm": height_range,
+        "z_max_height_nm": height_range,
+    })
+    return normalized, metadata
+
+
+def _find_asd_cache(path):
+    """Find an ASD sidecar JSON and its existing frame TIFFs without reading image data."""
+    base = os.path.splitext(path)[0]
+    json_path = base + ".json"
+    if not os.path.isfile(json_path):
+        return None
+    prefix = os.path.basename(base) + "_frame"
+    folder = os.path.dirname(path)
+    tif_paths = sorted(
+        (os.path.join(folder, name) for name in os.listdir(folder)
+         if name.startswith(prefix) and name.lower().endswith(".tif")),
+        key=_natural_path_key,
+    )
+    if not tif_paths:
+        return None
+    with open(json_path, "r", encoding="utf-8") as f:
+        metadata = dict(json.load(f))
+    metadata["_source_format"] = "asd"
+    return metadata, tif_paths
+
+
+def _read_asd_cache(path):
+    """Return cached ASD frames and metadata when a JSON and any matching TIFF exist."""
+    cache = _find_asd_cache(path)
+    if cache is None:
+        return None
+    metadata, tif_paths = cache
+    frames = [np.asarray(tifffile.imread(tif_path), dtype=np.float32) for tif_path in tif_paths]
+    stack = np.stack(frames, axis=0)
+    return stack, metadata, tif_paths
+
+
+def _load_and_cache_asd(path):
+    """Load an ASD file, remove its stack-wide Z offset, and refresh its TIFF cache."""
+    result = load_asd(path, channel="TP")
+    frames = result[0]
+    metadata = dict(result[2] or {})
+    frames, metadata = _zero_asd_z_offset(frames, metadata)
+    if "x_range_nm" not in metadata and "x_nm" in metadata:
+        metadata["x_range_nm"] = float(metadata["x_nm"])
+    if "y_range_nm" not in metadata and "y_nm" in metadata:
+        metadata["y_range_nm"] = float(metadata["y_nm"])
+    if "pixel_size_nm" not in metadata and "x_range_nm" in metadata and metadata.get("x_pixels"):
+        metadata["pixel_size_nm"] = metadata["x_range_nm"] / metadata["x_pixels"]
+    if "real_fps" not in metadata and metadata.get("frame_time"):
+        metadata["real_fps"] = 1000.0 / metadata["frame_time"]
+    metadata.setdefault("channel1", "TP")
+
+    base = os.path.splitext(path)[0]
+    with open(base + ".json", "w", encoding="utf-8") as f:
+        json.dump(metadata, f, indent=2)
+    if frames.ndim == 2:
+        frames = frames[np.newaxis, ...]
+    tif_paths = []
+    for i, frame in enumerate(frames):
+        tif_path = f"{base}_frame{i:04d}.tif"
+        tifffile.imwrite(tif_path, frame.astype(np.float32))
+        tif_paths.append(tif_path)
+    return tif_paths, metadata
     
 def normalize_meta_with_aliases(meta, aliases):
     normalized = {}
@@ -370,8 +455,10 @@ class AFMLoaderWidget(QWidget):
         lines_row.addWidget(self.btn_pick_lines)
         self.chk_lines_all_frames = QCheckBox("All frames")
         lines_row.addWidget(self.chk_lines_all_frames)
-        self.btn_apply_lines = QPushButton("Apply")
-        self.btn_apply_lines.clicked.connect(self._apply_remove_lines)
+        self.btn_apply_lines = QPushButton("Undo")
+        self.btn_apply_lines.setToolTip("Undo the last Remove lines (right-click on the preview to pick/remove)")
+        self.btn_apply_lines.clicked.connect(self._undo_remove_lines)
+        self._lines_undo = []
         lines_row.addWidget(self.btn_apply_lines)
         layout_SD.addLayout(lines_row)
 
@@ -889,87 +976,16 @@ class AFMLoaderWidget(QWidget):
 
             for fname in asd_files:
                 full = os.path.join(path, fname)
-                base = os.path.splitext(full)[0]
-                out_json = base + ".json"
-
-                # ------------------------------------------------------------
-                # 1) Read ONLY the ASD header to get num_frames
-                #    (without loading the frames → instant load)
-                # ------------------------------------------------------------
-                try:
-                    header_only = load_asd(full, channel="TP", read_frames=False)
-                    header_meta = header_only[2] if isinstance(header_only, (list, tuple)) else {}
-                    num_frames = header_meta.get("num_frames")
-                except Exception:
-                    num_frames = None
-
-                # ------------------------------------------------------------
-                # 2) Check if TIFFs and JSON already exist
-                # ------------------------------------------------------------
-                tiffs = sorted([
-                    os.path.join(path, f)
-                    for f in os.listdir(path)
-                    if f.startswith(os.path.basename(base) + "_frame") and f.lower().endswith(".tif")
-                ])
-
-                if os.path.exists(out_json) and num_frames is not None and len(tiffs) == num_frames:
-                    # Everything is already generated → use existing TIFFs
-                    generated_tiffs.extend(tiffs)
+                cached = _find_asd_cache(full)
+                if cached is not None:
+                    generated_tiffs.extend(cached[1])
                     continue
 
-                # ------------------------------------------------------------
-                # 3) Load COMPLETE ASD only if TIFFs are missing
-                # ------------------------------------------------------------
-                result = load_asd(full, channel="TP")
-                frames = result[0]
-                meta = dict(result[2])
-                
-                # X/Y range
-                if "x_range_nm" not in meta and "x_nm" in meta:
-                    meta["x_range_nm"] = float(meta["x_nm"])
-                if "y_range_nm" not in meta and "y_nm" in meta:
-                    meta["y_range_nm"] = float(meta["y_nm"])
-
-                # Pixel size
-                if "pixel_size_nm" not in meta:
-                    if "x_range_nm" in meta and "x_pixels" in meta:
-                        meta["pixel_size_nm"] = meta["x_range_nm"] / meta["x_pixels"]
-                #FPS
-                if "real_fps" not in meta and "frame_time" in meta:
-                    meta["real_fps"] = 1000.0 / meta["frame_time"]
-                # Debug print for real_fps
+                # 3) Load ASD, remove its Z offset, and refresh the TIFF cache.
+                tiffs, meta = _load_and_cache_asd(full)
                 print(f"Debug: real_fps = {meta.get('real_fps', 'N/A')}")
-                # and here use 'meta' instead of 'result[2]'
-                with open(out_json, "w") as f:
-                    json.dump(meta, f, indent=2)
-                # Channel
-                if "channel1" not in meta:
-                    meta["channel1"] = "TP"
-                # 3) Save COMPLETE JSON + derived data (again, after adding channel info)
-                with open(out_json, "w") as f:
-                    json.dump(meta, f, indent=2)
+                generated_tiffs.extend(tiffs)
 
-                # Asegurar frames 3D
-                if frames.ndim == 2:
-                    frames = frames[np.newaxis, ...]
-
-                # ------------------------------------------------------------
-                # 4) Save TIFFs
-                # ------------------------------------------------------------
-                for i, frame in enumerate(frames):
-                    tif_path = f"{base}_frame{i:04d}.tif"
-                    tifffile.imwrite(tif_path, frame.astype(np.float32))
-                    generated_tiffs.append(tif_path)
-
-                # ------------------------------------------------------------
-                # 5) Save global JSON
-                # ------------------------------------------------------------
-               
-            meta = normalize_meta_with_aliases(meta, self.meta_aliases)
-
-            # ------------------------------------------------------------
-            # 6) Show TIFFs in the panel
-            # ------------------------------------------------------------
             self._populate_from_file_list(generated_tiffs)
             self.status_label.setText(f"Preview folder: {os.path.basename(path)}")
             return
@@ -1045,6 +1061,15 @@ class AFMLoaderWidget(QWidget):
         ]
 
         if not supported:
+            return
+
+        # Refresh ASD TIFFs created by older versions that retained the Z offset.
+        asd_files = [f for f in supported if f.lower().endswith(".asd")]
+        if asd_files:
+            for fname in asd_files:
+                full_path = os.path.join(folder, fname)
+                if _find_asd_cache(full_path) is None:
+                    _load_and_cache_asd(full_path)
             return
 
         import random
@@ -1410,6 +1435,15 @@ class AFMLoaderWidget(QWidget):
                 except Exception as e:
                     print("DEBUG error reading JSON:", e)
                     return {}
+            frame_match = re.match(r"^(.*)_frame\d+$", base, re.IGNORECASE)
+            if frame_match and os.path.exists(frame_match.group(1) + ".asd"):
+                global_json = frame_match.group(1) + ".json"
+                if os.path.exists(global_json):
+                    try:
+                        with open(global_json, "r") as f:
+                            return json.load(f)
+                    except Exception as e:
+                        print("DEBUG error reading ASD JSON:", e)
             return {}
 
         # 5) JPK and JPK-QI-IMAGE → original full logic
@@ -1619,7 +1653,12 @@ class AFMLoaderWidget(QWidget):
         # Special routes that are maintained
         # ------------------------------------------------------------
         if ext == ".asd":
-            return self._load_asd(p)
+            cached = _read_asd_cache(p)
+            if cached is not None:
+                return cached[0], cached[1]
+            result = load_asd(p, channel="TP")
+            frames, meta = _zero_asd_z_offset(result[0], dict(result[2] or {}))
+            return frames, meta
 
         if ext in (".stp", ".spm", ".stm"):
             return self._load_stp_spm(p)
@@ -1943,7 +1982,7 @@ class AFMLoaderWidget(QWidget):
                 elif img.ndim != 3:
                     raise ValueError(f"Invalid TIFF shape: {img.shape}")
     
-                if (file_meta or {}).get("_source_format") in ("asd", "jpk"):
+                if (file_meta or {}).get("_source_format") == "jpk":
                     img = _zero_baseline_per_frame(img)
     
                 all_frames.append(img)
@@ -2020,13 +2059,22 @@ class AFMLoaderWidget(QWidget):
         stack = new_stack.astype(np.float32).copy()
 
         zmax_list = []
+        is_asd_stack = bool(file_metas) and all(
+            meta.get("_source_format") == "asd" or meta.get("asd_z_offset_corrected")
+            for meta in file_metas
+        )
+        if is_asd_stack:
+            finite_stack = np.isfinite(stack)
+            if finite_stack.any():
+                stack[finite_stack] -= np.min(stack[finite_stack])
 
         for i in range(stack.shape[0]):
             frame = stack[i]
             finite = np.isfinite(frame)
             if finite.any():
-                fmin = np.min(frame[finite])
-                frame[finite] -= fmin               # Zmin = 0
+                if not is_asd_stack:
+                    fmin = np.min(frame[finite])
+                    frame[finite] -= fmin           # Preserve existing per-frame normalization.
                 fmax = np.max(frame[finite])        # altura real del frame
                 zmax_list.append(fmax)
             stack[i] = frame
@@ -2038,9 +2086,15 @@ class AFMLoaderWidget(QWidget):
         # Global Zmax of the stack
         # ------------------------------------------------------------
         if zmax_list:
-            zmax_global = float(np.max(zmax_list))
+            finite_stack = stack[np.isfinite(stack)]
+            zmin_global = float(np.min(finite_stack)) if finite_stack.size else 0.0
+            zmax_global = float(np.max(finite_stack) - zmin_global) if finite_stack.size else 0.0
             self.meta["z_display_min_nm"] = 0.0
             self.meta["z_display_max_nm"] = zmax_global
+            self.meta["z_max_height_nm"] = zmax_global
+            if is_asd_stack:
+                self.meta["z_scale_min_nm"] = 0.0
+                self.meta["z_scale_max_nm"] = zmax_global
 
         # ------------------------------------------------------------
         # Grayscale Z max field: shows the value actually applied
@@ -2578,13 +2632,16 @@ class AFMLoaderWidget(QWidget):
             self.status_label.setText("Remove lines: click the first and last bad line on the preview.")
 
     def eventFilter(self, obj, event):
-        if (obj is self.label_preview and event.type() == QEvent.MouseButtonPress
-                and self.btn_pick_lines.isChecked() and event.button() == Qt.LeftButton):
-            self._pick_line_at(event.position())
-            return True
+        if obj is self.label_preview and event.type() == QEvent.MouseButtonPress:
+            if event.button() == Qt.RightButton:
+                self._pick_line_at(event.position(), apply_on_second=True)
+                return True
+            if self.btn_pick_lines.isChecked() and event.button() == Qt.LeftButton:
+                self._pick_line_at(event.position())
+                return True
         return super().eventFilter(obj, event)
 
-    def _pick_line_at(self, pos):
+    def _pick_line_at(self, pos, apply_on_second=False):
         pix = self.label_preview.pixmap()
         lay = self._preview_layout
         if pix is None or pix.isNull() or not lay:
@@ -2605,12 +2662,31 @@ class AFMLoaderWidget(QWidget):
             self.status_label.setText(f"Line {row} selected. Click the second point.")
         else:
             a, b = sorted(self._line_points)
-            self.status_label.setText(f"Lines {a}-{b} selected. Press Apply.")
+            if apply_on_second:
+                self._apply_remove_lines()
+            else:
+                self.status_label.setText(f"Lines {a}-{b} selected.")
+                self._apply_remove_lines()
+
+    def _undo_remove_lines(self):
+        if not self._lines_undo:
+            self.status_label.setText("Nothing to undo.")
+            return
+        owner, previous, msg = self._lines_undo.pop()
+        if owner is not self.current_stack:
+            self._lines_undo.clear()
+            self.status_label.setText("Nothing to undo.")
+            return
+        self.processed_stack = previous
+        self.update_preview()
+        self.status_label.setText(f"Undone: {msg}")
+        self.list_history.addItem(f"Undo: {msg}")
 
     def _apply_remove_lines(self):
         base = self.processed_stack if self.processed_stack is not None else self.current_stack
         if base is None:
             self.status_label.setText("No stack loaded.")
+            self._line_points = []
             return
         if not self._line_points:
             self.status_label.setText("Pick one or two points first.")
@@ -2622,10 +2698,12 @@ class AFMLoaderWidget(QWidget):
             else [max(0, min(self.current_frame, stack.shape[0] - 1))]
         for i in frames:
             stack[i] = remove_lines(stack[i], y_a, y_b)
-        self.processed_stack = stack
-        self.update_preview()
         a, b = sorted((y_a, y_b))
         msg = f"Remove lines {a}-{b} ({'all frames' if len(frames) > 1 else 'frame ' + str(frames[0])})"
+        self._lines_undo.append((self.current_stack, self.processed_stack, msg))
+        del self._lines_undo[:-10]
+        self.processed_stack = stack
+        self.update_preview()
         self.status_label.setText(msg + " applied. Accept preview to keep it.")
         self.list_history.addItem(msg)
         self._line_points = []

@@ -10,7 +10,7 @@ import numpy as np
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, QEvent
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QPushButton,
@@ -27,8 +27,12 @@ FLOW_FIRST_LAST = "First → last frame (total displacement)"
 FLOW_CONSECUTIVE = "Consecutive frames (mean per frame step)"
 
 
+ANGLE_PALETTES = ["hsv", "twilight", "twilight_shifted", "turbo", "viridis",
+                  "plasma", "jet", "rainbow", "coolwarm", "cividis"]
+
+
 def _new_figure():
-    fig = Figure(figsize=(5, 5))
+    fig = Figure(figsize=(5, 5), dpi=200)
     FigureCanvasAgg(fig)
     return fig, fig.add_subplot(111)
 
@@ -155,8 +159,7 @@ class MoviTrackWindow(QWidget):
         self.display = QLabel("No result yet")
         self.display.setAlignment(Qt.AlignCenter)
         self.display.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
-        self.display.setMinimumSize(400, 400)
-        self.display.setMaximumSize(400, 400)
+        self.display.setMinimumSize(120, 120)
         self.status_label = QLabel()
 
         controls = QGridLayout()
@@ -209,6 +212,10 @@ class MoviTrackWindow(QWidget):
         flow_row = QHBoxLayout()
         flow_row.addWidget(QLabel("Vector flow:"))
         flow_row.addWidget(self.combo_flow, 1)
+        self.combo_angle_palette = QComboBox()
+        self.combo_angle_palette.addItems(ANGLE_PALETTES)
+        flow_row.addWidget(QLabel("Arrow colors (angle):"))
+        flow_row.addWidget(self.combo_angle_palette)
 
         layout = QVBoxLayout(self)
         layout.addLayout(mask_row)
@@ -325,8 +332,7 @@ class MoviTrackWindow(QWidget):
             lab = QLabel()
             lab.setAlignment(Qt.AlignCenter)
             lab.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
-            lab.setMinimumSize(240, 180)
-            lab.setMaximumSize(240, 180)
+            lab.setMinimumSize(80, 60)
             return lab
 
         self.video_label = video_label()
@@ -369,6 +375,8 @@ class MoviTrackWindow(QWidget):
         splitter.addWidget(video_w)
         splitter.setSizes([800, 500])
         self._refresh_video()
+        for w in (self.display, self.video_label, self.masked_label):
+            w.installEventFilter(self)
         return splitter
 
     def _video_interval_ms(self):
@@ -483,6 +491,17 @@ class MoviTrackWindow(QWidget):
             self.display.setPixmap(self._last_fig_pixmap.scaled(
                 self.display.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
 
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Resize and obj in (
+                getattr(self, "display", None), getattr(self, "video_label", None),
+                getattr(self, "masked_label", None)):
+            QTimer.singleShot(0, self._rescale_images)
+        return super().eventFilter(obj, event)
+
+    def _rescale_images(self):
+        self._refresh_display()
+        self._show_video_frame(self.video_slider.value())
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._refresh_display()
@@ -569,7 +588,7 @@ class MoviTrackWindow(QWidget):
 
         xs, ys, dx, dy = vectors.T
         mag_px = np.hypot(dx, dy)
-        angle = np.degrees(np.arctan2(dy, dx))
+        angle = np.degrees(np.arctan2(dy, dx)) % 360.0
         calib = _pixel_size_nm(self.meta, self.stack.shape[1:])
         if calib:
             mag_nm = np.hypot(dx * calib[0], dy * calib[1])
@@ -589,8 +608,12 @@ class MoviTrackWindow(QWidget):
         ax.set_title(("Masked vector field" if masked else "Vector field")
                      + (" (per frame step)" if consecutive else ""))
         if mag_px.max() > 1e-6:
-            ax.quiver(xs, ys, dx, dy, color="red", angles="xy", scale_units="xy",
-                      scale=mag_px.max() / (VECTOR_STEP * 0.7))
+            from matplotlib.colors import Normalize
+            q = ax.quiver(xs, ys, dx, dy, angle, cmap=self.combo_angle_palette.currentText(),
+                          norm=Normalize(0, 360), angles="xy", scale_units="xy",
+                          scale=mag_px.max() / (VECTOR_STEP * 0.7))
+            cbar = fig.colorbar(q, ax=ax, ticks=list(range(0, 361, 45)), fraction=0.046, pad=0.03)
+            cbar.set_label("Angle (°, clockwise from right)")
         self._show_figure(fig)
 
         unit = f"max |v| = {np.nanmax(mag_nm):.2f} nm" if calib else f"max |v| = {mag_px.max():.2f} px"
