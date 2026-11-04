@@ -144,6 +144,7 @@ class MoviTrackWindow(QWidget):
         self._static_cache = None
         self.roi = None
         self.residence_last = None
+        self.residence_masked = False
         self.residence_mask = None
         self.vector_data = None
         self.vector_filename = "vector_field.csv"
@@ -154,11 +155,13 @@ class MoviTrackWindow(QWidget):
         self.btn_vectors = QPushButton("Vector field")
         self.btn_vectors_masked = QPushButton("Vector field (masked)")
         self.btn_export_heatmap = QPushButton("Export heatmap (PNG)")
+        self.btn_export_heatmap_csv = QPushButton("Export heatmap (CSV)")
         self.btn_export_vectors = QPushButton("Export vector field (CSV)")
         self.btn_export_vector_image = QPushButton("Export vector field (PNG)")
         self.btn_export_vector_image.setEnabled(False)
 
         self.btn_export_heatmap.setEnabled(False)
+        self.btn_export_heatmap_csv.setEnabled(False)
         self.btn_export_vectors.setEnabled(False)
 
         self.display = QLabel("No result yet")
@@ -170,8 +173,8 @@ class MoviTrackWindow(QWidget):
         controls = QGridLayout()
         for i, b in enumerate((self.btn_heatmap, self.btn_heatmap_masked,
                             self.btn_vectors, self.btn_vectors_masked,
-                            self.btn_export_heatmap, self.btn_export_vectors,
-                            self.btn_export_vector_image)):
+                            self.btn_export_heatmap_csv, self.btn_export_vectors,
+                            self.btn_export_heatmap, self.btn_export_vector_image)):
             controls.addWidget(b, i // 2, i % 2)
 
         self.btn_edit_mask = QPushButton("Edit mask / profiles...")
@@ -238,6 +241,7 @@ class MoviTrackWindow(QWidget):
         self.btn_vectors.clicked.connect(lambda: self.compute_vectors(False))
         self.btn_vectors_masked.clicked.connect(lambda: self.compute_vectors(True))
         self.btn_export_heatmap.clicked.connect(self.export_heatmap)
+        self.btn_export_heatmap_csv.clicked.connect(self.export_heatmap_csv)
         self.btn_export_vectors.clicked.connect(self.export_vectors)
         self.btn_edit_mask.clicked.connect(self.edit_mask)
         self.btn_clear_mask.clicked.connect(self.clear_custom_mask)
@@ -546,7 +550,30 @@ class MoviTrackWindow(QWidget):
         self.residence_masked = masked
         self._show_figure(self._heatmap_figure(residence, masked))
         self.btn_export_heatmap.setEnabled(True)
+        self.btn_export_heatmap_csv.setEnabled(True)
         self.status_label.setText("Masked heatmap computed" if masked else "Heatmap computed")
+
+    def export_heatmap_csv(self):
+        if self.residence_last is None:
+            return
+        suffix = "_heatmap_masked.csv" if self.residence_masked else "_heatmap.csv"
+        path = save_dialog(
+            self,
+            "movitrack_heatmap_csv",
+            "Save heatmap matrix",
+            self._default_name_from_source(suffix),
+            "CSV Files (*.csv)"
+        )[0]
+        if not path:
+            return
+        if not path.lower().endswith(".csv"):
+            path += ".csv"
+        try:
+            np.savetxt(path, self.residence_last, delimiter=",", fmt="%.6f")
+        except OSError as exc:
+            self.status_label.setText(f"Could not save heatmap matrix: {exc}")
+            return
+        self.status_label.setText("Heatmap matrix saved as CSV")
 
     def export_heatmap(self):
         if self.residence_last is None:
