@@ -240,7 +240,8 @@ class MainWindow(QMainWindow):
             return super().resizeEvent(event)
 
         # Mantener ratio 1536x1024
-        target_ratio = 1536 / 1024
+        #               1680 / 1050
+        target_ratio = 1920 / 1080
         w = self.width()
         h = self.height()
 

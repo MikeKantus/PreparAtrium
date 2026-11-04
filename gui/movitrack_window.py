@@ -31,10 +31,15 @@ ANGLE_PALETTES = ["hsv", "twilight", "twilight_shifted", "turbo", "viridis",
                   "plasma", "jet", "rainbow", "coolwarm", "cividis"]
 
 
-def _new_figure():
-    fig = Figure(figsize=(5, 5), dpi=200)
+def _new_figure(pano=None):
+    """Figure with the panoramic image on the left and the returned axes (result map) on the right."""
+    fig = Figure(figsize=(10, 5), dpi=200)
     FigureCanvasAgg(fig)
-    return fig, fig.add_subplot(111)
+    ax_pano, ax = fig.subplots(1, 2)
+    if pano is not None:
+        ax_pano.imshow(pano, cmap="gray")
+    ax_pano.set_title("Panoramic image")
+    return fig, ax
 
 
 def _to_uint8(stack, lo=None, hi=None):
@@ -139,6 +144,7 @@ class MoviTrackWindow(QWidget):
         self._static_cache = None
         self.roi = None
         self.residence_last = None
+        self.residence_masked = False
         self.residence_mask = None
         self.vector_data = None
         self.vector_filename = "vector_field.csv"
@@ -149,11 +155,13 @@ class MoviTrackWindow(QWidget):
         self.btn_vectors = QPushButton("Vector field")
         self.btn_vectors_masked = QPushButton("Vector field (masked)")
         self.btn_export_heatmap = QPushButton("Export heatmap (PNG)")
+        self.btn_export_heatmap_csv = QPushButton("Export heatmap (CSV)")
         self.btn_export_vectors = QPushButton("Export vector field (CSV)")
         self.btn_export_vector_image = QPushButton("Export vector field (PNG)")
         self.btn_export_vector_image.setEnabled(False)
 
         self.btn_export_heatmap.setEnabled(False)
+        self.btn_export_heatmap_csv.setEnabled(False)
         self.btn_export_vectors.setEnabled(False)
 
         self.display = QLabel("No result yet")
@@ -165,8 +173,8 @@ class MoviTrackWindow(QWidget):
         controls = QGridLayout()
         for i, b in enumerate((self.btn_heatmap, self.btn_heatmap_masked,
                             self.btn_vectors, self.btn_vectors_masked,
-                            self.btn_export_heatmap, self.btn_export_vectors,
-                            self.btn_export_vector_image)):
+                            self.btn_export_heatmap_csv, self.btn_export_vectors,
+                            self.btn_export_heatmap, self.btn_export_vector_image)):
             controls.addWidget(b, i // 2, i % 2)
 
         self.btn_edit_mask = QPushButton("Edit mask / profiles...")
@@ -233,6 +241,7 @@ class MoviTrackWindow(QWidget):
         self.btn_vectors.clicked.connect(lambda: self.compute_vectors(False))
         self.btn_vectors_masked.clicked.connect(lambda: self.compute_vectors(True))
         self.btn_export_heatmap.clicked.connect(self.export_heatmap)
+        self.btn_export_heatmap_csv.clicked.connect(self.export_heatmap_csv)
         self.btn_export_vectors.clicked.connect(self.export_vectors)
         self.btn_edit_mask.clicked.connect(self.edit_mask)
         self.btn_clear_mask.clicked.connect(self.clear_custom_mask)
@@ -508,8 +517,16 @@ class MoviTrackWindow(QWidget):
         self._show_video_frame(self.video_slider.value())
 
     # ------------------------------------------------------------
+    def _panorama(self, masked):
+        pano = np.mean(self.stack, axis=0).astype(np.uint8)
+        if masked:
+            region = (self.custom_mask.any(axis=0) if self.custom_mask is not None
+                      else self._static_mask() > 0)
+            pano = np.where(region, pano, 0)
+        return pano
+
     def _heatmap_figure(self, residence, masked):
-        fig, ax = _new_figure()
+        fig, ax = _new_figure(self._panorama(masked))
         im = ax.imshow(residence, cmap="inferno", vmin=0, vmax=1)
         ax.set_title("Residence heatmap" + (" (masked)" if masked else ""))
         fig.colorbar(im, ax=ax).set_label("Residence")
@@ -530,9 +547,33 @@ class MoviTrackWindow(QWidget):
                 segs.append(seg)
             residence = np.mean(segs, axis=0)
         self.residence_last = residence
+        self.residence_masked = masked
         self._show_figure(self._heatmap_figure(residence, masked))
         self.btn_export_heatmap.setEnabled(True)
+        self.btn_export_heatmap_csv.setEnabled(True)
         self.status_label.setText("Masked heatmap computed" if masked else "Heatmap computed")
+
+    def export_heatmap_csv(self):
+        if self.residence_last is None:
+            return
+        suffix = "_heatmap_masked.csv" if self.residence_masked else "_heatmap.csv"
+        path = save_dialog(
+            self,
+            "movitrack_heatmap_csv",
+            "Save heatmap matrix",
+            self._default_name_from_source(suffix),
+            "CSV Files (*.csv)"
+        )[0]
+        if not path:
+            return
+        if not path.lower().endswith(".csv"):
+            path += ".csv"
+        try:
+            np.savetxt(path, self.residence_last, delimiter=",", fmt="%.6f")
+        except OSError as exc:
+            self.status_label.setText(f"Could not save heatmap matrix: {exc}")
+            return
+        self.status_label.setText("Heatmap matrix saved as CSV")
 
     def export_heatmap(self):
         if self.residence_last is None:
@@ -548,9 +589,9 @@ class MoviTrackWindow(QWidget):
 
         if not path:
             return
-        fig = self._heatmap_figure(self.residence_last, False)
+        fig = self._heatmap_figure(self.residence_last, self.residence_masked)
         fig.savefig(path, dpi=300, bbox_inches="tight")
-        self.status_label.setText("Heatmap exported")
+        self.status_label.setText("Heatmap exported (panoramic image + heatmap)")
 
     # ------------------------------------------------------------
     @staticmethod
@@ -598,13 +639,7 @@ class MoviTrackWindow(QWidget):
         self.vector_filename = "masked_vector_field.csv" if masked else "vector_field.csv"
         self.btn_export_vector_image.setEnabled(True)
         self.btn_export_vectors.setEnabled(True)
-        pano = np.mean(self.stack, axis=0).astype(np.uint8)
-        if masked:
-            region = (self.custom_mask.any(axis=0) if self.custom_mask is not None
-                      else self._static_mask() > 0)
-            pano = np.where(region, pano, 0)
-        fig, ax = _new_figure()
-        ax.imshow(pano, cmap="gray")
+        fig, ax = _new_figure(self._panorama(masked))
         ax.set_title(("Masked vector field" if masked else "Vector field")
                      + (" (per frame step)" if consecutive else ""))
         if mag_px.max() > 1e-6:
