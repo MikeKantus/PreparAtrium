@@ -174,7 +174,7 @@ class DriftWindow(QWidget):
         self.btn_align_fine_ecc = QPushButton("Fine ECC alignment")
         self.btn_accept_preview = QPushButton("Accept preview")
         self.btn_discard_preview = QPushButton("Discard preview")
-        self.btn_save_fine_ecc = QPushButton("Save aligned Fine ECC video")
+        self.btn_save_fine_ecc = QPushButton("Save aligned video")
         self.btn_open_kymo = QPushButton("Open Kymograph Panel")
         self.btn_open_movitrack = QPushButton("Go to MoviTrack")
         self.checkbox_overlay = QCheckBox("Overlay timestamp (s)")
@@ -1274,7 +1274,7 @@ class DriftWindow(QWidget):
             "drift_save_video",
             "Save video",
             default_path,
-            "AVI Files (*.avi);;MP4 Files (*.mp4)"
+            "AVI Files (*.avi)"
         )
         if not path:
             return
@@ -1285,7 +1285,6 @@ class DriftWindow(QWidget):
             self.status_label.setText("Current stack must contain grayscale frames")
             return
 
-        # --- Robust normalization to uint8 ---
         finite = np.isfinite(frames)
         if not finite.any():
             self.status_label.setText("Current stack has no finite pixel values")
@@ -1294,29 +1293,9 @@ class DriftWindow(QWidget):
         source_min = float(np.min(frames[finite]))
         source_max = float(np.max(frames[finite]))
 
-        # If already uint8, keep as-is
-        if frames.dtype == np.uint8:
-            frames_uint8 = frames
-
-        # If range is valid, normalize safely
-        elif source_max > source_min:
-            safe_frames = np.nan_to_num(
-                frames,
-                nan=source_min,
-                posinf=source_max,
-                neginf=source_min
-            )
-            frames_uint8 = np.clip(
-                (safe_frames - source_min) * 255.0 / (source_max - source_min),
-                0, 255
-            ).astype(np.uint8)
-
-        else:
-            # Degenerate case → produce black frames
-            frames_uint8 = np.zeros(frames.shape, dtype=np.uint8)
-
-        # --- Determine final frame size using annotated frame ---
-        sample_frame = self._annotate_frame(frames_uint8[0], 0, (1024, 1024))
+        # annotate_frame does the display normalization itself (z display range from the
+        # metadata, which is in physical units), so it must receive the unnormalized frames.
+        sample_frame = self._annotate_frame(frames[0], 0, (1024, 1024))
         height, width = sample_frame.shape[:2]
 
         # --- Use XVID for maximum compatibility ---
@@ -1343,13 +1322,10 @@ class DriftWindow(QWidget):
 
         # --- Write frames ---
         try:
-            for index, frame in enumerate(frames_uint8):
+            for index, frame in enumerate(frames):
                 rgb_frame = self._annotate_frame(frame, index, (1024, 1024))
 
-                # Ensure RGB (3 channels)
-                if rgb_frame.ndim == 2:
-                    rgb_frame = cv2.cvtColor(rgb_frame, cv2.COLOR_GRAY2RGB)
-
+                # annotate_frame already returns BGR, which is what OpenCV expects.
                 writer.write(rgb_frame)
         finally:
             writer.release()
@@ -1361,9 +1337,10 @@ class DriftWindow(QWidget):
                 "video_file": video_path.name,
                 "codec": "XVID",
                 "fps": fps,
-                "frame_count": int(frames_uint8.shape[0]),
+                "frame_count": int(frames.shape[0]),
                 "frame_width": int(width),
                 "frame_height": int(height),
+                "stack_frame_shape_px": [int(frames.shape[1]), int(frames.shape[2])],
                 "source_dtype": str(frames.dtype),
                 "source_intensity_min": source_min,
                 "source_intensity_max": source_max,

@@ -107,12 +107,13 @@ def annotate_frame(frame, index, metadata=None, *, show_timestamp=False,
     if show_scale_bar:
         pixel_size = metadata.get("pixel_size_nm") or metadata.get("pixel_size")
         try:
-            if pixel_size is not None:
-                bar_length_nm = native_bar_px * float(pixel_size)
-            else:
-                bar_length_nm = native_bar_px * float(metadata["x_range_nm"]) / native_w
+            if pixel_size is None:
+                # Scan range / original pixel count: cropping does not change the pixel size.
+                x_pixels = metadata.get("x_pixels") or native_w
+                pixel_size = float(metadata["x_range_nm"]) / float(x_pixels)
+            bar_length_nm = native_bar_px * float(pixel_size)
             bar_label = f"{bar_length_nm:.3g} nm"
-        except (KeyError, TypeError, ValueError):
+        except (KeyError, TypeError, ValueError, ZeroDivisionError):
             bar_label = None
 
     # Output resolution: fit target_size including the bands, never below native
