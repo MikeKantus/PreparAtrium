@@ -1,0 +1,315 @@
+# gui/polymer_tracker_dialog.py
+"""Dialog to select one polymer on a frame (click) and track it and its longitudinal
+segments through the whole stack: per-segment vector map, motion decomposition
+(translation / rotation / deformation) and MSD. Core logic lives in core/polymer_track.
+"""
+import numpy as np
+import cv2
+from matplotlib.figure import Figure
+from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtWidgets import (
+    QDialog, QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel, QPushButton,
+    QSlider, QSpinBox, QVBoxLayout,
+)
+
+from core.polymer_track import analyze_selected_polymer, segment_displacements, select_component
+from core.session_name import get_session_name, default_filename, save_dialog
+from gui.styles.app_theme import section_title
+
+
+def _pixel_size_nm(meta, shape):
+    meta = meta or {}
+    H, W = shape
+    base = meta.get("pixel_size_nm") or meta.get("pixel_size") or meta.get("pixel_size_x")
+    px_x = float(base) if base else None
+    px_y = float(base) if base else None
+    if meta.get("x_range_nm") and meta.get("x_pixels"):
+        px_x = float(meta["x_range_nm"]) / float(meta["x_pixels"])
+    if meta.get("y_range_nm") and meta.get("y_pixels"):
+        px_y = float(meta["y_range_nm"]) / float(meta["y_pixels"])
+    if px_x is None and meta.get("x_range_nm"):
+        px_x = float(meta["x_range_nm"]) / W
+    if px_y is None and meta.get("y_range_nm"):
+        px_y = float(meta["y_range_nm"]) / H
+    if px_x is None or px_y is None:
+        return None
+    return px_x, px_y
+
+
+class _ClickLabel(QLabel):
+    clicked = Signal(int, int)
+
+    def __init__(self, pixmap_size_getter, parent=None):
+        super().__init__(parent)
+        self._pixmap_size_getter = pixmap_size_getter
+        self.setAlignment(Qt.AlignCenter)
+        self.setMinimumSize(200, 200)
+
+    def mousePressEvent(self, ev):
+        pix = self.pixmap()
+        if pix is None:
+            return
+        pw, ph = pix.width(), pix.height()
+        ox = (self.width() - pw) / 2.0
+        oy = (self.height() - ph) / 2.0
+        x = (ev.position().x() - ox) * self._pixmap_size_getter()[1] / pw
+        y = (ev.position().y() - oy) * self._pixmap_size_getter()[0] / ph
+        if 0 <= x < self._pixmap_size_getter()[1] and 0 <= y < self._pixmap_size_getter()[0]:
+            self.clicked.emit(int(round(y)), int(round(x)))
+
+
+class PolymerTrackerDialog(QDialog):
+    def __init__(self, stack_u8, raw_stack, masks, meta=None, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("PreparAtrium - Track selected polymer")
+        self.resize(1350, 780)
+
+        self.stack = np.asarray(stack_u8)
+        self.raw = np.asarray(raw_stack, dtype=np.float32)
+        self.masks = np.asarray(masks, dtype=bool)
+        self.meta = dict(meta) if meta else {}
+        self.T, self.H, self.W = self.stack.shape
+        self.seed_frame = 0
+        self.seed_mask = None
+        self.result = None
+
+        calib = _pixel_size_nm(self.meta, (self.H, self.W))
+        self.px_x, self.px_y = calib if calib else (1.0, 1.0)
+        fps = self.meta.get("real_fps") or self.meta.get("fps") or self.meta.get("frame_rate_fps") or 10
+        self.dt = 1.0 / float(fps)
+
+        self.img_label = _ClickLabel(lambda: (self.H, self.W))
+        self.img_label.clicked.connect(self._on_image_click)
+        self.frame_slider = QSlider(Qt.Horizontal)
+        self.frame_slider.setRange(0, self.T - 1)
+        self.frame_slider.valueChanged.connect(self._render)
+        self.frame_label = QLabel("Frame 0")
+
+        self.seed_label = QLabel("Seed: none (click on a polymer)")
+        self.spin_seed_frame = QSpinBox()
+        self.spin_seed_frame.setRange(0, self.T - 1)
+        self.spin_seed_frame.setValue(0)
+        self.spin_segments = QSpinBox()
+        self.spin_segments.setRange(1, 50)
+        self.spin_segments.setValue(6)
+        self.spin_width = QSpinBox()
+        self.spin_width.setRange(1, 10)
+        self.spin_width.setValue(2)
+        self.spin_maxdisp = QDoubleSpinBox()
+        self.spin_maxdisp.setRange(1.0, 200.0)
+        self.spin_maxdisp.setValue(15.0)
+        self.spin_maxgap = QSpinBox()
+        self.spin_maxgap.setRange(0, 100)
+        self.spin_maxgap.setValue(5)
+        self.spin_search = QSpinBox()
+        self.spin_search.setRange(5, 300)
+        self.spin_search.setValue(30)
+        self.spin_minscore = QDoubleSpinBox()
+        self.spin_minscore.setRange(0.0, 1.0)
+        self.spin_minscore.setSingleStep(0.05)
+        self.spin_minscore.setValue(0.4)
+        self.spin_maxlag = QSpinBox()
+        self.spin_maxlag.setRange(2, max(2, self.T - 1))
+        self.spin_maxlag.setValue(min(30, self.T - 1))
+
+        form = QFormLayout()
+        form.addRow("Seed frame:", self.spin_seed_frame)
+        form.addRow("Segments:", self.spin_segments)
+        form.addRow("Segment width (px):", self.spin_width)
+        form.addRow("Max displacement (px):", self.spin_maxdisp)
+        form.addRow("Max gap (frames):", self.spin_maxgap)
+        form.addRow("Search radius (px):", self.spin_search)
+        form.addRow("Min match score:", self.spin_minscore)
+        form.addRow("Max MSD lag:", self.spin_maxlag)
+
+        self.btn_run = QPushButton("Run tracking")
+        self.btn_run.clicked.connect(self.run)
+        self.btn_export = QPushButton("Export CSVs...")
+        self.btn_export.setEnabled(False)
+        self.btn_export.clicked.connect(self.export_csvs)
+        self.status = QLabel("Click on a polymer in the image to select it.")
+
+        self.fig = Figure(figsize=(6, 6), dpi=110)
+        self.canvas = FigureCanvas(self.fig)
+        self.ax_map = self.fig.add_subplot(121)
+        self.ax_msd = self.fig.add_subplot(122)
+
+        left = QVBoxLayout()
+        left.addWidget(section_title("Frame (click to select polymer)"))
+        left.addWidget(self.img_label, 1)
+        row = QHBoxLayout()
+        row.addWidget(self.frame_slider, 1)
+        row.addWidget(self.frame_label)
+        left.addWidget(row)
+
+        right = QVBoxLayout()
+        right.addWidget(section_title("Selected polymer tracking"))
+        right.addWidget(self.seed_label)
+        right.addLayout(form)
+        right.addWidget(self.btn_run)
+        right.addWidget(self.btn_export)
+        right.addWidget(self.canvas, 1)
+        right.addWidget(self.status)
+
+        main = QHBoxLayout(self)
+        main.addLayout(left, 1)
+        main.addLayout(right, 1)
+        self._render()
+
+    # ------------------------------------------------------------
+    def _on_image_click(self, y, x):
+        f = self.frame_slider.value()
+        try:
+            comp, _lab = select_component(self.masks[f], point=(y, x))
+        except ValueError:
+            self.status.setText("Click landed outside any mask; try again.")
+            return
+        self.seed_mask = comp
+        self.seed_frame = f
+        self.spin_seed_frame.setValue(f)
+        self.seed_label.setText(f"Seed: frame {f}, component area {int(comp.sum())} px")
+        self.status.setText("Seed set. Adjust parameters and press Run tracking.")
+        self._render()
+
+    def _render(self):
+        f = int(self.frame_slider.value())
+        self.frame_label.setText(f"Frame {f} / {self.T - 1}")
+        g = np.ascontiguousarray(self.stack[f])
+        rgb = cv2.cvtColor(g, cv2.COLOR_GRAY2RGB)
+        m = self.masks[f]
+        if m.any():
+            rgb[m] = (rgb[m].astype(np.float32) * 0.35 + np.array([0, 220, 0]) * 0.65).astype(np.uint8)
+        if self.seed_mask is not None and f == self.seed_frame:
+            rgb[self.seed_mask] = (255, 60, 60)
+        if self.result is not None:
+            pos = self.result["seg_pos"]
+            ok = np.isfinite(pos[:, f]).all(axis=1)
+            if ok.any():
+                yy = pos[ok, f, 0]
+                xx = pos[ok, f, 1]
+                rgb[np.clip(yy, 0, self.H - 1).astype(int), np.clip(xx, 0, self.W - 1).astype(int)] = (255, 255, 0)
+        qimg = QImage(rgb.data, self.W, self.H, 3 * self.W, QImage.Format_RGB888).copy()
+        self.img_label.setPixmap(QPixmap.fromImage(qimg).scaled(
+            self.img_label.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+
+    def run(self):
+        if self.seed_mask is None:
+            self.status.setText("Select a polymer first (click on it).")
+            return
+        self.seed_frame = int(self.spin_seed_frame.value())
+        if self.seed_mask.shape != (self.H, self.W):
+            self.status.setText("Seed frame changed: re-click the polymer on the new frame.")
+            return
+        try:
+            self.result = analyze_selected_polymer(
+                self.raw, self.masks, self.seed_mask, seed_frame=self.seed_frame,
+                n_segments=self.spin_segments.value(), width=self.spin_width.value(),
+                max_disp=self.spin_maxdisp.value(), max_gap=self.spin_maxgap.value(),
+                search_radius=self.spin_search.value(), min_score=self.spin_minscore.value(),
+                max_lag=self.spin_maxlag.value(), px_x=self.px_x, px_y=self.px_y, dt=self.dt)
+        except Exception as exc:
+            self.status.setText(f"Tracking failed: {exc}")
+            return
+        self._plot()
+        self._render()
+        self.btn_export.setEnabled(True)
+        obj = self.result["object"]
+        n = int(obj["present"].sum())
+        gaps = obj["gaps"]
+        dec = self.result["decomposition"]
+        tr = dec["trans"]
+        tr_ok = np.isfinite(tr).all(axis=1)
+        mean_speed = np.nanmean(np.hypot(tr[tr_ok, 0] * self.px_y, tr[tr_ok, 1] * self.px_x)) if tr_ok.any() else np.nan
+        mw = self.result["msd_whole"]
+        self.status.setText(
+            f"Tracked {n}/{self.T} frames, gaps {gaps}. "
+            f"Mean step {mean_speed:.2f} nm/frame, MSD D={mw['D']:.3g}, alpha={mw['alpha']:.2f}.")
+
+    def _plot(self):
+        res = self.result
+        self.ax_map.clear()
+        self.ax_msd.clear()
+        pano = np.mean(self.raw, axis=0)
+        self.ax_map.imshow(pano, cmap="gray")
+        cl = res["centerline"]
+        self.ax_map.plot(cl[:, 1], cl[:, 0], "c-", lw=1, alpha=0.8)
+        pos, disp = res["seg_pos"], res["seg_disp"]
+        K = pos.shape[0]
+        cmap = plt_colors(K)
+        for k in range(K):
+            ok = np.isfinite(pos[k]).all(axis=1) & np.isfinite(np.roll(pos[k], -1, axis=0)).all(axis=1)
+            ok[-1] = False
+            if not ok.any():
+                continue
+            f_idx = np.flatnonzero(ok)
+            x = pos[k, f_idx, 1]
+            y = pos[k, f_idx, 0]
+            dx = disp[k, f_idx, 1] * self.px_x
+            dy = disp[k, f_idx, 0] * self.px_y
+            self.ax_map.quiver(x, y, dx, dy, color=cmap[k], angles="xy", scale_units="xy",
+                               scale=1, width=0.004)
+        self.ax_map.set_title("Per-segment displacement vectors (nm/frame step)")
+        sm = res["msd_segments"]
+        tau = sm["tau"]
+        for k in range(K):
+            self.ax_msd.loglog(tau, sm["msd"][k], color=cmap[k], lw=1, label=f"seg {k}")
+        mw = res["msd_whole"]
+        self.ax_msd.loglog(mw["lags"] * self.dt, mw["msd"], "k--", lw=2, label="whole polymer")
+        self.ax_msd.set_xlabel(f"lag (s, dt={self.dt:.3g})")
+        self.ax_msd.set_ylabel("MSD")
+        self.ax_msd.set_title("MSD per segment vs whole polymer")
+        self.ax_msd.legend(fontsize=7)
+        self.fig.tight_layout()
+        self.canvas.draw()
+
+    # ------------------------------------------------------------
+    def _default_base(self):
+        name = get_session_name() or self.meta.get("source_filename") or "polymer_track"
+        base = default_filename("", "").rstrip("_") if False else name
+        import os
+        return os.path.splitext(str(base))[0]
+
+    def export_csvs(self):
+        if self.result is None:
+            return
+        base = save_dialog(self, "polymer_track_csv", "Save tracking CSVs (base name)",
+                           self._default_base(), "CSV base (*.csv)")[0]
+        if not base:
+            return
+        if base.lower().endswith(".csv"):
+            base = base[:-4]
+        res = self.result
+        pos, disp, scores = res["seg_pos"], res["seg_disp"], res["seg_scores"]
+        K, T, _ = pos.shape
+        rows = []
+        for k in range(K):
+            for f in range(T - 1):
+                rows.append((f, k, pos[k, f, 0], pos[k, f, 1],
+                             disp[k, f, 0] if np.isfinite(disp[k, f]).all() else np.nan,
+                             disp[k, f, 1] if np.isfinite(disp[k, f]).all() else np.nan,
+                             scores[k, f + 1]))
+        np.savetxt(base + "_segment_tracks.csv", np.asarray(rows), delimiter=",", comments="",
+                   fmt="%.6f",
+                   header="frame,segment,y_px,x_px,dy_px,dx_px,match_score")
+        dec = res["decomposition"]
+        drows = [(f, dec["trans"][f, 0], dec["trans"][f, 1], dec["rot_deg"][f],
+                  dec["scale"][f], dec["resid_rms"][f], dec["n_seg"][f])
+                 for f in range(T - 1)]
+        np.savetxt(base + "_motion_decomposition.csv", np.asarray(drows), delimiter=",",
+                   comments="", fmt="%.6f",
+                   header="step,trans_y_px,trans_x_px,rot_deg,scale,resid_rms_px,n_segments")
+        sm, mw = res["msd_segments"], res["msd_whole"]
+        msd_mat = np.column_stack([sm["tau"], mw["msd"][: len(sm["tau"])], sm["msd"].T])
+        np.savetxt(base + "_msd.csv", msd_mat, delimiter=",", comments="", fmt="%.6f",
+                   header="tau_s,msd_whole," + ",".join(f"msd_seg{k}" for k in range(K)))
+        self.status.setText(f"CSVs saved: {base}_segment_tracks.csv, "
+                            f"{base}_motion_decomposition.csv, {base}_msd.csv")
+
+
+def plt_colors(K):
+    import matplotlib.pyplot as plt
+    cmap = plt.get_cmap("tab10" if K <= 10 else "hsv")
+    return [cmap(k % 10 if K <= 10 else k / max(1, K - 1)) for k in range(K)]
