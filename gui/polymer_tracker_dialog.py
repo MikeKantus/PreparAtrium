@@ -61,6 +61,53 @@ class _ClickLabel(QLabel):
             self.clicked.emit(int(round(y)), int(round(x)))
 
 
+class _CandidatePickerDialog(QDialog):
+    """Modal prompt shown when tracking is uncertain: the frame is displayed with the
+    candidate positions as numbered red circles (yellow cross = last known position);
+    the user clicks the candidate that is the tracked polymer, or skips the frame."""
+
+    def __init__(self, frame_u8, mask, candidates, last_pos=None, title="", parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(title or "Confirm tracked polymer")
+        self.choice = None
+        self.candidates = list(candidates)
+        H, W = frame_u8.shape
+        rgb = cv2.cvtColor(np.ascontiguousarray(frame_u8), cv2.COLOR_GRAY2RGB)
+        if mask is not None and mask.any():
+            rgb[mask] = (rgb[mask].astype(np.float32) * 0.35 + np.array([0, 220, 0]) * 0.65).astype(np.uint8)
+        for i, c in enumerate(self.candidates):
+            y, x = int(round(c["pos"][0])), int(round(c["pos"][1]))
+            cv2.circle(rgb, (x, y), 8, (255, 80, 80), 2)
+            cv2.putText(rgb, str(i), (x + 10, y - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 0), 2)
+        if last_pos is not None and np.isfinite(last_pos).all():
+            ly, lx = int(round(last_pos[0])), int(round(last_pos[1]))
+            cv2.drawMarker(rgb, (lx, ly), (0, 255, 255), cv2.MARKER_CROSS, 12, 2)
+        self.label = _ClickLabel(lambda: (H, W))
+        qimg = QImage(rgb.data, W, H, 3 * W, QImage.Format_RGB888).copy()
+        self.label.setPixmap(QPixmap.fromImage(qimg))
+        self.label.clicked.connect(self._on_click)
+        btn_skip = QPushButton("Skip (treat as missing)")
+        btn_skip.clicked.connect(self._on_skip)
+        lay = QVBoxLayout(self)
+        lay.addWidget(QLabel("Click the numbered candidate that is the tracked polymer. "
+                             "Yellow cross = last position."))
+        lay.addWidget(self.label)
+        lay.addWidget(btn_skip)
+
+    def _on_click(self, y, x):
+        if not self.candidates:
+            return
+        dists = [float(np.hypot(c["pos"][0] - y, c["pos"][1] - x)) for c in self.candidates]
+        j = int(np.argmin(dists))
+        if dists[j] <= 25:
+            self.choice = j
+            self.accept()
+
+    def _on_skip(self):
+        self.choice = None
+        self.accept()
+
+
 class PolymerTrackerDialog(QDialog):
     def __init__(self, stack_u8, raw_stack, masks, meta=None, parent=None):
         super().__init__(parent)
@@ -114,6 +161,16 @@ class PolymerTrackerDialog(QDialog):
         self.spin_maxlag = QSpinBox()
         self.spin_maxlag.setRange(2, max(2, self.T - 1))
         self.spin_maxlag.setValue(min(30, self.T - 1))
+        self.chk_ask = QCheckBox("Ask me when uncertain (click the right polymer)")
+        self.chk_ask.setChecked(True)
+        self.spin_uncert = QDoubleSpinBox()
+        self.spin_uncert.setRange(0.05, 1.0)
+        self.spin_uncert.setSingleStep(0.05)
+        self.spin_uncert.setValue(0.7)
+        self.spin_band = QDoubleSpinBox()
+        self.spin_band.setRange(0.0, 0.5)
+        self.spin_band.setSingleStep(0.05)
+        self.spin_band.setValue(0.15)
 
         form = QFormLayout()
         form.addRow("Seed frame:", self.spin_seed_frame)
@@ -124,6 +181,9 @@ class PolymerTrackerDialog(QDialog):
         form.addRow("Search radius (px):", self.spin_search)
         form.addRow("Min match score:", self.spin_minscore)
         form.addRow("Max MSD lag:", self.spin_maxlag)
+        form.addRow("Ask when uncertain:", self.chk_ask)
+        form.addRow("Object uncertainty cost:", self.spin_uncert)
+        form.addRow("Segment score band:", self.spin_band)
 
         self.btn_run = QPushButton("Run tracking")
         self.btn_run.clicked.connect(self.run)
@@ -160,6 +220,18 @@ class PolymerTrackerDialog(QDialog):
         self._render()
 
     # ------------------------------------------------------------
+    def _confirm_fn(self, frame, kind, candidates, last_pos=None, segment=None):
+        """User-in-the-loop disambiguation (TrackMate-style): show the frame with the
+        candidate positions and let the user click the one being tracked."""
+        title = (f"Frame {frame}: confirm tracked polymer" if kind == "object"
+                 else f"Frame {frame}, segment {segment}: confirm segment position")
+        dlg = _CandidatePickerDialog(self.stack[frame], self.masks[frame], candidates,
+                                     last_pos=last_pos, title=title, parent=self)
+        dlg.exec()
+        if dlg.choice is not None:
+            self.status.setText(f"Frame {frame}: user picked candidate {dlg.choice}")
+        return dlg.choice
+
     def _on_image_click(self, y, x):
         f = self.frame_slider.value()
         try:
@@ -203,13 +275,16 @@ class PolymerTrackerDialog(QDialog):
         if self.seed_mask.shape != (self.H, self.W):
             self.status.setText("Seed frame changed: re-click the polymer on the new frame.")
             return
+        confirm_fn = self._confirm_fn if self.chk_ask.isChecked() else None
         try:
             self.result = analyze_selected_polymer(
                 self.raw, self.masks, self.seed_mask, seed_frame=self.seed_frame,
                 n_segments=self.spin_segments.value(), width=self.spin_width.value(),
                 max_disp=self.spin_maxdisp.value(), max_gap=self.spin_maxgap.value(),
                 search_radius=self.spin_search.value(), min_score=self.spin_minscore.value(),
-                max_lag=self.spin_maxlag.value(), px_x=self.px_x, px_y=self.px_y, dt=self.dt)
+                max_lag=self.spin_maxlag.value(), px_x=self.px_x, px_y=self.px_y, dt=self.dt,
+                confirm_fn=confirm_fn, uncertainty_cost=self.spin_uncert.value(),
+                uncertain_band=self.spin_band.value())
         except Exception as exc:
             self.status.setText(f"Tracking failed: {exc}")
             return
