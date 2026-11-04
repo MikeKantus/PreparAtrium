@@ -14,12 +14,13 @@ from PySide6.QtCore import Qt, QTimer, QEvent
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QPushButton,
-    QSizePolicy, QSlider, QSpinBox, QSplitter, QVBoxLayout, QWidget,
+    QSizePolicy, QSlider, QSpinBox, QSplitter, QVBoxLayout, QWidget, QProgressDialog,
 )
 
 from gui.styles.app_theme import section_title
 from core.session_name import get_session_name, default_filename, save_dialog
 from core.video_annotations import COLOR_PALETTES
+from core.particle_vectors import particle_vector_map
 
 VECTOR_STEP = 20
 GRID_PRESETS = {"32 x 32": (32, 32), "64 x 64": (64, 64)}
@@ -31,11 +32,16 @@ ANGLE_PALETTES = ["hsv", "twilight", "twilight_shifted", "turbo", "viridis",
                   "plasma", "jet", "rainbow", "coolwarm", "cividis"]
 
 
-def _new_figure(pano=None):
-    """Figure with the panoramic image on the left and the returned axes (result map) on the right."""
-    fig = Figure(figsize=(10, 5), dpi=200)
-    FigureCanvasAgg(fig)
-    ax_pano, ax = fig.subplots(1, 2)
+def _new_figure(pano=None, below=False):
+    """Figure with the panoramic image beside (or below) the returned axes (result map)."""
+    if below:
+        fig = Figure(figsize=(5, 10), dpi=200)
+        FigureCanvasAgg(fig)
+        ax, ax_pano = fig.subplots(2, 1)
+    else:
+        fig = Figure(figsize=(10, 5), dpi=200)
+        FigureCanvasAgg(fig)
+        ax_pano, ax = fig.subplots(1, 2)
     if pano is not None:
         ax_pano.imshow(pano, cmap="gray")
     ax_pano.set_title("Panoramic image")
@@ -176,7 +182,17 @@ class MoviTrackWindow(QWidget):
                             self.btn_export_heatmap_csv, self.btn_export_vectors,
                             self.btn_export_heatmap, self.btn_export_vector_image)):
             controls.addWidget(b, i // 2, i % 2)
-
+        self.check_pano_below = QCheckBox("Panoramic image below")
+        controls.addWidget(self.check_pano_below, 4, 0, 1, 2)
+        self.btn_particle_vectors = QPushButton("Particle vector map")
+        self.spin_particle_points = QSpinBox()
+        self.spin_particle_points.setRange(1, 50)
+        self.spin_particle_points.setValue(3)
+        particle_row = QHBoxLayout()
+        particle_row.addWidget(self.btn_particle_vectors, 1)
+        particle_row.addWidget(QLabel("Points per particle:"))
+        particle_row.addWidget(self.spin_particle_points)
+        controls.addLayout(particle_row, 5, 0, 1, 2)
         self.btn_edit_mask = QPushButton("Edit mask / profiles...")
         self.btn_clear_mask = QPushButton("Clear custom mask")
         self.btn_clear_mask.setEnabled(False)
@@ -240,6 +256,7 @@ class MoviTrackWindow(QWidget):
         self.btn_heatmap_masked.clicked.connect(lambda: self.compute_heatmap(True))
         self.btn_vectors.clicked.connect(lambda: self.compute_vectors(False))
         self.btn_vectors_masked.clicked.connect(lambda: self.compute_vectors(True))
+        self.btn_particle_vectors.clicked.connect(self.compute_particle_vectors)
         self.btn_export_heatmap.clicked.connect(self.export_heatmap)
         self.btn_export_heatmap_csv.clicked.connect(self.export_heatmap_csv)
         self.btn_export_vectors.clicked.connect(self.export_vectors)
@@ -526,7 +543,7 @@ class MoviTrackWindow(QWidget):
         return pano
 
     def _heatmap_figure(self, residence, masked):
-        fig, ax = _new_figure(self._panorama(masked))
+        fig, ax = _new_figure(self._panorama(masked), self.check_pano_below.isChecked())
         im = ax.imshow(residence, cmap="inferno", vmin=0, vmax=1)
         ax.set_title("Residence heatmap" + (" (masked)" if masked else ""))
         fig.colorbar(im, ax=ax).set_label("Residence")
@@ -626,7 +643,32 @@ class MoviTrackWindow(QWidget):
         if len(vectors) == 0:
             self.status_label.setText("No vectors inside the mask")
             return
+        title = ("Masked vector field" if masked else "Vector field") + (
+            " (per frame step)" if consecutive else "")
+        self._present_vectors(vectors, masked, title,
+                              "masked_vector_field.csv" if masked else "vector_field.csv")
 
+    def compute_particle_vectors(self):
+        if self.custom_mask is None:
+            self.status_label.setText(
+                "Create a mask first (Edit mask / profiles): detect the skeletons and apply them as mask")
+            return
+        if len(self.custom_mask) < 2:
+            self.status_label.setText("At least two frames are required")
+            return
+        n_points = self.spin_particle_points.value()
+        dlg = QProgressDialog("Tracking particles...", None, 0, len(self.custom_mask), self)
+        dlg.setWindowModality(Qt.WindowModal)
+        dlg.setMinimumDuration(300)
+        vectors = particle_vector_map(self.custom_mask, n_points, progress=dlg.setValue)
+        dlg.close()
+        if len(vectors) == 0:
+            self.status_label.setText("No particles could be tracked across frames")
+            return
+        self._present_vectors(vectors, True, f"Particle vector map ({n_points} pts/particle, summed)",
+                              "particle_vector_map.csv")
+
+    def _present_vectors(self, vectors, masked, title, filename):
         xs, ys, dx, dy = vectors.T
         mag_px = np.hypot(dx, dy)
         angle = np.degrees(np.arctan2(dy, dx)) % 360.0
@@ -636,12 +678,13 @@ class MoviTrackWindow(QWidget):
         else:
             mag_nm = np.full_like(mag_px, np.nan)
         self.vector_data = np.column_stack((xs, ys, dx, dy, mag_px, mag_nm, angle))
-        self.vector_filename = "masked_vector_field.csv" if masked else "vector_field.csv"
+        self.vector_filename = filename
         self.btn_export_vector_image.setEnabled(True)
         self.btn_export_vectors.setEnabled(True)
-        fig, ax = _new_figure(self._panorama(masked))
-        ax.set_title(("Masked vector field" if masked else "Vector field")
-                     + (" (per frame step)" if consecutive else ""))
+        pano = self._panorama(masked)
+        fig, ax = _new_figure(pano, self.check_pano_below.isChecked())
+        ax.imshow(pano, cmap="gray")
+        ax.set_title(title)
         if mag_px.max() > 1e-6:
             from matplotlib.colors import Normalize
             q = ax.quiver(xs, ys, dx, dy, angle, cmap=self.combo_angle_palette.currentText(),

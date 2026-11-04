@@ -18,7 +18,7 @@ class MainWindow(QMainWindow):
         super().__init__()
 
         self.setWindowTitle("PreparAtrium – Temple Edition")
-        self.setMinimumSize(1600, 975)
+        self.setMinimumSize(1100, 650)
         # ============================================================
         #                   OVERLAY PARA DRIFT
         # ============================================================
@@ -47,7 +47,8 @@ class MainWindow(QMainWindow):
         left_layout = QVBoxLayout(self.left_panel)
 
         self.loader = AFMLoaderWidget(main_window=self)
-        self.loader.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self.loader.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        left_layout.setContentsMargins(0, 0, 0, 0)
         left_layout.addWidget(self.loader)
 
         # ============================================================
@@ -89,6 +90,8 @@ class MainWindow(QMainWindow):
         self.right_panel = QFrame()
         self.right_panel.setFrameShape(QFrame.StyledPanel)
         right_layout = QVBoxLayout(self.right_panel)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.setSpacing(0)
 
         btn_drift = QPushButton("Process drift")
         btn_drift.clicked.connect(self.open_drift_panel)
@@ -101,7 +104,6 @@ class MainWindow(QMainWindow):
         right_layout.addWidget(btn_drift)
         right_layout.addWidget(btn_kymo)
         right_layout.addWidget(btn_export)
-        right_layout.addStretch()
 
         # ============================================================
         #                   ADD PANELS TO SPLITTER
@@ -122,6 +124,8 @@ class MainWindow(QMainWindow):
         container = QWidget()
         container.setObjectName("veil")
         container_layout = QVBoxLayout(container)
+        self._container_layout = container_layout
+        self._container_default_margins = container_layout.contentsMargins()
 
         container_layout.addWidget(self.splitter_main, stretch=8)
         
@@ -235,28 +239,6 @@ class MainWindow(QMainWindow):
     # ============================================================
     #                   DRIFT PANEL (DROPDOWN)
     # ============================================================
-    def resizeEvent(self, event):
-        if hasattr(self, "_freeze_ratio") and self._freeze_ratio:
-            return super().resizeEvent(event)
-
-        # Mantener ratio 1536x1024
-        #               1680 / 1050
-        target_ratio = 1920 / 1080
-        w = self.width()
-        h = self.height()
-
-        current_ratio = w / h
-
-        if current_ratio > target_ratio:
-            new_w = int(h * target_ratio)
-            self.resize(new_w, h)
-        else:
-            new_h = int(w / target_ratio)
-            self.resize(w, new_h)
-
-        super().resizeEvent(event)
-
-
     def open_drift_panel(self):
         if self.afm_stack is None:
             self.video_label.setText("Load and send an AFM stack first")
@@ -270,7 +252,7 @@ class MainWindow(QMainWindow):
         if self.drift_widget is None:
             self.drift_widget = DriftWindow(self.afm_stack, self.afm_meta)
             # Lo añadimos al right_panel layout
-            self.right_panel.layout().addWidget(self.drift_widget)
+            self.right_panel.layout().addWidget(self.drift_widget, 1)
         else:
             self.drift_widget.reset_and_load_stack(self.afm_stack, self.afm_meta)
 
@@ -336,6 +318,8 @@ class MainWindow(QMainWindow):
 
         self.splitter_main.setSizes([left_w, center_w, right_w])
         self._freeze_ratio = True
+        # Let the drift videos reach the top edge of the window.
+        self._container_layout.setContentsMargins(0, 0, 0, 0)
 
 
 
@@ -377,6 +361,7 @@ class MainWindow(QMainWindow):
         self.center_panel.hide()
         self.right_panel.hide()
         self._freeze_ratio = False
+        self._container_layout.setContentsMargins(self._container_default_margins)
 
 
         # Restore loader (left panel)

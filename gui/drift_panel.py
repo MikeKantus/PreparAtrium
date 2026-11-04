@@ -32,7 +32,7 @@ from core.drift_tools import (
     ecc_align_first_global,
     ecc_align_final,
     align_with_auto_canvas,
-    crop_to_used_area,
+    crop_to_union_area,
 )
 from core.drift_pipeline import DriftPipeline
 
@@ -134,7 +134,7 @@ class DriftWindow(QWidget):
         self.frames = None
         self.original_frames = None
         self.current_stack = None
-        self.processed_stack = None
+        self.current_masks = None
         self.processed_masks = None
         self.processed_drifts = None
         self.tm_frames = None
@@ -161,6 +161,11 @@ class DriftWindow(QWidget):
         self.slider_original = QSlider(Qt.Horizontal)
         self.trim_start = QSlider(Qt.Horizontal)
         self.trim_end = QSlider(Qt.Horizontal)
+        self.label_trim_start = QLabel("Frame 0")
+        self.label_trim_end = QLabel("Frame 0")
+        for lbl in (self.label_trim_start, self.label_trim_end):
+            lbl.setMinimumWidth(70)
+        self.frame_offset = 0  # original index of the first frame kept after trims
         self.btn_trim = QPushButton("Apply trim")
         self.btn_restore = QPushButton("Restore original")
 
@@ -248,26 +253,36 @@ class DriftWindow(QWidget):
 
         left_panel = QWidget()
         left_layout = QVBoxLayout(left_panel)
-        left_layout.setContentsMargins(0, 0, 0, 0)
-        left_layout.setSpacing(0)
+        left_layout.setContentsMargins(10, 10, 10, 10)
+        left_layout.setSpacing(16)
 
         # LOAD + TRIM CONTROLS
         load_trim_box = QVBoxLayout()
+        load_trim_box.setSpacing(10)
         load_trim_box.addWidget(self.btn_load)
 
-        trim_row = QHBoxLayout()
-        trim_row.addWidget(QLabel("Start"))
-        trim_row.addWidget(self.trim_start, 1)
-        trim_row.addWidget(QLabel("End"))
-        trim_row.addWidget(self.trim_end, 1)
-        trim_row.addWidget(self.btn_trim)
-        trim_row.addWidget(self.btn_restore)
-        load_trim_box.addLayout(trim_row)
+        trim_start_row = QHBoxLayout()
+        trim_start_row.addWidget(QLabel("Start"))
+        trim_start_row.addWidget(self.trim_start, 1)
+        trim_start_row.addWidget(self.label_trim_start)
+        load_trim_box.addLayout(trim_start_row)
+
+        trim_end_row = QHBoxLayout()
+        trim_end_row.addWidget(QLabel("End"))
+        trim_end_row.addWidget(self.trim_end, 1)
+        trim_end_row.addWidget(self.label_trim_end)
+        load_trim_box.addLayout(trim_end_row)
+
+        trim_buttons_row = QHBoxLayout()
+        trim_buttons_row.addWidget(self.btn_trim)
+        trim_buttons_row.addWidget(self.btn_restore)
+        load_trim_box.addLayout(trim_buttons_row)
 
         left_layout.addLayout(load_trim_box)
 
         # PROCESSING CONTROLS (ECC, TM, etc.)
         processing_box = QVBoxLayout()
+        processing_box.setSpacing(12)
         processing_box.addWidget(section_title("Processing controls"))
 
         processing_buttons = [
@@ -279,7 +294,8 @@ class DriftWindow(QWidget):
         ]
 
         controls_grid = QGridLayout()
-        controls_grid.setSpacing(0)
+        controls_grid.setHorizontalSpacing(10)
+        controls_grid.setVerticalSpacing(10)
         for index, button in enumerate(processing_buttons):
             button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             controls_grid.addWidget(button, index // 2, index % 2)
@@ -288,6 +304,8 @@ class DriftWindow(QWidget):
 
         # Annotation controls
         annotation_layout = QGridLayout()
+        annotation_layout.setHorizontalSpacing(10)
+        annotation_layout.setVerticalSpacing(8)
         annotation_layout.addWidget(self.checkbox_overlay, 0, 0)
         annotation_layout.addWidget(self.checkbox_overlay_frame, 0, 1)
         annotation_layout.addWidget(QLabel("Text size"), 1, 0)
@@ -327,6 +345,7 @@ class DriftWindow(QWidget):
         
         current_v = QVBoxLayout(current_panel)
         current_v.setSpacing(0)
+        current_v.setContentsMargins(0, 0, 0, 0)
         current_v.addWidget(title_current)
         current_v.addWidget(self.label_current)
         current_v.setStretch(1, 1)
@@ -346,6 +365,7 @@ class DriftWindow(QWidget):
         
         processed_v = QVBoxLayout(processed_panel)
         processed_v.setSpacing(0)
+        processed_v.setContentsMargins(0, 0, 0, 0)
         processed_v.addWidget(title_processed)
         processed_v.addWidget(self.label_processed)
         processed_v.setStretch(1, 1)
@@ -395,6 +415,8 @@ class DriftWindow(QWidget):
         self.slider_original.valueChanged.connect(self.update_original_frame)
 
         self.btn_trim.clicked.connect(self.apply_trim)
+        self.trim_start.valueChanged.connect(self._on_trim_start_changed)
+        self.trim_end.valueChanged.connect(self._on_trim_end_changed)
         self.btn_restore.clicked.connect(self.restore_original)
 
         self.btn_align_initial_ecc.clicked.connect(self.align_initial_ecc)
@@ -429,6 +451,8 @@ class DriftWindow(QWidget):
         self.frames = self.stack.copy()
         self.original_frames = self.frames.copy()
         self.current_stack = self.frames.copy()
+        self.current_masks = None
+        self.frame_offset = 0
 
         # Clear all previews and calculated drift results
         self.processed_stack = None
@@ -455,6 +479,7 @@ class DriftWindow(QWidget):
         self.trim_start.setValue(0)
         self.trim_end.setMaximum(len(self.frames) - 1)
         self.trim_end.setValue(len(self.frames) - 1)
+        self._update_trim_labels()
 
         self.update_original_frame(0)
         self.update_current_frame(0)
@@ -505,6 +530,8 @@ class DriftWindow(QWidget):
         self.frames = read_avi_frames(path)
         self.original_frames = self.frames.copy()
         self.current_stack = self.frames.copy()
+        self.current_masks = None
+        self.frame_offset = 0
         self.processed_stack = None
         self.tm_drifts = None
 
@@ -542,7 +569,9 @@ class DriftWindow(QWidget):
 
         self.trim_start.setMaximum(len(self.frames) - 1)
         self.trim_end.setMaximum(len(self.frames) - 1)
+        self.trim_start.setValue(0)
         self.trim_end.setValue(len(self.frames) - 1)
+        self._update_trim_labels()
 
         # -------------------------
         # Update preview frames
@@ -608,7 +637,9 @@ class DriftWindow(QWidget):
                          Qt.KeepAspectRatio, Qt.SmoothTransformation)
         label.setPixmap(pix)
 
-    def _annotate_frame(self, frame, index, target_size=None):
+    def _annotate_frame(self, frame, index, target_size=None, layout_out=None):
+        # Overlays show the original frame number, also after trimming.
+        index += self.frame_offset
         return annotate_frame(
             frame, index, self.meta,
             show_timestamp=self.checkbox_overlay.isChecked(),
@@ -619,7 +650,24 @@ class DriftWindow(QWidget):
             scale_bar_color=self.combo_scale_bar_color.currentText(),
             color_palette=self.combo_color_palette.currentText(),
             target_size=target_size,
+            layout_out=layout_out,
         )
+
+    def _save_alpha_frames(self, folder, frames, masks):
+        """PNG sequence (BGRA) where the alignment padding is transparent.
+
+        AVI cannot carry an alpha channel, so transparency is delivered as PNG frames.
+        """
+        folder.mkdir(parents=True, exist_ok=True)
+        for index, frame in enumerate(frames):
+            layout = {}
+            bgr = self._annotate_frame(frame, index, (1024, 1024), layout_out=layout)
+            alpha = np.full(bgr.shape[:2], 255, dtype=np.uint8)
+            x, y, w, h = layout["img_x"], layout["img_y"], layout["img_w"], layout["img_h"]
+            m = cv2.resize(masks[index].astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST)
+            alpha[y:y + h, x:x + w] = m * 255
+            if not cv2.imwrite(str(folder / f"frame_{index:05d}.png"), np.dstack((bgr, alpha))):
+                raise OSError(f"Could not write frame {index} to {folder}")
 
     def _refresh_annotation_previews(self, *_):
         self.update_current_frame()
@@ -661,15 +709,14 @@ class DriftWindow(QWidget):
         accepted_masks = self.processed_masks
         if accepted_masks is not None and len(accepted_masks) == len(accepted_stack):
             try:
-                accepted_stack, accepted_masks = crop_to_used_area(
-                    accepted_stack, accepted_masks, margin=0
-                )
+                accepted_stack, accepted_masks = crop_to_union_area(accepted_stack, accepted_masks)
             except (ValueError, IndexError):
                 # Keep the full preview if no valid coverage region exists.
                 accepted_stack = self.processed_stack.copy()
                 accepted_masks = None
 
         self.current_stack = np.asarray(accepted_stack).copy()
+        self.current_masks = None if accepted_masks is None else np.asarray(accepted_masks, dtype=bool).copy()
         self.slider_current.setMaximum(len(self.current_stack) - 1)
         self.slider_current.setValue(0)
         self.update_current_frame(0)
@@ -698,13 +745,38 @@ class DriftWindow(QWidget):
     #                   TRIM
     # ============================================================
 
+    def _reset_trim_sliders(self):
+        last = len(self.frames) - 1
+        self.trim_start.setMaximum(last)
+        self.trim_end.setMaximum(last)
+        self.trim_start.setValue(0)
+        self.trim_end.setValue(last)
+        self._update_trim_labels()
+
+    def _update_trim_labels(self):
+        self.label_trim_start.setText(f"Frame {self.frame_offset + self.trim_start.value()}")
+        self.label_trim_end.setText(f"Frame {self.frame_offset + self.trim_end.value()}")
+
+    def _on_trim_start_changed(self, value):
+        if value > self.trim_end.value():
+            self.trim_end.setValue(value)
+        self._update_trim_labels()
+
+    def _on_trim_end_changed(self, value):
+        if value < self.trim_start.value():
+            self.trim_start.setValue(value)
+        self._update_trim_labels()
+
     def apply_trim(self):
         if self.frames is None:
             return
         s = self.trim_start.value()
         e = self.trim_end.value()
+        first, last = self.frame_offset + s, self.frame_offset + e
         self.frames = self.frames[s:e+1]
+        self.frame_offset = first
         self.current_stack = self.frames.copy()
+        self.current_masks = None
         self.processed_stack = None
         self.processed_masks = None
         self.processed_drifts = None
@@ -712,16 +784,19 @@ class DriftWindow(QWidget):
         self.slider_original.setMaximum(len(self.frames) - 1)
         self.slider_current.setMaximum(len(self.current_stack) - 1)
         self.slider_processed.setMaximum(0)
+        self._reset_trim_sliders()
         self.update_original_frame(0)
         self.update_current_frame(0)
         self.label_processed.setText("Processed stack not available")
-        self.status_label.setText(f"Trim applied: {s} → {e}")
+        self.status_label.setText(f"Trim applied: {first} → {last}")
 
     def restore_original(self):
         if self.original_frames is None:
             return
         self.frames = self.original_frames.copy()
+        self.frame_offset = 0
         self.current_stack = self.frames.copy()
+        self.current_masks = None
         self.processed_stack = None
         self.processed_masks = None
         self.processed_drifts = None
@@ -729,9 +804,7 @@ class DriftWindow(QWidget):
         self.slider_original.setMaximum(len(self.frames) - 1)
         self.slider_current.setMaximum(len(self.current_stack) - 1)
         self.slider_processed.setMaximum(0)
-        self.trim_start.setMaximum(len(self.frames) - 1)
-        self.trim_end.setMaximum(len(self.frames) - 1)
-        self.trim_end.setValue(len(self.frames) - 1)
+        self._reset_trim_sliders()
         self.update_original_frame(0)
         self.update_current_frame(0)
         self.label_processed.setText("Processed stack not available")
@@ -783,7 +856,7 @@ class DriftWindow(QWidget):
         # 5. Auto-crop to the area valid in every frame
         valid_masks = ecc_masks_raw
         try:
-            ecc_frames, valid_masks = crop_to_used_area(ecc_frames, valid_masks)
+            ecc_frames, valid_masks = crop_to_union_area(ecc_frames, valid_masks)
         except ValueError:
             self.status_label.setText("ECC produced no valid frame coverage")
             return
@@ -827,7 +900,7 @@ class DriftWindow(QWidget):
 
         ecc_frames, ecc_masks, transforms, H_pad, W_pad = pipeline.run_ecc1_sequential()
         try:
-            ecc_frames, ecc_masks = crop_to_used_area(ecc_frames, ecc_masks)
+            ecc_frames, ecc_masks = crop_to_union_area(ecc_frames, ecc_masks)
         except ValueError:
             self.status_label.setText("Sequential ECC produced no valid frame coverage")
             return
@@ -1148,7 +1221,7 @@ class DriftWindow(QWidget):
         )
 
         try:
-            ecc_frames, mask_ecc = crop_to_used_area(ecc_frames, ecc_masks_raw)
+            ecc_frames, mask_ecc = crop_to_union_area(ecc_frames, ecc_masks_raw)
         except ValueError:
             self.status_label.setText("Fine ECC produced no valid frame coverage")
             return
@@ -1330,11 +1403,23 @@ class DriftWindow(QWidget):
         finally:
             writer.release()
 
+        # --- Transparent padding: AVI has no alpha, so also write a BGRA PNG sequence ---
+        alpha_folder = None
+        masks = self.current_masks
+        if masks is not None and masks.shape == frames.shape and not masks.all():
+            alpha_folder = video_path.with_name(video_path.stem + "_alpha_png")
+            try:
+                self._save_alpha_frames(alpha_folder, frames, masks)
+            except OSError as error:
+                self.status_label.setText(f"Video saved, but transparent PNG frames failed: {error}")
+                return
+
         # --- Save metadata safely ---
         export_metadata = {
             "source_metadata": self.meta or {},
             "export": {
                 "video_file": video_path.name,
+                "transparent_png_folder": alpha_folder.name if alpha_folder else None,
                 "codec": "XVID",
                 "fps": fps,
                 "frame_count": int(frames.shape[0]),
@@ -1364,7 +1449,8 @@ class DriftWindow(QWidget):
             self.status_label.setText(f"Video saved, but metadata failed: {error}")
             return
 
-        self.status_label.setText(f"Aligned video and metadata saved: {video_path.name}")
+        extra = f" + transparent PNG frames ({alpha_folder.name})" if alpha_folder else ""
+        self.status_label.setText(f"Aligned video and metadata saved: {video_path.name}{extra}")
 
 
     @staticmethod

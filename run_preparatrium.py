@@ -25,5 +25,5 @@ from gui.styles.app_theme import apply_theme
 app = QApplication(sys.argv)
 apply_theme(app)
 win = MainWindow()
-win.show()
+win.showMaximized()
 sys.exit(app.exec())
