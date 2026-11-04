@@ -174,6 +174,7 @@ class MoviTrackWindow(QWidget):
         # Keep separate button references for backward compatibility in methods
         self.btn_export_heatmap_csv = self.btn_export_heatmap
         self.btn_export_vector_image = self.btn_export_vectors
+        self.btn_track_polymer = QPushButton("Track selected polymer...")
 
         self.btn_export_heatmap.setEnabled(False)
         self.btn_export_vectors.setEnabled(False)
@@ -198,6 +199,7 @@ class MoviTrackWindow(QWidget):
         tools_row.addWidget(QLabel("Points per particle:"))
         tools_row.addWidget(self.spin_particle_points)
         tools_row.addWidget(self.check_pano_below)
+        tools_row.addWidget(self.btn_track_polymer)
         controls.addLayout(tools_row, 0, 0, 1, 2)
         
         # Export overlay: Export buttons in one row
@@ -283,6 +285,7 @@ class MoviTrackWindow(QWidget):
         self.check_roi.toggled.connect(self.btn_roi.setEnabled)
         self.check_roi.toggled.connect(self._update_roi_label)
         self.btn_roi.clicked.connect(self.select_roi)
+        self.btn_track_polymer.clicked.connect(self.track_polymer)
 
         calib = _pixel_size_nm(self.meta, self.stack.shape[1:])
         if calib:
@@ -498,6 +501,20 @@ class MoviTrackWindow(QWidget):
         if dlg.exec() and dlg.roi:
             self.roi = dlg.roi
         self._update_roi_label()
+
+    def _analysis_masks(self):
+        """Per-frame bool masks: the edited custom masks if present, else per-frame Otsu."""
+        if self.custom_mask is not None:
+            return np.asarray(self.custom_mask, dtype=bool)
+        return np.stack([clean_mask(sample_mask_otsu(f)) > 0 for f in self.stack])
+
+    def track_polymer(self):
+        """Open the selected-polymer tracker: click a polymer, split it into segments,
+        follow each segment and decompose the motion (see core/polymer_track.py)."""
+        from gui.polymer_tracker_dialog import PolymerTrackerDialog
+        dlg = PolymerTrackerDialog(self.stack, self.raw_stack, self._analysis_masks(),
+                                   meta=self.meta, parent=self)
+        dlg.exec()
 
     def _update_roi_label(self, *_):
         if self.check_roi.isChecked() and self.roi:
