@@ -623,7 +623,10 @@ class AFMLoaderWidget(QWidget):
 
         self.slider_lower = QSlider(Qt.Horizontal)
         self.slider_upper = QSlider(Qt.Horizontal)
-        self.checkbox_overlay = QCheckBox("Overlay timestamp")
+        self.slider_lower.setRange(0, 100)
+        self.slider_upper.setRange(0, 100)
+        self.slider_upper.setValue(100)
+        self.checkbox_overlay =  QCheckBox("Overlay timestamp")
         self.checkbox_overlay_frame = QCheckBox("Overlay frame #")
         self.combo_overlay_text_size = QComboBox()
         self.combo_overlay_text_size.addItems(["Small", "Medium", "Large"])
@@ -638,9 +641,9 @@ class AFMLoaderWidget(QWidget):
         self.btn_set_grayscale_median = QPushButton("Set median")
         self.btn_set_grayscale_max = QPushButton("Set max")
 
-        display_grid.addWidget(QLabel("Histogram lower %"), 0, 0)
+        display_grid.addWidget(QLabel("Lower threshold"), 0, 0)
         display_grid.addWidget(self.slider_lower, 0, 1, 1, 3)
-        display_grid.addWidget(QLabel("Histogram upper %"), 1, 0)
+        display_grid.addWidget(QLabel("Upper threshold"), 1, 0)
         display_grid.addWidget(self.slider_upper, 1, 1, 1, 3)
         display_grid.addWidget(self.checkbox_overlay, 2, 0)
         display_grid.addWidget(self.checkbox_overlay_frame, 2, 1)
@@ -2308,8 +2311,8 @@ class AFMLoaderWidget(QWidget):
         self.processed_stack = self.current_stack.copy()
         self.update_preview()
         self._recompute_grayscale_max(self.current_stack)
-        self.meta.setdefault("processing_history", []).append("Editing restarted")
-        self.list_history.clear("Editing restarted")
+        self.meta["processing_history"] = []
+        self.list_history.clear()
         self.status_label.setText("Editing restarted. Current stack reset.")
 
     def _on_processing_finished(self, stack):
@@ -3079,24 +3082,25 @@ class AFMLoaderWidget(QWidget):
         template = self.meta.get("processing_templates", {}).get(name)
         if template:
             self._apply_template(template)
+    def _templates_dir(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        path = os.path.join(root, "Templates")
+        os.makedirs(path, exist_ok=True)
+        return path
+
     def _save_current_template(self):
         if not self.current_template:
             self.status_label.setText("No template to save.")
             return
 
-        last_dir = self.meta.get("last_save_template_dir", "")
-
-        path, _ = save_dialog(
+        path, _ = QFileDialog.getSaveFileName(
             self,
-            "afm_save_template",
             "Save template",
-            os.path.join(last_dir, "template.json"),
+            os.path.join(self._templates_dir(), "template.json"),
             "JSON Files (*.json)"
         )
         if not path:
             return
-
-        self.meta["last_save_template_dir"] = os.path.dirname(path)
 
         with open(path, "w") as fh:
             json.dump(self.current_template, fh, indent=2)
@@ -3104,18 +3108,14 @@ class AFMLoaderWidget(QWidget):
         self.status_label.setText(f"Template saved to {path}")
 
     def _load_template(self):
-        last_dir = self.meta.get("last_load_template_dir", "")
-
         path, _ = QFileDialog.getOpenFileName(
             self,
             "Load processing template",
-            last_dir,
+            self._templates_dir(),
             "Template files (*.json);;All files (*)"
         )
         if not path:
             return
-
-        self.meta["last_load_template_dir"] = os.path.dirname(path)
 
         try:
             with open(path, "r") as fh:

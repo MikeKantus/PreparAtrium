@@ -31,10 +31,15 @@ ANGLE_PALETTES = ["hsv", "twilight", "twilight_shifted", "turbo", "viridis",
                   "plasma", "jet", "rainbow", "coolwarm", "cividis"]
 
 
-def _new_figure():
-    fig = Figure(figsize=(5, 5), dpi=200)
+def _new_figure(pano=None):
+    """Figure with the panoramic image on the left and the returned axes (result map) on the right."""
+    fig = Figure(figsize=(10, 5), dpi=200)
     FigureCanvasAgg(fig)
-    return fig, fig.add_subplot(111)
+    ax_pano, ax = fig.subplots(1, 2)
+    if pano is not None:
+        ax_pano.imshow(pano, cmap="gray")
+    ax_pano.set_title("Panoramic image")
+    return fig, ax
 
 
 def _to_uint8(stack, lo=None, hi=None):
@@ -508,8 +513,16 @@ class MoviTrackWindow(QWidget):
         self._show_video_frame(self.video_slider.value())
 
     # ------------------------------------------------------------
+    def _panorama(self, masked):
+        pano = np.mean(self.stack, axis=0).astype(np.uint8)
+        if masked:
+            region = (self.custom_mask.any(axis=0) if self.custom_mask is not None
+                      else self._static_mask() > 0)
+            pano = np.where(region, pano, 0)
+        return pano
+
     def _heatmap_figure(self, residence, masked):
-        fig, ax = _new_figure()
+        fig, ax = _new_figure(self._panorama(masked))
         im = ax.imshow(residence, cmap="inferno", vmin=0, vmax=1)
         ax.set_title("Residence heatmap" + (" (masked)" if masked else ""))
         fig.colorbar(im, ax=ax).set_label("Residence")
@@ -530,6 +543,7 @@ class MoviTrackWindow(QWidget):
                 segs.append(seg)
             residence = np.mean(segs, axis=0)
         self.residence_last = residence
+        self.residence_masked = masked
         self._show_figure(self._heatmap_figure(residence, masked))
         self.btn_export_heatmap.setEnabled(True)
         self.status_label.setText("Masked heatmap computed" if masked else "Heatmap computed")
@@ -548,9 +562,9 @@ class MoviTrackWindow(QWidget):
 
         if not path:
             return
-        fig = self._heatmap_figure(self.residence_last, False)
+        fig = self._heatmap_figure(self.residence_last, self.residence_masked)
         fig.savefig(path, dpi=300, bbox_inches="tight")
-        self.status_label.setText("Heatmap exported")
+        self.status_label.setText("Heatmap exported (panoramic image + heatmap)")
 
     # ------------------------------------------------------------
     @staticmethod
@@ -598,13 +612,7 @@ class MoviTrackWindow(QWidget):
         self.vector_filename = "masked_vector_field.csv" if masked else "vector_field.csv"
         self.btn_export_vector_image.setEnabled(True)
         self.btn_export_vectors.setEnabled(True)
-        pano = np.mean(self.stack, axis=0).astype(np.uint8)
-        if masked:
-            region = (self.custom_mask.any(axis=0) if self.custom_mask is not None
-                      else self._static_mask() > 0)
-            pano = np.where(region, pano, 0)
-        fig, ax = _new_figure()
-        ax.imshow(pano, cmap="gray")
+        fig, ax = _new_figure(self._panorama(masked))
         ax.set_title(("Masked vector field" if masked else "Vector field")
                      + (" (per frame step)" if consecutive else ""))
         if mag_px.max() > 1e-6:
