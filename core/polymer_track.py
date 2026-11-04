@@ -54,15 +54,21 @@ def _gap_runs(present):
 
 
 def track_selected_object(masks, seed_mask, seed_frame=0, max_disp=15.0, max_gap=5,
-                          min_area=20, infl_radius=5):
+                          min_area=20, infl_radius=5, confirm_fn=None,
+                          uncertainty_cost=0.7, ambig_margin=0.15):
     """Follow the object selected by `seed_mask` on `seed_frame` through `masks` (T, H, W).
 
     The search gate grows as max_disp * sqrt(gap), so a polymer that disappears for a
     few frames (detachment) is re-acquired; a disappearance longer than max_gap ends
-    the track in that direction (permanent loss). Returns None if the seed matches
-    nothing, else a dict with per-frame arrays (NaN while missing): present (T,),
-    pos (T, 2), area (T,), plus the missing-frame gap runs and the selected track's
-    frame list.
+    the track in that direction (permanent loss).
+
+    If `confirm_fn` is given, it is called whenever the best candidate is uncertain
+    (cost > uncertainty_cost) or ambiguous (a second candidate within ambig_margin):
+    confirm_fn(frame=f, kind="object", candidates=[{pos, area, cost}, ...],
+    last_pos=...) must return the index of the chosen candidate, or None to treat the
+    frame as missing. Returns None if the seed matches nothing, else a dict with
+    per-frame arrays (NaN while missing): present (T,), pos (T, 2), area (T,), plus the
+    missing-frame gap runs and the selected track's frame list.
     """
     masks = np.asarray(masks, dtype=bool)
     T = len(masks)
@@ -90,7 +96,7 @@ def track_selected_object(masks, seed_mask, seed_frame=0, max_disp=15.0, max_gap
                 break
             gap += 1
             gate = max_disp * np.sqrt(gap)
-            best, best_cost = None, None
+            cands = []
             for o in dets[f]:
                 d = float(np.hypot(*(o["pos"] - last["pos"])))
                 if d > gate:
@@ -98,12 +104,24 @@ def track_selected_object(masks, seed_mask, seed_frame=0, max_disp=15.0, max_gap
                 c = d / gate
                 if gap == 1 and np.intersect1d(last["idx"], o["idx"], assume_unique=True).size:
                     c *= 0.5
-                if best_cost is None or c < best_cost:
-                    best, best_cost = o, c
-            if best is None:
+                cands.append((c, o))
+            if not cands:
                 if gap > max_gap:
                     break
                 continue
+            cands.sort(key=lambda t: t[0])
+            best_cost, best = cands[0]
+            ambiguous = len(cands) > 1 and cands[1][0] <= best_cost + ambig_margin
+            if confirm_fn is not None and (best_cost > uncertainty_cost or ambiguous):
+                choice = confirm_fn(
+                    frame=f, kind="object", last_pos=last["pos"].copy(),
+                    candidates=[{"pos": o["pos"].copy(), "area": o["area"], "cost": c}
+                                for c, o in cands])
+                if choice is None or not (0 <= int(choice) < len(cands)):
+                    if gap > max_gap:
+                        break
+                    continue
+                best = cands[int(choice)][1]
             pos[f] = best["pos"]
             area[f] = best["area"]
             present[f] = True
@@ -171,13 +189,19 @@ def segment_masks(shape, centerline, splits, width=2):
 
 
 def track_segments(frames, seg_masks_ref, ref_frame=0, obj_track=None, search_radius=30,
-                   max_gap=5, min_score=0.4, gap_growth=2.0):
+                   max_gap=5, min_score=0.4, gap_growth=2.0, confirm_fn=None,
+                   uncertain_band=0.15, ambig_margin=0.05):
     """Follow each reference segment mask through `frames` (T, H, W) by local template
     matching (TM_CCOEFF_NORMED) in a window around the predicted position.
 
     The prediction is the tracked object centroid (`obj_track` from track_selected_object)
     plus the segment offset at ref_frame; the window grows with the number of consecutive
     missing frames. A run of more than max_gap low-score frames stops that segment.
+
+    If `confirm_fn` is given, it is called when the best match score is below min_score
+    (but within uncertain_band) or when several peaks are almost equally good: call
+    confirm_fn(frame=f, kind="segment", segment=k, candidates=[{pos, score}, ...],
+    last_pos=...) and return the chosen index, or None to treat the frame as missing.
     Returns pos (K, T, 2) in (y, x) with NaN while missing, and scores (K, T).
     """
     frames = np.asarray(frames, dtype=np.float32)
@@ -230,14 +254,27 @@ def track_segments(frames, seg_masks_ref, ref_frame=0, obj_track=None, search_ra
             wx0, wx1 = max(cx - half, 0), min(cx + half + 1, W)
             win = frames[f, wy0:wy1, wx0:wx1]
             found = False
+            asked = False
             if win.shape[0] >= th and win.shape[1] >= tw:
                 res = cv2.matchTemplate(win, tmpl, cv2.TM_CCOEFF_NORMED)
                 if np.isfinite(res).any():
                     max_val = float(np.nanmax(res))
                     scores[k, f] = max_val
-                    thr = max(min_score, max_val - 0.05)
-                    cand = np.argwhere(res >= thr)
-                    if len(cand):
+                    cand = np.argwhere(res >= max(min_score, max_val - ambig_margin))
+                    cand_all = np.argwhere(res >= max(min_score - uncertain_band,
+                                                      max_val - ambig_margin))
+                    if confirm_fn is not None and len(cand_all) and (max_val < min_score or len(cand) > 1):
+                        asked = True
+                        choice = confirm_fn(
+                            frame=f, kind="segment", segment=k, last_pos=last.copy(),
+                            candidates=[{"pos": (wy0 + c[0] + th / 2.0, wx0 + c[1] + tw / 2.0),
+                                         "score": float(res[tuple(c)])} for c in cand_all])
+                        if choice is not None and 0 <= int(choice) < len(cand_all):
+                            loc = cand_all[int(choice)]
+                            pos[k, f] = (wy0 + loc[0] + th / 2.0, wx0 + loc[1] + tw / 2.0)
+                            last, gap = pos[k, f], 0
+                            found = True
+                    if not found and not asked and len(cand):
                         centers = cand.astype(float) + np.array([th / 2.0, tw / 2.0])
                         pred_local = np.array([pred[0] - wy0, pred[1] - wx0])
                         j = int(np.argmin(np.hypot(*(centers - pred_local).T)))
@@ -346,7 +383,9 @@ def quiver_vectors(pos, disp=None):
 def analyze_selected_polymer(frames, masks, seed_mask, seed_frame=0, n_segments=5,
                              segment_length_px=None, width=2, max_disp=15.0, max_gap=5,
                              min_area=20, search_radius=30, min_score=0.4,
-                             max_lag=None, px_x=1.0, px_y=1.0, dt=1.0):
+                             max_lag=None, px_x=1.0, px_y=1.0, dt=1.0,
+                             confirm_fn=None, uncertainty_cost=0.7, ambig_margin=0.15,
+                             uncertain_band=0.15):
     """Full selected-polymer analysis: object track, segment tracks, per-segment vector
     map, motion decomposition and MSD (whole polymer + per segment).
 
@@ -358,7 +397,8 @@ def analyze_selected_polymer(frames, masks, seed_mask, seed_frame=0, n_segments=
     T = len(frames)
     comp, seed_label = select_component(masks[seed_frame], seed_mask=seed_mask)
     obj = track_selected_object(masks, seed_mask, seed_frame=seed_frame, max_disp=max_disp,
-                                max_gap=max_gap, min_area=min_area)
+                                max_gap=max_gap, min_area=min_area, confirm_fn=confirm_fn,
+                                uncertainty_cost=uncertainty_cost, ambig_margin=ambig_margin)
     if obj is None:
         raise ValueError("seed_mask does not match any object on seed_frame")
     centerline = centerline_of(comp)
@@ -369,7 +409,8 @@ def analyze_selected_polymer(frames, masks, seed_mask, seed_frame=0, n_segments=
     seg_m = segment_masks(masks.shape[1:], centerline, splits, width=width)
     seg_pos, seg_scores = track_segments(frames, seg_m, ref_frame=seed_frame, obj_track=obj,
                                          search_radius=search_radius, max_gap=max_gap,
-                                         min_score=min_score)
+                                         min_score=min_score, confirm_fn=confirm_fn,
+                                         uncertain_band=uncertain_band, ambig_margin=ambig_margin)
     disp = segment_displacements(seg_pos)
     decomp = motion_decomposition(seg_pos)
     max_lag = int(max_lag or min(30, T - 1))

@@ -201,3 +201,63 @@ def test_analyze_selected_polymer_end_to_end(data):
     assert np.nanmean(res["msd_whole"]["msd"][:3]) >= 0.5
     assert np.isfinite(res["msd_segments"]["ens"]).any()
     assert res["quiver"].shape[1] == 4
+
+
+def _bar(x, y0=15, y1=75, n=61):
+    cl = np.column_stack([np.linspace(y0, y1, n), np.full(n, float(x))])
+    return draw_centerline_mask((H, W), cl, width=3)
+
+
+def test_object_confirm_disambiguates_two_polymers():
+    masks = np.zeros((3, H, W), dtype=bool)
+    masks[0] = _bar(20)
+    masks[1] = _bar(14) | _bar(26)
+    masks[2] = _bar(27)
+    calls = []
+
+    def confirm(frame, kind, candidates, last_pos=None, segment=None):
+        calls.append((frame, kind, len(candidates)))
+        return int(np.argmax([c["pos"][1] for c in candidates]))
+
+    obj = track_selected_object(masks, masks[0], seed_frame=0, max_disp=10.0, max_gap=2,
+                                confirm_fn=confirm)
+    assert obj is not None
+    assert calls and calls[0][0] == 1 and calls[0][1] == "object"
+    assert obj["pos"][1][1] == pytest.approx(26.0, abs=1.5)
+    assert obj["present"][2]
+
+
+def test_object_confirm_none_marks_gap_and_stops():
+    masks = np.zeros((3, H, W), dtype=bool)
+    masks[0] = _bar(20)
+    masks[1] = _bar(14) | _bar(26)
+    masks[2] = _bar(27)
+    obj = track_selected_object(masks, masks[0], seed_frame=0, max_disp=10.0, max_gap=0,
+                                confirm_fn=lambda **kw: None)
+    assert obj["present"].tolist() == [True, False, False]
+
+
+def test_segment_confirm_on_low_score(data):
+    frames, masks = data
+    rng = np.random.default_rng(7)
+    frames2 = frames.copy()
+    frames2[5] = (frames[5] + rng.normal(0.0, 6.0, size=(H, W))).astype(np.float32)
+    cl = centerline_of(masks[0])
+    splits = split_centerline(cl, n_segments=4)
+    seg_m = segment_masks((H, W), cl, splits, width=3)
+    obj = track_selected_object(masks, masks[0], seed_frame=0, max_disp=8.0, max_gap=5)
+    pos_auto, scores_auto = track_segments(frames2, seg_m, ref_frame=0, obj_track=obj,
+                                           search_radius=20, max_gap=5, min_score=0.5)
+    assert np.isnan(pos_auto[:, 5]).all()
+    assert scores_auto[:, 5].max() < 0.5
+    seen = []
+
+    def confirm(frame, kind, candidates, last_pos=None, segment=None):
+        seen.append((frame, kind, segment))
+        return 0
+
+    pos_cf, _ = track_segments(frames2, seg_m, ref_frame=0, obj_track=obj,
+                               search_radius=20, max_gap=5, min_score=0.5, confirm_fn=confirm,
+                               uncertain_band=0.25)
+    assert seen and all(k == "segment" for _, k, _ in seen)
+    assert np.isfinite(pos_cf[:, 5]).all()
