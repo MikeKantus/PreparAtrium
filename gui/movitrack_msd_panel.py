@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QVBoxLayout, QWidget, QApplication,
 )
 
-from core.session_name import default_filename, save_dialog
+from core.session_name import save_dialog
 from core.msd_tools import (
     analyze, extract_objects, flow_tracers, join_tracks, link_objects, motion_type,
 )
@@ -326,9 +326,13 @@ class MsdPanel(QWidget):
         if not (self.res_obj or self.res_tr):
             QMessageBox.information(self, "MoviTrack", "Nothing to export yet.")
             return
-        path = save_dialog(self, "movitrack_msd", "Save MSD results", default_filename("msd.csv", "_msd.csv"), "CSV Files (*.csv)")[0]
+        path = save_dialog(
+            self, "movitrack_profiles", "Save MSD results",
+            self.ed.default_export_name("_msd.csv", "msd.csv"), "CSV Files (*.csv)")[0]
         if not path:
             return
+        if not path.lower().endswith(".csv"):
+            path += ".csv"
         ed = self.ed
         stem = os.path.splitext(path)[0]
         u, tl, _ = self._units()

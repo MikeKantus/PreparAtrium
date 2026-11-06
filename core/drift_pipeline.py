@@ -7,7 +7,7 @@ from core.drift_tools import (
     template_matching_sequential,
     ecc_align_final,
     align_with_auto_canvas,
-    crop_to_used_area,
+    crop_to_union_area,
     sample_mask_otsu,
     clean_mask,
     propagate_mask,
@@ -34,13 +34,13 @@ class DriftPipeline:
     def run_tm_global(self, ecc1_stack):
         drifts, conf = template_matching_global(ecc1_stack)
         aligned, masks = align_with_auto_canvas(ecc1_stack, drifts)
-        aligned, masks = crop_to_used_area(aligned, masks)
+        aligned, masks = crop_to_union_area(aligned, masks)
         return aligned, masks, drifts, conf
 
     def run_tm_sequential(self, ecc1_stack):
         drifts, conf = template_matching_sequential(ecc1_stack)
         aligned, masks = align_with_auto_canvas(ecc1_stack, drifts)
-        aligned, masks = crop_to_used_area(aligned, masks)
+        aligned, masks = crop_to_union_area(aligned, masks)
         return aligned, masks, drifts, conf
 
     def run_ecc2(self, drift_stack, drift_vectors):

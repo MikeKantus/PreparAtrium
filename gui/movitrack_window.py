@@ -4,6 +4,7 @@
 Works on an already drift-corrected stack, so no alignment is done here.
 """
 import json
+import os
 
 import cv2
 import numpy as np
@@ -14,12 +15,13 @@ from PySide6.QtCore import Qt, QTimer, QEvent
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QPushButton,
-    QSizePolicy, QSlider, QSpinBox, QSplitter, QVBoxLayout, QWidget,
+    QSizePolicy, QSlider, QSpinBox, QSplitter, QVBoxLayout, QWidget, QProgressDialog,
 )
 
 from gui.styles.app_theme import section_title
 from core.session_name import get_session_name, default_filename, save_dialog
 from core.video_annotations import COLOR_PALETTES
+from core.particle_vectors import particle_vector_map
 
 VECTOR_STEP = 20
 GRID_PRESETS = {"32 x 32": (32, 32), "64 x 64": (64, 64)}
@@ -31,10 +33,20 @@ ANGLE_PALETTES = ["hsv", "twilight", "twilight_shifted", "turbo", "viridis",
                   "plasma", "jet", "rainbow", "coolwarm", "cividis"]
 
 
-def _new_figure():
-    fig = Figure(figsize=(5, 5), dpi=200)
-    FigureCanvasAgg(fig)
-    return fig, fig.add_subplot(111)
+def _new_figure(pano=None, below=False):
+    """Figure with the panoramic image beside (or below) the returned axes (result map)."""
+    if below:
+        fig = Figure(figsize=(5, 10), dpi=200)
+        FigureCanvasAgg(fig)
+        ax, ax_pano = fig.subplots(2, 1)
+    else:
+        fig = Figure(figsize=(10, 5), dpi=200)
+        FigureCanvasAgg(fig)
+        ax_pano, ax = fig.subplots(1, 2)
+    if pano is not None:
+        ax_pano.imshow(pano, cmap="gray")
+    ax_pano.set_title("Panoramic image")
+    return fig, ax
 
 
 def _to_uint8(stack, lo=None, hi=None):
@@ -139,23 +151,34 @@ class MoviTrackWindow(QWidget):
         self._static_cache = None
         self.roi = None
         self.residence_last = None
+        self.residence_masked = False
         self.residence_mask = None
         self.vector_data = None
         self.vector_filename = "vector_field.csv"
         self._last_fig_pixmap = None
+        self.current_vector_type = None  # "vectors", "particle_vectors"
 
         self.btn_heatmap = QPushButton("Heatmap")
         self.btn_heatmap_masked = QPushButton("Heatmap (masked)")
         self.btn_vectors = QPushButton("Vector field")
         self.btn_vectors_masked = QPushButton("Vector field (masked)")
-        self.btn_export_heatmap = QPushButton("Export heatmap (PNG)")
-        self.btn_export_vectors = QPushButton("Export vector field (CSV)")
-        self.btn_export_vector_image = QPushButton("Export vector field (PNG)")
-        self.btn_export_vector_image.setEnabled(False)
+        self.btn_particle_vectors = QPushButton("Particle vector map")
+        self.spin_particle_points = QSpinBox()
+        self.spin_particle_points.setRange(1, 50)
+        self.spin_particle_points.setValue(3)
+
+        self.btn_export_heatmap = QPushButton("Export heatmap")
+        self.btn_export_vectors = QPushButton("Export vector field")
+        self.btn_export_particle_vectors = QPushButton("Export particle vectors")
+        
+        # Keep separate button references for backward compatibility in methods
+        self.btn_export_heatmap_csv = self.btn_export_heatmap
+        self.btn_export_vector_image = self.btn_export_vectors
         self.btn_track_polymer = QPushButton("Track selected polymer...")
 
         self.btn_export_heatmap.setEnabled(False)
         self.btn_export_vectors.setEnabled(False)
+        self.btn_export_particle_vectors.setEnabled(False)
 
         self.display = QLabel("No result yet")
         self.display.setAlignment(Qt.AlignCenter)
@@ -164,12 +187,28 @@ class MoviTrackWindow(QWidget):
         self.status_label = QLabel()
 
         controls = QGridLayout()
-        for i, b in enumerate((self.btn_heatmap, self.btn_heatmap_masked,
-                            self.btn_vectors, self.btn_vectors_masked,
-                            self.btn_export_heatmap, self.btn_export_vectors,
-                            self.btn_export_vector_image, self.btn_track_polymer)):
-            controls.addWidget(b, i // 2, i % 2)
-
+        
+        # Tools overlay: Computation buttons in one row
+        self.check_pano_below = QCheckBox("Panoramic image below")
+        tools_row = QHBoxLayout()
+        tools_row.addWidget(self.btn_heatmap)
+        tools_row.addWidget(self.btn_heatmap_masked)
+        tools_row.addWidget(self.btn_vectors)
+        tools_row.addWidget(self.btn_vectors_masked)
+        tools_row.addWidget(self.btn_particle_vectors, 1)
+        tools_row.addWidget(QLabel("Points per particle:"))
+        tools_row.addWidget(self.spin_particle_points)
+        tools_row.addWidget(self.check_pano_below)
+        tools_row.addWidget(self.btn_track_polymer)
+        controls.addLayout(tools_row, 0, 0, 1, 2)
+        
+        # Export overlay: Export buttons in one row
+        export_row = QHBoxLayout()
+        export_row.addWidget(self.btn_export_heatmap)
+        export_row.addWidget(self.btn_export_vectors)
+        export_row.addWidget(self.btn_export_particle_vectors)
+        export_row.addStretch()
+        controls.addLayout(export_row, 1, 0, 1, 2)
         self.btn_edit_mask = QPushButton("Edit mask / profiles...")
         self.btn_clear_mask = QPushButton("Clear custom mask")
         self.btn_clear_mask.setEnabled(False)
@@ -233,8 +272,10 @@ class MoviTrackWindow(QWidget):
         self.btn_heatmap_masked.clicked.connect(lambda: self.compute_heatmap(True))
         self.btn_vectors.clicked.connect(lambda: self.compute_vectors(False))
         self.btn_vectors_masked.clicked.connect(lambda: self.compute_vectors(True))
-        self.btn_export_heatmap.clicked.connect(self.export_heatmap)
-        self.btn_export_vectors.clicked.connect(self.export_vectors)
+        self.btn_particle_vectors.clicked.connect(self.compute_particle_vectors)
+        self.btn_export_heatmap.clicked.connect(self.export_heatmap_combined)
+        self.btn_export_vectors.clicked.connect(self.export_vectors_combined)
+        self.btn_export_particle_vectors.clicked.connect(self.export_particle_vectors_combined)
         self.btn_edit_mask.clicked.connect(self.edit_mask)
         self.btn_clear_mask.clicked.connect(self.clear_custom_mask)
         self.btn_save_masked.clicked.connect(self.save_masked_video)
@@ -244,7 +285,6 @@ class MoviTrackWindow(QWidget):
         self.check_roi.toggled.connect(self.btn_roi.setEnabled)
         self.check_roi.toggled.connect(self._update_roi_label)
         self.btn_roi.clicked.connect(self.select_roi)
-        self.btn_export_vector_image.clicked.connect(self.export_vector_image)
         self.btn_track_polymer.clicked.connect(self.track_polymer)
 
         calib = _pixel_size_nm(self.meta, self.stack.shape[1:])
@@ -429,10 +469,13 @@ class MoviTrackWindow(QWidget):
         calib = _pixel_size_nm(self.meta, self.stack.shape[1:])
         z_amp = self.meta.get("z_display_max_nm") or self.meta.get("z_scale_max_nm")
         fps = self.meta.get("real_fps") or self.meta.get("fps") or self.meta.get("frame_rate_fps")
+        source_files = self.meta.get("source_files") or []
         dlg = MaskEditorDialog(
             self.raw_stack,
             px_x_nm=calib[0] if calib else None, px_y_nm=calib[1] if calib else None,
-            z_amp_nm=z_amp, mask=self.custom_mask, dt_s=1.0 / float(fps) if fps else None, parent=self)
+            z_amp_nm=z_amp, mask=self.custom_mask, dt_s=1.0 / float(fps) if fps else None,
+            parent=self, source_filename=self.meta.get("source_filename") or (
+                source_files[0] if source_files else None))
         dlg.mask_applied.connect(self._set_custom_mask)
         dlg.exec()
 
@@ -524,8 +567,16 @@ class MoviTrackWindow(QWidget):
         self._show_video_frame(self.video_slider.value())
 
     # ------------------------------------------------------------
+    def _panorama(self, masked):
+        pano = np.mean(self.stack, axis=0).astype(np.uint8)
+        if masked:
+            region = (self.custom_mask.any(axis=0) if self.custom_mask is not None
+                      else self._static_mask() > 0)
+            pano = np.where(region, pano, 0)
+        return pano
+
     def _heatmap_figure(self, residence, masked):
-        fig, ax = _new_figure()
+        fig, ax = _new_figure(self._panorama(masked), self.check_pano_below.isChecked())
         im = ax.imshow(residence, cmap="inferno", vmin=0, vmax=1)
         ax.set_title("Residence heatmap" + (" (masked)" if masked else ""))
         fig.colorbar(im, ax=ax).set_label("Residence")
@@ -546,9 +597,32 @@ class MoviTrackWindow(QWidget):
                 segs.append(seg)
             residence = np.mean(segs, axis=0)
         self.residence_last = residence
+        self.residence_masked = masked
         self._show_figure(self._heatmap_figure(residence, masked))
         self.btn_export_heatmap.setEnabled(True)
         self.status_label.setText("Masked heatmap computed" if masked else "Heatmap computed")
+
+    def export_heatmap_csv(self):
+        if self.residence_last is None:
+            return
+        suffix = "_heatmap_masked.csv" if self.residence_masked else "_heatmap.csv"
+        path = save_dialog(
+            self,
+            "movitrack_heatmap_csv",
+            "Save heatmap matrix",
+            self._default_name_from_source(suffix),
+            "CSV Files (*.csv)"
+        )[0]
+        if not path:
+            return
+        if not path.lower().endswith(".csv"):
+            path += ".csv"
+        try:
+            np.savetxt(path, self.residence_last, delimiter=",", fmt="%.6f")
+        except OSError as exc:
+            self.status_label.setText(f"Could not save heatmap matrix: {exc}")
+            return
+        self.status_label.setText("Heatmap matrix saved as CSV")
 
     def export_heatmap(self):
         if self.residence_last is None:
@@ -564,9 +638,50 @@ class MoviTrackWindow(QWidget):
 
         if not path:
             return
-        fig = self._heatmap_figure(self.residence_last, False)
+        fig = self._heatmap_figure(self.residence_last, self.residence_masked)
         fig.savefig(path, dpi=300, bbox_inches="tight")
-        self.status_label.setText("Heatmap exported")
+        self.status_label.setText("Heatmap exported (panoramic image + heatmap)")
+
+    def export_heatmap_combined(self):
+        """Export heatmap as both PNG and CSV."""
+        if self.residence_last is None:
+            return
+        
+        # Get base path for saving
+        suffix = "_heatmap_masked" if self.residence_masked else "_heatmap"
+        default_base = self._default_name_from_source(suffix)
+        base_path = save_dialog(
+            self,
+            "movitrack_heatmap_combined",
+            "Save heatmap (PNG + CSV)",
+            default_base,
+            "All Files (*.*)"
+        )[0]
+        
+        if not base_path:
+            return
+        
+        # Remove any extension from base_path
+        base_path = os.path.splitext(base_path)[0]
+        
+        # Export PNG
+        png_path = base_path + ".png"
+        try:
+            fig = self._heatmap_figure(self.residence_last, self.residence_masked)
+            fig.savefig(png_path, dpi=300, bbox_inches="tight")
+        except OSError as exc:
+            self.status_label.setText(f"Could not save heatmap PNG: {exc}")
+            return
+        
+        # Export CSV
+        csv_path = base_path + ".csv"
+        try:
+            np.savetxt(csv_path, self.residence_last, delimiter=",", fmt="%.6f")
+        except OSError as exc:
+            self.status_label.setText(f"Could not save heatmap CSV: {exc}")
+            return
+        
+        self.status_label.setText("Heatmap exported as PNG and CSV")
 
     # ------------------------------------------------------------
     @staticmethod
@@ -601,8 +716,38 @@ class MoviTrackWindow(QWidget):
         if len(vectors) == 0:
             self.status_label.setText("No vectors inside the mask")
             return
+        title = ("Masked vector field" if masked else "Vector field") + (
+            " (per frame step)" if consecutive else "")
+        self.current_vector_type = "vectors"
+        self._present_vectors(vectors, masked, title,
+                              "masked_vector_field.csv" if masked else "vector_field.csv")
 
+    def compute_particle_vectors(self):
+        if self.custom_mask is None:
+            self.status_label.setText(
+                "Create a mask first (Edit mask / profiles): detect the skeletons and apply them as mask")
+            return
+        if len(self.custom_mask) < 2:
+            self.status_label.setText("At least two frames are required")
+            return
+        n_points = self.spin_particle_points.value()
+        dlg = QProgressDialog("Tracking particles...", None, 0, len(self.custom_mask), self)
+        dlg.setWindowModality(Qt.WindowModal)
+        dlg.setMinimumDuration(300)
+        vectors = particle_vector_map(self.custom_mask, n_points, progress=dlg.setValue)
+        dlg.close()
+        if len(vectors) == 0:
+            self.status_label.setText("No particles could be tracked across frames")
+            return
+        self.current_vector_type = "particle_vectors"
+        self._present_vectors(vectors[:, 1:], True,
+                              f"Particle vector map ({n_points} pts/particle, summed)",
+                              "particle_vector_map.csv", ids=vectors[:, 0])
+
+    def _present_vectors(self, vectors, masked, title, filename, ids=None):
         xs, ys, dx, dy = vectors.T
+        if ids is None:
+            ids = self._mask_labels_at(xs, ys) if masked else np.zeros(len(xs))
         mag_px = np.hypot(dx, dy)
         angle = np.degrees(np.arctan2(dy, dx)) % 360.0
         calib = _pixel_size_nm(self.meta, self.stack.shape[1:])
@@ -610,19 +755,20 @@ class MoviTrackWindow(QWidget):
             mag_nm = np.hypot(dx * calib[0], dy * calib[1])
         else:
             mag_nm = np.full_like(mag_px, np.nan)
-        self.vector_data = np.column_stack((xs, ys, dx, dy, mag_px, mag_nm, angle))
-        self.vector_filename = "masked_vector_field.csv" if masked else "vector_field.csv"
-        self.btn_export_vector_image.setEnabled(True)
-        self.btn_export_vectors.setEnabled(True)
-        pano = np.mean(self.stack, axis=0).astype(np.uint8)
-        if masked:
-            region = (self.custom_mask.any(axis=0) if self.custom_mask is not None
-                      else self._static_mask() > 0)
-            pano = np.where(region, pano, 0)
-        fig, ax = _new_figure()
+        self.vector_data = np.column_stack((ids, xs, ys, dx, dy, mag_px, mag_nm, angle))
+        self.vector_filename = filename
+        
+        # Enable/disable buttons based on current vector type
+        if self.current_vector_type == "particle_vectors":
+            self.btn_export_particle_vectors.setEnabled(True)
+            self.btn_export_vectors.setEnabled(False)
+        else:
+            self.btn_export_vectors.setEnabled(True)
+            self.btn_export_particle_vectors.setEnabled(False)
+        pano = self._panorama(masked)
+        fig, ax = _new_figure(pano, self.check_pano_below.isChecked())
         ax.imshow(pano, cmap="gray")
-        ax.set_title(("Masked vector field" if masked else "Vector field")
-                     + (" (per frame step)" if consecutive else ""))
+        ax.set_title(title)
         if mag_px.max() > 1e-6:
             from matplotlib.colors import Normalize
             q = ax.quiver(xs, ys, dx, dy, angle, cmap=self.combo_angle_palette.currentText(),
@@ -634,6 +780,14 @@ class MoviTrackWindow(QWidget):
 
         unit = f"max |v| = {np.nanmax(mag_nm):.2f} nm" if calib else f"max |v| = {mag_px.max():.2f} px"
         self.status_label.setText(f"Vector field computed ({unit})")
+
+    def _mask_labels_at(self, xs, ys):
+        """Connected-component label (first frame mask) under each vector origin; 0 = none."""
+        mask = self._mask_for(0)
+        _, labels = cv2.connectedComponents((np.asarray(mask) > 0).astype(np.uint8))
+        xi = np.clip(np.rint(xs).astype(int), 0, labels.shape[1] - 1)
+        yi = np.clip(np.rint(ys).astype(int), 0, labels.shape[0] - 1)
+        return labels[yi, xi].astype(np.float32)
 
     def _default_name_from_source(self, suffix):
         """Generate default filename based on the original source filename."""
@@ -664,8 +818,8 @@ class MoviTrackWindow(QWidget):
             path += ".csv"
         try:
             np.savetxt(
-                path, self.vector_data, delimiter=",", comments="", fmt="%.6f",
-                header="x_px,y_px,dx_px,dy_px,magnitude_px,magnitude_nm,angle_deg_clockwise_from_right")
+                path, self.vector_data, delimiter=",", comments="", fmt=["%d"] + ["%.6f"] * 7,
+                header="particle_id,x_px,y_px,dx_px,dy_px,magnitude_px,magnitude_nm,angle_deg_clockwise_from_right")
         except OSError as exc:
             self.status_label.setText(f"Could not save vector output: {exc}")
             return
@@ -696,4 +850,94 @@ class MoviTrackWindow(QWidget):
             self.status_label.setText("Vector field image exported")
         except Exception as exc:
             self.status_label.setText(f"Could not save vector field image: {exc}")
+
+    def export_vectors_combined(self):
+        """Export vector field as both PNG and CSV."""
+        if self.vector_data is None:
+            return
+        
+        # Get base path for saving
+        default_base = self._default_name_from_source("_vector_field")
+        base_path = save_dialog(
+            self,
+            "movitrack_vector_combined",
+            "Save vector field (PNG + CSV)",
+            default_base,
+            "All Files (*.*)"
+        )[0]
+        
+        if not base_path:
+            return
+        
+        # Remove any extension from base_path
+        base_path = os.path.splitext(base_path)[0]
+        
+        # Export PNG
+        png_path = base_path + ".png"
+        if self._last_fig_pixmap is not None:
+            try:
+                self._last_fig_pixmap.save(png_path, "PNG")
+            except Exception as exc:
+                self.status_label.setText(f"Could not save vector field PNG: {exc}")
+                return
+        else:
+            self.status_label.setText("No vector field image to export")
+            return
+        
+        # Export CSV
+        csv_path = base_path + ".csv"
+        try:
+            np.savetxt(
+                csv_path, self.vector_data, delimiter=",", comments="", fmt=["%d"] + ["%.6f"] * 7,
+                header="particle_id,x_px,y_px,dx_px,dy_px,magnitude_px,magnitude_nm,angle_deg_clockwise_from_right")
+        except OSError as exc:
+            self.status_label.setText(f"Could not save vector field CSV: {exc}")
+            return
+        
+        self.status_label.setText("Vector field exported as PNG and CSV")
+
+    def export_particle_vectors_combined(self):
+        """Export particle vector map as both PNG and CSV."""
+        if self.vector_data is None:
+            return
+        
+        # Get base path for saving
+        default_base = self._default_name_from_source("_particle_vectors")
+        base_path = save_dialog(
+            self,
+            "movitrack_particle_combined",
+            "Save particle vectors (PNG + CSV)",
+            default_base,
+            "All Files (*.*)"
+        )[0]
+        
+        if not base_path:
+            return
+        
+        # Remove any extension from base_path
+        base_path = os.path.splitext(base_path)[0]
+        
+        # Export PNG
+        png_path = base_path + ".png"
+        if self._last_fig_pixmap is not None:
+            try:
+                self._last_fig_pixmap.save(png_path, "PNG")
+            except Exception as exc:
+                self.status_label.setText(f"Could not save particle vectors PNG: {exc}")
+                return
+        else:
+            self.status_label.setText("No particle vector image to export")
+            return
+        
+        # Export CSV
+        csv_path = base_path + ".csv"
+        try:
+            np.savetxt(
+                csv_path, self.vector_data, delimiter=",", comments="", fmt=["%d"] + ["%.6f"] * 7,
+                header="particle_id,x_px,y_px,dx_px,dy_px,magnitude_px,magnitude_nm,angle_deg_clockwise_from_right")
+        except OSError as exc:
+            self.status_label.setText(f"Could not save particle vectors CSV: {exc}")
+            return
+        
+        self.status_label.setText("Particle vectors exported as PNG and CSV")
 

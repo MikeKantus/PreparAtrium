@@ -42,6 +42,7 @@ from core.afm_filters import (
 )
 from core.video_annotations import annotate_frame, get_display_range, COLOR_PALETTES
 from core.afm_filters import remove_lines
+from core.masked_flatten import masked_flatten, masked_fft_clean, ROW_METHODS
 from core.segmentation_tools import (
     METHODS as SEG_METHODS, BACKGROUNDS as SEG_BACKGROUNDS,
     DEFAULT_PARAMS as SEG_DEFAULTS, segment_frame,
@@ -508,6 +509,22 @@ class AFMLoaderWidget(QWidget):
         detect_layout.addWidget(self.slider_detect_threshold, 2, 1, 1, 3)
         detect_layout.addWidget(QLabel("Smoothing (px)"), 3, 0)
         detect_layout.addWidget(self.slider_detect_smoothing, 3, 1, 1, 3)
+
+        # Masked flatten model (Gwyddion / TopoStats style)
+        self.spin_flat_order = QSpinBox()
+        self.spin_flat_order.setRange(1, 3)
+        self.spin_flat_order.setValue(1)
+        self.combo_flat_rows = QComboBox()
+        self.combo_flat_rows.addItems(ROW_METHODS)
+        self.spin_flat_grow = QSpinBox()
+        self.spin_flat_grow.setRange(0, 30)
+        self.spin_flat_grow.setValue(3)
+        detect_layout.addWidget(QLabel("Plane order"), 4, 0)
+        detect_layout.addWidget(self.spin_flat_order, 4, 1)
+        detect_layout.addWidget(QLabel("Mask grow (px)"), 4, 2)
+        detect_layout.addWidget(self.spin_flat_grow, 4, 3)
+        detect_layout.addWidget(QLabel("Row alignment"), 5, 0)
+        detect_layout.addWidget(self.combo_flat_rows, 5, 1, 1, 3)
         detect_layout.setColumnStretch(1, 1)
         detect_layout.setColumnStretch(3, 1)
         for w in (self.combo_detect_method, self.combo_detect_background, self.combo_detect_polarity):
@@ -623,7 +640,10 @@ class AFMLoaderWidget(QWidget):
 
         self.slider_lower = QSlider(Qt.Horizontal)
         self.slider_upper = QSlider(Qt.Horizontal)
-        self.checkbox_overlay = QCheckBox("Overlay timestamp")
+        self.slider_lower.setRange(0, 100)
+        self.slider_upper.setRange(0, 100)
+        self.slider_upper.setValue(100)
+        self.checkbox_overlay =  QCheckBox("Overlay timestamp")
         self.checkbox_overlay_frame = QCheckBox("Overlay frame #")
         self.combo_overlay_text_size = QComboBox()
         self.combo_overlay_text_size.addItems(["Small", "Medium", "Large"])
@@ -638,9 +658,9 @@ class AFMLoaderWidget(QWidget):
         self.btn_set_grayscale_median = QPushButton("Set median")
         self.btn_set_grayscale_max = QPushButton("Set max")
 
-        display_grid.addWidget(QLabel("Histogram lower %"), 0, 0)
+        display_grid.addWidget(QLabel("Lower threshold"), 0, 0)
         display_grid.addWidget(self.slider_lower, 0, 1, 1, 3)
-        display_grid.addWidget(QLabel("Histogram upper %"), 1, 0)
+        display_grid.addWidget(QLabel("Upper threshold"), 1, 0)
         display_grid.addWidget(self.slider_upper, 1, 1, 1, 3)
         display_grid.addWidget(self.checkbox_overlay, 2, 0)
         display_grid.addWidget(self.checkbox_overlay_frame, 2, 1)
@@ -2308,8 +2328,8 @@ class AFMLoaderWidget(QWidget):
         self.processed_stack = self.current_stack.copy()
         self.update_preview()
         self._recompute_grayscale_max(self.current_stack)
-        self.meta.setdefault("processing_history", []).append("Editing restarted")
-        self.list_history.clear("Editing restarted")
+        self.meta["processing_history"] = []
+        self.list_history.clear()
         self.status_label.setText("Editing restarted. Current stack reset.")
 
     def _on_processing_finished(self, stack):
@@ -2444,72 +2464,19 @@ class AFMLoaderWidget(QWidget):
 
 
     def advanced_flatten(self, frame, mask):
-        # 1. Objects are ignored (NaN) when estimating the X and Y background profiles
-        surface = frame.astype(np.float64).copy()
-        surface[mask] = np.nan
+        """Plane + row alignment fitted outside the mask (TopoStats / Gwyddion style), applied to the whole frame."""
+        return masked_flatten(
+            frame, mask, plane_order=self.spin_flat_order.value(),
+            row_method=self.combo_flat_rows.currentText(), grow=self.spin_flat_grow.value())
 
-        # 2. Horizontal and vertical profiles from background pixels only
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", RuntimeWarning)
-            profile_x = np.nanmedian(surface, axis=1)
-            profile_y = np.nanmedian(surface, axis=0)
-
-        # Rows/columns fully covered by objects: interpolate from their neighbours
-        def _fill(p):
-            bad = ~np.isfinite(p)
-            if bad.all():
-                return np.zeros_like(p)
-            if bad.any():
-                idx = np.arange(len(p))
-                p = p.copy()
-                p[bad] = np.interp(idx[bad], idx[~bad], p[~bad])
-            return p
-
-        profile_x, profile_y = _fill(profile_x), _fill(profile_y)
-
-        # 3. Fit splines
-        sx = UnivariateSpline(np.arange(len(profile_x)), profile_x, s=len(profile_x)*0.1)
-        sy = UnivariateSpline(np.arange(len(profile_y)), profile_y, s=len(profile_y)*0.1)
-
-        # 4. Reconstruct 2D model
-        model_2d = sx(np.arange(surface.shape[0]))[:, None] + sy(np.arange(surface.shape[1]))[None, :]
-
-        # 5. Subtract model
-        flattened = frame - model_2d
-
-        # 6. Restore objects
-        flattened[mask] = frame[mask]
-
-        return flattened.astype(np.float32)
     def _apply_advanced_flatten(self):
         self._masked_stack_op(self.advanced_flatten, "Advanced flatten")
 
     def _apply_fft_clean(self):
         self._masked_stack_op(self.fft_clean, "FFT artifact removal")
     def fft_clean(self, frame, mask):
-        # Ignore objects in FFT
-        clean_input = frame.copy()
-        clean_input[mask] = np.nanmedian(clean_input)
+        return masked_fft_clean(frame, mask, grow=self.spin_flat_grow.value())
 
-        F = np.fft.fft2(clean_input)
-        Fshift = np.fft.fftshift(F)
-        power = np.abs(Fshift)
-
-        # Detect significant peaks
-        threshold = np.percentile(power, 99.5)
-        peaks = power > threshold
-
-        # Suppress peaks
-        Fshift[peaks] = 0
-
-        # Inverse FFT
-        cleaned = np.real(np.fft.ifft2(np.fft.ifftshift(Fshift)))
-
-        # Restore objects
-        cleaned[mask] = frame[mask]
-
-        return cleaned.astype(np.float32)
-        
     def _recompute_grayscale_max(self, stack):
         
         if stack is None or not isinstance(stack, np.ndarray):
@@ -3079,24 +3046,25 @@ class AFMLoaderWidget(QWidget):
         template = self.meta.get("processing_templates", {}).get(name)
         if template:
             self._apply_template(template)
+    def _templates_dir(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        path = os.path.join(root, "Templates")
+        os.makedirs(path, exist_ok=True)
+        return path
+
     def _save_current_template(self):
         if not self.current_template:
             self.status_label.setText("No template to save.")
             return
 
-        last_dir = self.meta.get("last_save_template_dir", "")
-
-        path, _ = save_dialog(
+        path, _ = QFileDialog.getSaveFileName(
             self,
-            "afm_save_template",
             "Save template",
-            os.path.join(last_dir, "template.json"),
+            os.path.join(self._templates_dir(), "template.json"),
             "JSON Files (*.json)"
         )
         if not path:
             return
-
-        self.meta["last_save_template_dir"] = os.path.dirname(path)
 
         with open(path, "w") as fh:
             json.dump(self.current_template, fh, indent=2)
@@ -3104,18 +3072,14 @@ class AFMLoaderWidget(QWidget):
         self.status_label.setText(f"Template saved to {path}")
 
     def _load_template(self):
-        last_dir = self.meta.get("last_load_template_dir", "")
-
         path, _ = QFileDialog.getOpenFileName(
             self,
             "Load processing template",
-            last_dir,
+            self._templates_dir(),
             "Template files (*.json);;All files (*)"
         )
         if not path:
             return
-
-        self.meta["last_load_template_dir"] = os.path.dirname(path)
 
         try:
             with open(path, "r") as fh:

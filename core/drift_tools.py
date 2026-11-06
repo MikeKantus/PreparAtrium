@@ -440,6 +440,22 @@ def _largest_true_rectangle(valid):
     return best[1:]
 
 
+def crop_to_union_area(aligned, masks):
+    """
+    Trim the alignment padding to the smallest rectangle containing every pixel that is
+    valid in at least one frame, so no real pixel is lost. The remaining padding stays
+    black and is described by the returned masks (usable as an alpha channel).
+    """
+    aligned = np.asarray(aligned)
+    masks = np.asarray(masks)
+    union = np.any(masks > 0, axis=0)
+    if not union.any():
+        raise ValueError("Masks do not contain any valid video pixels")
+    ys, xs = np.where(union)
+    y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
+    return aligned[:, y0:y1, x0:x1], masks[:, y0:y1, x0:x1]
+
+
 def crop_to_used_area(aligned, masks, margin=1):
     """
     Remove the padding introduced by alignment, keeping only the largest
