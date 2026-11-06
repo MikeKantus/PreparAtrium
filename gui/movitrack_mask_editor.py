@@ -6,10 +6,12 @@ the full (frames, H, W) mask stack, which MoviTrack uses for heatmaps and vector
 import csv
 import os
 
+import cv2
 import numpy as np
 from scipy import ndimage as ndi
 from scipy.optimize import curve_fit
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
+from matplotlib.colors import ListedColormap
 from matplotlib.figure import Figure
 from matplotlib.widgets import RectangleSelector
 from skimage.draw import disk as draw_disk
@@ -32,7 +34,8 @@ from core.segmentation_tools import (
     temporal_majority,
 )
 from gui.movitrack_msd_panel import MsdPanel
-from core.session_name import default_filename, save_dialog
+from core.session_name import default_filename, name_from_path, save_dialog
+from core.video_annotations import COLOR_PALETTES
 
 COLORS = ["#e41a1c", "#377eb8", "#4daf4a", "#984ea3", "#ff7f00", "#ffff33", "#a65628", "#f781bf"]
 MAX_UNDO = 8
@@ -50,11 +53,12 @@ class MaskEditorDialog(QDialog):
     mask_applied = Signal(object)
 
     def __init__(self, stack, px_x_nm=None, px_y_nm=None, z_amp_nm=None, mask=None,
-                 dt_s=None, parent=None):
+                 dt_s=None, parent=None, source_filename=None):
         super().__init__(parent)
         self.setWindowTitle("MoviTrack – Mask and profiles")
         self.resize(1800, 950)
         self.dt_s = dt_s
+        self.source_filename = source_filename
         self.msd_panel = None
 
         raw = np.asarray(stack, dtype=np.float32)
@@ -317,10 +321,15 @@ class MaskEditorDialog(QDialog):
         self.btn_play.setCheckable(True)
         self.btn_play.toggled.connect(self._toggle_play)
         self.frame_label = QLabel(f"Frame 0 / {self.n_frames - 1}")
+        self.combo_color_palette = QComboBox()
+        self.combo_color_palette.addItems(list(COLOR_PALETTES))
+        self.combo_color_palette.currentIndexChanged.connect(self._change_palette)
         slider_row = QHBoxLayout()
         slider_row.addWidget(self.btn_play)
         slider_row.addWidget(self.slider, 1)
         slider_row.addWidget(self.frame_label)
+        slider_row.addWidget(QLabel("Video palette"))
+        slider_row.addWidget(self.combo_color_palette)
 
         # Bottom canvas: selected profile, or mask area / object count over time
         self.pfig = Figure(figsize=(6, 2.2))
@@ -752,7 +761,22 @@ class MaskEditorDialog(QDialog):
         return rgba
 
     def _masked_frame(self):
-        return np.where(self.mask, self._display_img(), self._vrange[0])
+        return np.ma.array(self._display_img(), mask=~self.mask)
+
+    def _palette(self):
+        palette = COLOR_PALETTES[self.combo_color_palette.currentText()]
+        ramp = np.arange(256, dtype=np.uint8).reshape(-1, 1)
+        bgr = cv2.cvtColor(ramp, cv2.COLOR_GRAY2BGR) if palette is None else cv2.applyColorMap(ramp, palette)
+        rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB).reshape(256, 3)
+        cmap = ListedColormap(rgb / 255.0)
+        cmap.set_bad("black")
+        return cmap
+
+    def _change_palette(self, *_):
+        cmap = self._palette()
+        self._frame_im.set_cmap(cmap)
+        self._masked_im.set_cmap(cmap)
+        self.canvas.draw_idle()
 
     def _redraw(self):
         ax, axm = self.ax, self.ax_masked
@@ -761,9 +785,10 @@ class MaskEditorDialog(QDialog):
         ax.clear()
         axm.clear()
         lo, hi = self._vrange
-        ax.imshow(self._display_img(), cmap="gray", vmin=lo, vmax=hi)
+        cmap = self._palette()
+        self._frame_im = ax.imshow(self._display_img(), cmap=cmap, vmin=lo, vmax=hi)
         self._overlay = ax.imshow(self._overlay_rgba())
-        self._masked_im = axm.imshow(self._masked_frame(), cmap="gray", vmin=lo, vmax=hi)
+        self._masked_im = axm.imshow(self._masked_frame(), cmap=cmap, vmin=lo, vmax=hi)
         sel = set(self._selected_rows())
         for i, it in enumerate(self.items):
             if it["frame"] != self.frame:
@@ -929,11 +954,17 @@ class MaskEditorDialog(QDialog):
     # ------------------------------------------------------------
     #                           Export
     # ------------------------------------------------------------
+    def default_export_name(self, suffix, fallback):
+        source_name = name_from_path(self.source_filename)
+        return default_filename(source_name + suffix if source_name else fallback, suffix)
+
     def _export_csv(self):
         if not self.saved:
             QMessageBox.information(self, "MoviTrack", "No saved profiles to export (use >> to store them).")
             return
-        path = save_dialog(self, "movitrack_profiles", "Save profile summary", default_filename("profiles.csv", "_profiles.csv"), "CSV Files (*.csv)")[0]
+        path = save_dialog(
+            self, "movitrack_profiles", "Save profile summary",
+            self.default_export_name("_profiles.csv", "profiles.csv"), "CSV Files (*.csv)")[0]
         if not path:
             return
         if not path.lower().endswith(".csv"):

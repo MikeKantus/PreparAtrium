@@ -466,10 +466,13 @@ class MoviTrackWindow(QWidget):
         calib = _pixel_size_nm(self.meta, self.stack.shape[1:])
         z_amp = self.meta.get("z_display_max_nm") or self.meta.get("z_scale_max_nm")
         fps = self.meta.get("real_fps") or self.meta.get("fps") or self.meta.get("frame_rate_fps")
+        source_files = self.meta.get("source_files") or []
         dlg = MaskEditorDialog(
             self.raw_stack,
             px_x_nm=calib[0] if calib else None, px_y_nm=calib[1] if calib else None,
-            z_amp_nm=z_amp, mask=self.custom_mask, dt_s=1.0 / float(fps) if fps else None, parent=self)
+            z_amp_nm=z_amp, mask=self.custom_mask, dt_s=1.0 / float(fps) if fps else None,
+            parent=self, source_filename=self.meta.get("source_filename") or (
+                source_files[0] if source_files else None))
         dlg.mask_applied.connect(self._set_custom_mask)
         dlg.exec()
 
@@ -920,5 +923,4 @@ class MoviTrackWindow(QWidget):
             return
         
         self.status_label.setText("Particle vectors exported as PNG and CSV")
-
 
