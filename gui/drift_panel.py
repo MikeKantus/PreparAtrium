@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QGridLayout, QDialog, QSizePolicy, QSizePolicy, QCheckBox, QComboBox
 )
 from PySide6.QtGui import QPixmap, QImage
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QSize
 
 from scipy.ndimage import shift as nd_shift
 
@@ -122,6 +122,24 @@ class PlotWindow(QDialog):
 # ============================================================
 #                   DRIFT WINDOW (FULLY FIXED)
 # ============================================================
+class WrappedLabel(QLabel):
+    """Word-wrapped label that never forces its parent wider; long paths may break after separators."""
+
+    def __init__(self, text=""):
+        super().__init__()
+        self.setWordWrap(True)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.setText(text)
+
+    def setText(self, text):
+        for ch in ("\\", "/", "_", "-", "."):
+            text = text.replace(ch, ch + "\u200b")
+        super().setText(text)
+
+    def minimumSizeHint(self):
+        return QSize(0, super().minimumSizeHint().height())
+
+
 class DriftWindow(QWidget):
     def __init__(self, stack=None, meta=None):
         super().__init__()
@@ -199,7 +217,7 @@ class DriftWindow(QWidget):
 
         # STATUS
         self.progress = QProgressBar()
-        self.status_label = QLabel("Status: waiting...")
+        self.status_label = WrappedLabel("Status: waiting...")
 
         # ============================================================
         #                   PREVIEW LABELS (size policy + minimums)
@@ -627,9 +645,14 @@ class DriftWindow(QWidget):
             return
         idx = max(0, min(int(idx), len(stack) - 1))
         display = np.asarray(stack[idx]).copy()
+        valid = None
         if mask_stack is not None and idx < len(mask_stack):
-            display[np.asarray(mask_stack[idx]) == 0] = 255
-        annotated = self._annotate_frame(display, idx, (max(1, label.width()), max(1, label.height())))
+            valid = np.asarray(mask_stack[idx]) != 0
+        elif (self.current_masks is not None and stack is self.current_stack
+              and idx < len(self.current_masks)):
+            valid = self.current_masks[idx]
+        annotated = self._annotate_frame(display, idx, (max(1, label.width()), max(1, label.height())),
+                                         valid_mask=valid)
         rgb = np.ascontiguousarray(cv2.cvtColor(annotated, cv2.COLOR_BGR2RGB))
         qimg = QImage(rgb.data, rgb.shape[1], rgb.shape[0], rgb.strides[0], QImage.Format_RGB888).copy()
         pix = QPixmap.fromImage(qimg)
@@ -637,11 +660,12 @@ class DriftWindow(QWidget):
                          Qt.KeepAspectRatio, Qt.SmoothTransformation)
         label.setPixmap(pix)
 
-    def _annotate_frame(self, frame, index, target_size=None, layout_out=None):
+    def _annotate_frame(self, frame, index, target_size=None, layout_out=None, valid_mask=None):
         # Overlays show the original frame number, also after trimming.
         index += self.frame_offset
         return annotate_frame(
             frame, index, self.meta,
+            valid_mask=valid_mask,
             show_timestamp=self.checkbox_overlay.isChecked(),
             show_frame_number=self.checkbox_overlay_frame.isChecked(),
             text_size=self.combo_overlay_text_size.currentText(),
@@ -661,7 +685,8 @@ class DriftWindow(QWidget):
         folder.mkdir(parents=True, exist_ok=True)
         for index, frame in enumerate(frames):
             layout = {}
-            bgr = self._annotate_frame(frame, index, (1024, 1024), layout_out=layout)
+            bgr = self._annotate_frame(frame, index, (1024, 1024), layout_out=layout,
+                                       valid_mask=masks[index])
             alpha = np.full(bgr.shape[:2], 255, dtype=np.uint8)
             x, y, w, h = layout["img_x"], layout["img_y"], layout["img_w"], layout["img_h"]
             m = cv2.resize(masks[index].astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST)
@@ -691,7 +716,8 @@ class DriftWindow(QWidget):
             idx = self.slider_processed.value()
         # Masks are processing metadata, not a display overlay. Showing them
         # here makes the preview look like a binary/static mask instead of a video.
-        self._display_stack_frame(self.processed_stack, idx, self.label_processed)
+        self._display_stack_frame(self.processed_stack, idx, self.label_processed,
+                                  mask_stack=self.processed_masks)
 
     def _set_processed_stack(self, stack, masks=None, drifts=None):
         self.processed_stack = np.asarray(stack).copy()
@@ -1368,7 +1394,11 @@ class DriftWindow(QWidget):
 
         # annotate_frame does the display normalization itself (z display range from the
         # metadata, which is in physical units), so it must receive the unnormalized frames.
-        sample_frame = self._annotate_frame(frames[0], 0, (1024, 1024))
+        masks = self.current_masks
+        if masks is not None and masks.shape != frames.shape:
+            masks = None
+        sample_frame = self._annotate_frame(frames[0], 0, (1024, 1024),
+                                            valid_mask=None if masks is None else masks[0])
         height, width = sample_frame.shape[:2]
 
         # --- Use XVID for maximum compatibility ---
@@ -1396,7 +1426,8 @@ class DriftWindow(QWidget):
         # --- Write frames ---
         try:
             for index, frame in enumerate(frames):
-                rgb_frame = self._annotate_frame(frame, index, (1024, 1024))
+                rgb_frame = self._annotate_frame(frame, index, (1024, 1024),
+                                                 valid_mask=None if masks is None else masks[index])
 
                 # annotate_frame already returns BGR, which is what OpenCV expects.
                 writer.write(rgb_frame)
@@ -1405,8 +1436,7 @@ class DriftWindow(QWidget):
 
         # --- Transparent padding: AVI has no alpha, so also write a BGRA PNG sequence ---
         alpha_folder = None
-        masks = self.current_masks
-        if masks is not None and masks.shape == frames.shape and not masks.all():
+        if masks is not None and not masks.all():
             alpha_folder = video_path.with_name(video_path.stem + "_alpha_png")
             try:
                 self._save_alpha_frames(alpha_folder, frames, masks)

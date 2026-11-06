@@ -42,6 +42,7 @@ from core.afm_filters import (
 )
 from core.video_annotations import annotate_frame, get_display_range, COLOR_PALETTES
 from core.afm_filters import remove_lines
+from core.masked_flatten import masked_flatten, masked_fft_clean, ROW_METHODS
 from core.segmentation_tools import (
     METHODS as SEG_METHODS, BACKGROUNDS as SEG_BACKGROUNDS,
     DEFAULT_PARAMS as SEG_DEFAULTS, segment_frame,
@@ -508,6 +509,22 @@ class AFMLoaderWidget(QWidget):
         detect_layout.addWidget(self.slider_detect_threshold, 2, 1, 1, 3)
         detect_layout.addWidget(QLabel("Smoothing (px)"), 3, 0)
         detect_layout.addWidget(self.slider_detect_smoothing, 3, 1, 1, 3)
+
+        # Masked flatten model (Gwyddion / TopoStats style)
+        self.spin_flat_order = QSpinBox()
+        self.spin_flat_order.setRange(1, 3)
+        self.spin_flat_order.setValue(1)
+        self.combo_flat_rows = QComboBox()
+        self.combo_flat_rows.addItems(ROW_METHODS)
+        self.spin_flat_grow = QSpinBox()
+        self.spin_flat_grow.setRange(0, 30)
+        self.spin_flat_grow.setValue(3)
+        detect_layout.addWidget(QLabel("Plane order"), 4, 0)
+        detect_layout.addWidget(self.spin_flat_order, 4, 1)
+        detect_layout.addWidget(QLabel("Mask grow (px)"), 4, 2)
+        detect_layout.addWidget(self.spin_flat_grow, 4, 3)
+        detect_layout.addWidget(QLabel("Row alignment"), 5, 0)
+        detect_layout.addWidget(self.combo_flat_rows, 5, 1, 1, 3)
         detect_layout.setColumnStretch(1, 1)
         detect_layout.setColumnStretch(3, 1)
         for w in (self.combo_detect_method, self.combo_detect_background, self.combo_detect_polarity):
@@ -2447,72 +2464,19 @@ class AFMLoaderWidget(QWidget):
 
 
     def advanced_flatten(self, frame, mask):
-        # 1. Objects are ignored (NaN) when estimating the X and Y background profiles
-        surface = frame.astype(np.float64).copy()
-        surface[mask] = np.nan
+        """Plane + row alignment fitted outside the mask (TopoStats / Gwyddion style), applied to the whole frame."""
+        return masked_flatten(
+            frame, mask, plane_order=self.spin_flat_order.value(),
+            row_method=self.combo_flat_rows.currentText(), grow=self.spin_flat_grow.value())
 
-        # 2. Horizontal and vertical profiles from background pixels only
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", RuntimeWarning)
-            profile_x = np.nanmedian(surface, axis=1)
-            profile_y = np.nanmedian(surface, axis=0)
-
-        # Rows/columns fully covered by objects: interpolate from their neighbours
-        def _fill(p):
-            bad = ~np.isfinite(p)
-            if bad.all():
-                return np.zeros_like(p)
-            if bad.any():
-                idx = np.arange(len(p))
-                p = p.copy()
-                p[bad] = np.interp(idx[bad], idx[~bad], p[~bad])
-            return p
-
-        profile_x, profile_y = _fill(profile_x), _fill(profile_y)
-
-        # 3. Fit splines
-        sx = UnivariateSpline(np.arange(len(profile_x)), profile_x, s=len(profile_x)*0.1)
-        sy = UnivariateSpline(np.arange(len(profile_y)), profile_y, s=len(profile_y)*0.1)
-
-        # 4. Reconstruct 2D model
-        model_2d = sx(np.arange(surface.shape[0]))[:, None] + sy(np.arange(surface.shape[1]))[None, :]
-
-        # 5. Subtract model
-        flattened = frame - model_2d
-
-        # 6. Restore objects
-        flattened[mask] = frame[mask]
-
-        return flattened.astype(np.float32)
     def _apply_advanced_flatten(self):
         self._masked_stack_op(self.advanced_flatten, "Advanced flatten")
 
     def _apply_fft_clean(self):
         self._masked_stack_op(self.fft_clean, "FFT artifact removal")
     def fft_clean(self, frame, mask):
-        # Ignore objects in FFT
-        clean_input = frame.copy()
-        clean_input[mask] = np.nanmedian(clean_input)
+        return masked_fft_clean(frame, mask, grow=self.spin_flat_grow.value())
 
-        F = np.fft.fft2(clean_input)
-        Fshift = np.fft.fftshift(F)
-        power = np.abs(Fshift)
-
-        # Detect significant peaks
-        threshold = np.percentile(power, 99.5)
-        peaks = power > threshold
-
-        # Suppress peaks
-        Fshift[peaks] = 0
-
-        # Inverse FFT
-        cleaned = np.real(np.fft.ifft2(np.fft.ifftshift(Fshift)))
-
-        # Restore objects
-        cleaned[mask] = frame[mask]
-
-        return cleaned.astype(np.float32)
-        
     def _recompute_grayscale_max(self, stack):
         
         if stack is None or not isinstance(stack, np.ndarray):

@@ -164,6 +164,8 @@ class MaskEditorDialog(QDialog):
         self.check_live.setChecked(True)
         self.check_keep = QCheckBox("Keep manually edited frames")
         self.check_keep.setChecked(True)
+        self.check_adapt = QCheckBox("Adapt offset / upper to each frame's distribution")
+        self.check_adapt.setChecked(True)
 
         seg = QGroupBox("Segmentation")
         g = QGridLayout(seg)
@@ -213,7 +215,8 @@ class MaskEditorDialog(QDialog):
         tg.addWidget(QLabel("Temporal smoothing (frames)"), 0, 0)
         tg.addWidget(self.sp_twin, 0, 1)
         tg.addWidget(self.check_keep, 1, 0, 1, 2)
-        tg.addWidget(self.check_live, 2, 0, 1, 2)
+        tg.addWidget(self.check_adapt, 2, 0, 1, 2)
+        tg.addWidget(self.check_live, 3, 0, 1, 2)
 
         # Polymer detection / profile parameters and edit scope
         self.sp_minlen = self._spin(QSpinBox, 1, 5000, 50)
@@ -505,6 +508,10 @@ class MaskEditorDialog(QDialog):
 
     def _segment_all(self):
         p = self._params()
+        if self.check_adapt.isChecked():
+            # Reference = current frame: the red/blue lines shown in the histogram.
+            info = segment_frame(self.height_img, p)[1]
+            p["adapt_ref"] = {"offset_sd": info["offset_sd"], "upper_q": info["upper_q"]}
         self._undo.append((slice(None), self.masks.copy()))
         del self._undo[:-MAX_UNDO]
         keep = self.check_keep.isChecked()

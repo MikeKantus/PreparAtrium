@@ -46,7 +46,7 @@ def get_display_range(frame, metadata=None):
 def annotate_frame(frame, index, metadata=None, *, show_timestamp=False,
                    show_frame_number=False, text_size="Medium", text_color="White",
                    show_scale_bar=False, scale_bar_color=None, color_palette="Grayscale",
-                   target_size=None, layout_out=None, speed_factor=None):
+                   target_size=None, layout_out=None, speed_factor=None, valid_mask=None):
     """Return a display-normalized BGR frame with optional scientific annotations.
 
     Annotations are drawn after resampling the image to the output resolution, so
@@ -82,6 +82,10 @@ def annotate_frame(frame, index, metadata=None, *, show_timestamp=False,
     image = np.clip((image - low) * 255.0 / (high - low), 0, 255).astype(np.uint8)
     palette = COLOR_PALETTES.get(color_palette)
     bgr = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR) if palette is None else cv2.applyColorMap(image, palette)
+    if valid_mask is not None:
+        valid = np.asarray(valid_mask, dtype=bool)
+        if valid.shape == bgr.shape[:2]:
+            bgr[~valid] = 0  # alignment padding is always black, whatever the palette
 
     color = TEXT_COLORS.get(text_color, TEXT_COLORS["White"])
     scale_color = TEXT_COLORS.get(scale_bar_color, color)

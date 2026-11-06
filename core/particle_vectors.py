@@ -34,7 +34,7 @@ def particle_vector_map(masks, n_points=3, progress=None):
     point k of the next (the order is flipped when that matches better). The vector of each point is
     the sum of its frame-to-frame displacements, so a particle that wanders and comes back gives ~0.
 
-    Returns an (M, 4) float32 array of (x, y, dx, dy) in pixels; (x, y) is the point's first position.
+    Returns an (M, 5) float32 array of (particle_id, x, y, dx, dy); x, y in pixels is the point's first position.
     """
     tracks = []
     active = []
@@ -67,6 +67,7 @@ def particle_vector_map(masks, n_points=3, progress=None):
         if progress:
             progress(f + 1)
 
-    rows = [np.column_stack((t["start"][:, 1], t["start"][:, 0], t["disp"][:, 1], t["disp"][:, 0]))
-            for t in tracks if t["steps"] > 0]
-    return np.vstack(rows).astype(np.float32) if rows else np.empty((0, 4), dtype=np.float32)
+    rows = [np.column_stack((np.full(len(t["start"]), i + 1), t["start"][:, 1], t["start"][:, 0],
+                             t["disp"][:, 1], t["disp"][:, 0]))
+            for i, t in enumerate(tracks) if t["steps"] > 0]
+    return np.vstack(rows).astype(np.float32) if rows else np.empty((0, 5), dtype=np.float32)

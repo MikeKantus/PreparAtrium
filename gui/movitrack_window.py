@@ -665,11 +665,14 @@ class MoviTrackWindow(QWidget):
         if len(vectors) == 0:
             self.status_label.setText("No particles could be tracked across frames")
             return
-        self._present_vectors(vectors, True, f"Particle vector map ({n_points} pts/particle, summed)",
-                              "particle_vector_map.csv")
+        self._present_vectors(vectors[:, 1:], True,
+                              f"Particle vector map ({n_points} pts/particle, summed)",
+                              "particle_vector_map.csv", ids=vectors[:, 0])
 
-    def _present_vectors(self, vectors, masked, title, filename):
+    def _present_vectors(self, vectors, masked, title, filename, ids=None):
         xs, ys, dx, dy = vectors.T
+        if ids is None:
+            ids = self._mask_labels_at(xs, ys) if masked else np.zeros(len(xs))
         mag_px = np.hypot(dx, dy)
         angle = np.degrees(np.arctan2(dy, dx)) % 360.0
         calib = _pixel_size_nm(self.meta, self.stack.shape[1:])
@@ -677,7 +680,7 @@ class MoviTrackWindow(QWidget):
             mag_nm = np.hypot(dx * calib[0], dy * calib[1])
         else:
             mag_nm = np.full_like(mag_px, np.nan)
-        self.vector_data = np.column_stack((xs, ys, dx, dy, mag_px, mag_nm, angle))
+        self.vector_data = np.column_stack((ids, xs, ys, dx, dy, mag_px, mag_nm, angle))
         self.vector_filename = filename
         self.btn_export_vector_image.setEnabled(True)
         self.btn_export_vectors.setEnabled(True)
@@ -696,6 +699,14 @@ class MoviTrackWindow(QWidget):
 
         unit = f"max |v| = {np.nanmax(mag_nm):.2f} nm" if calib else f"max |v| = {mag_px.max():.2f} px"
         self.status_label.setText(f"Vector field computed ({unit})")
+
+    def _mask_labels_at(self, xs, ys):
+        """Connected-component label (first frame mask) under each vector origin; 0 = none."""
+        mask = self._mask_for(0)
+        _, labels = cv2.connectedComponents((np.asarray(mask) > 0).astype(np.uint8))
+        xi = np.clip(np.rint(xs).astype(int), 0, labels.shape[1] - 1)
+        yi = np.clip(np.rint(ys).astype(int), 0, labels.shape[0] - 1)
+        return labels[yi, xi].astype(np.float32)
 
     def _default_name_from_source(self, suffix):
         """Generate default filename based on the original source filename."""
@@ -726,8 +737,8 @@ class MoviTrackWindow(QWidget):
             path += ".csv"
         try:
             np.savetxt(
-                path, self.vector_data, delimiter=",", comments="", fmt="%.6f",
-                header="x_px,y_px,dx_px,dy_px,magnitude_px,magnitude_nm,angle_deg_clockwise_from_right")
+                path, self.vector_data, delimiter=",", comments="", fmt=["%d"] + ["%.6f"] * 7,
+                header="particle_id,x_px,y_px,dx_px,dy_px,magnitude_px,magnitude_nm,angle_deg_clockwise_from_right")
         except OSError as exc:
             self.status_label.setText(f"Could not save vector output: {exc}")
             return

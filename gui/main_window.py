@@ -134,18 +134,12 @@ class MainWindow(QMainWindow):
         #                   BACKGROUND OF THE WINDOW
         # ============================================================
         import os
-        bg_path = os.path.join(os.path.dirname(__file__), "assets", "Preparatrium_bg.png")
-        bg_path = bg_path.replace("\\", "/")  # Qt necesita barras normales
+        from PySide6.QtGui import QPixmap
+        self._bg_pixmap = QPixmap(
+            os.path.join(os.path.dirname(__file__), "assets", "Preparatrium_bg.png")
+        )
 
-        self.setStyleSheet(f"""
-        QMainWindow {{
-            background-image: url("{bg_path}");
-            background-repeat: no-repeat;
-            background-position: center;
-            background-origin: content;
-            background-attachment: fixed;
-        }}
-        """)
+        self.setStyleSheet("")
 
 
         # ============================================================
@@ -239,6 +233,20 @@ class MainWindow(QMainWindow):
     # ============================================================
     #                   DRIFT PANEL (DROPDOWN)
     # ============================================================
+    def paintEvent(self, event):
+        # Background scaled to cover the whole window (cropped, not distorted).
+        pm = getattr(self, "_bg_pixmap", None)
+        if pm is not None and not pm.isNull():
+            scaled = pm.scaled(self.size(), Qt.KeepAspectRatioByExpanding,
+                               Qt.SmoothTransformation)
+            x = (self.width() - scaled.width()) // 2
+            y = (self.height() - scaled.height()) // 2
+            painter = QPainter(self)
+            painter.drawPixmap(x, y, scaled)
+            painter.end()
+        else:
+            super().paintEvent(event)
+
     def open_drift_panel(self):
         if self.afm_stack is None:
             self.video_label.setText("Load and send an AFM stack first")

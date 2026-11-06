@@ -76,7 +76,14 @@ def segment_frame(img, p):
     rng = (hi - lo) or 1.0
     if p.get("brightness", 0.0) or p.get("contrast", 1.0) != 1.0:
         work = apply_brightness_contrast(work, p.get("brightness", 0.0), p.get("contrast", 1.0), lo, hi)
-    offset = p["offset"] / 100.0 * rng
+    ref = p.get("adapt_ref")
+    std = float(work.std()) or 1.0
+    if ref:
+        # Same position relative to this frame's own distribution as in the reference frame.
+        offset = ref["offset_sd"] * std
+    else:
+        offset = p["offset"] / 100.0 * rng
+    offset_sd = offset / std
 
     low = None
     if p["method"] == "Local (adaptive)":
@@ -93,8 +100,15 @@ def segment_frame(img, p):
 
     # Upper threshold drops objects brighter than the polymers of interest (debris, aggregates).
     upper = None
-    if p.get("upper", 100.0) < 100.0:
+    upper_q = None
+    if ref:
+        if ref.get("upper_q") is not None:
+            upper = float(np.quantile(work, ref["upper_q"]))
+            upper_q = ref["upper_q"]
+            mask = mask & (work <= upper)
+    elif p.get("upper", 100.0) < 100.0:
         upper = lo + p["upper"] / 100.0 * rng
+        upper_q = float((work <= upper).mean())
         mask = mask & (work <= upper)
 
     if p["open"] > 0:
@@ -105,7 +119,8 @@ def segment_frame(img, p):
         mask = _remove_small(morphology.remove_small_holes, mask, int(p["fill"]))
     if p["min_area"] > 0:
         mask = _remove_small(morphology.remove_small_objects, mask, int(p["min_area"]))
-    return mask.astype(bool), {"image": work, "high": high, "low": low, "upper": upper}
+    return mask.astype(bool), {"image": work, "high": high, "low": low, "upper": upper,
+                               "offset_sd": offset_sd, "upper_q": upper_q}
 
 
 def temporal_majority(masks, window):
