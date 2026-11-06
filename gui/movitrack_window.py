@@ -4,6 +4,7 @@
 Works on an already drift-corrected stack, so no alignment is done here.
 """
 import json
+import os
 
 import cv2
 import numpy as np
@@ -155,20 +156,28 @@ class MoviTrackWindow(QWidget):
         self.vector_data = None
         self.vector_filename = "vector_field.csv"
         self._last_fig_pixmap = None
+        self.current_vector_type = None  # "vectors", "particle_vectors"
 
         self.btn_heatmap = QPushButton("Heatmap")
         self.btn_heatmap_masked = QPushButton("Heatmap (masked)")
         self.btn_vectors = QPushButton("Vector field")
         self.btn_vectors_masked = QPushButton("Vector field (masked)")
-        self.btn_export_heatmap = QPushButton("Export heatmap (PNG)")
-        self.btn_export_heatmap_csv = QPushButton("Export heatmap (CSV)")
-        self.btn_export_vectors = QPushButton("Export vector field (CSV)")
-        self.btn_export_vector_image = QPushButton("Export vector field (PNG)")
-        self.btn_export_vector_image.setEnabled(False)
+        self.btn_particle_vectors = QPushButton("Particle vector map")
+        self.spin_particle_points = QSpinBox()
+        self.spin_particle_points.setRange(1, 50)
+        self.spin_particle_points.setValue(3)
+
+        self.btn_export_heatmap = QPushButton("Export heatmap")
+        self.btn_export_vectors = QPushButton("Export vector field")
+        self.btn_export_particle_vectors = QPushButton("Export particle vectors")
+        
+        # Keep separate button references for backward compatibility in methods
+        self.btn_export_heatmap_csv = self.btn_export_heatmap
+        self.btn_export_vector_image = self.btn_export_vectors
 
         self.btn_export_heatmap.setEnabled(False)
-        self.btn_export_heatmap_csv.setEnabled(False)
         self.btn_export_vectors.setEnabled(False)
+        self.btn_export_particle_vectors.setEnabled(False)
 
         self.display = QLabel("No result yet")
         self.display.setAlignment(Qt.AlignCenter)
@@ -177,22 +186,27 @@ class MoviTrackWindow(QWidget):
         self.status_label = QLabel()
 
         controls = QGridLayout()
-        for i, b in enumerate((self.btn_heatmap, self.btn_heatmap_masked,
-                            self.btn_vectors, self.btn_vectors_masked,
-                            self.btn_export_heatmap_csv, self.btn_export_vectors,
-                            self.btn_export_heatmap, self.btn_export_vector_image)):
-            controls.addWidget(b, i // 2, i % 2)
+        
+        # Tools overlay: Computation buttons in one row
         self.check_pano_below = QCheckBox("Panoramic image below")
-        controls.addWidget(self.check_pano_below, 4, 0, 1, 2)
-        self.btn_particle_vectors = QPushButton("Particle vector map")
-        self.spin_particle_points = QSpinBox()
-        self.spin_particle_points.setRange(1, 50)
-        self.spin_particle_points.setValue(3)
-        particle_row = QHBoxLayout()
-        particle_row.addWidget(self.btn_particle_vectors, 1)
-        particle_row.addWidget(QLabel("Points per particle:"))
-        particle_row.addWidget(self.spin_particle_points)
-        controls.addLayout(particle_row, 5, 0, 1, 2)
+        tools_row = QHBoxLayout()
+        tools_row.addWidget(self.btn_heatmap)
+        tools_row.addWidget(self.btn_heatmap_masked)
+        tools_row.addWidget(self.btn_vectors)
+        tools_row.addWidget(self.btn_vectors_masked)
+        tools_row.addWidget(self.btn_particle_vectors, 1)
+        tools_row.addWidget(QLabel("Points per particle:"))
+        tools_row.addWidget(self.spin_particle_points)
+        tools_row.addWidget(self.check_pano_below)
+        controls.addLayout(tools_row, 0, 0, 1, 2)
+        
+        # Export overlay: Export buttons in one row
+        export_row = QHBoxLayout()
+        export_row.addWidget(self.btn_export_heatmap)
+        export_row.addWidget(self.btn_export_vectors)
+        export_row.addWidget(self.btn_export_particle_vectors)
+        export_row.addStretch()
+        controls.addLayout(export_row, 1, 0, 1, 2)
         self.btn_edit_mask = QPushButton("Edit mask / profiles...")
         self.btn_clear_mask = QPushButton("Clear custom mask")
         self.btn_clear_mask.setEnabled(False)
@@ -257,9 +271,9 @@ class MoviTrackWindow(QWidget):
         self.btn_vectors.clicked.connect(lambda: self.compute_vectors(False))
         self.btn_vectors_masked.clicked.connect(lambda: self.compute_vectors(True))
         self.btn_particle_vectors.clicked.connect(self.compute_particle_vectors)
-        self.btn_export_heatmap.clicked.connect(self.export_heatmap)
-        self.btn_export_heatmap_csv.clicked.connect(self.export_heatmap_csv)
-        self.btn_export_vectors.clicked.connect(self.export_vectors)
+        self.btn_export_heatmap.clicked.connect(self.export_heatmap_combined)
+        self.btn_export_vectors.clicked.connect(self.export_vectors_combined)
+        self.btn_export_particle_vectors.clicked.connect(self.export_particle_vectors_combined)
         self.btn_edit_mask.clicked.connect(self.edit_mask)
         self.btn_clear_mask.clicked.connect(self.clear_custom_mask)
         self.btn_save_masked.clicked.connect(self.save_masked_video)
@@ -269,7 +283,6 @@ class MoviTrackWindow(QWidget):
         self.check_roi.toggled.connect(self.btn_roi.setEnabled)
         self.check_roi.toggled.connect(self._update_roi_label)
         self.btn_roi.clicked.connect(self.select_roi)
-        self.btn_export_vector_image.clicked.connect(self.export_vector_image)
 
         calib = _pixel_size_nm(self.meta, self.stack.shape[1:])
         if calib:
@@ -567,7 +580,6 @@ class MoviTrackWindow(QWidget):
         self.residence_masked = masked
         self._show_figure(self._heatmap_figure(residence, masked))
         self.btn_export_heatmap.setEnabled(True)
-        self.btn_export_heatmap_csv.setEnabled(True)
         self.status_label.setText("Masked heatmap computed" if masked else "Heatmap computed")
 
     def export_heatmap_csv(self):
@@ -610,6 +622,47 @@ class MoviTrackWindow(QWidget):
         fig.savefig(path, dpi=300, bbox_inches="tight")
         self.status_label.setText("Heatmap exported (panoramic image + heatmap)")
 
+    def export_heatmap_combined(self):
+        """Export heatmap as both PNG and CSV."""
+        if self.residence_last is None:
+            return
+        
+        # Get base path for saving
+        suffix = "_heatmap_masked" if self.residence_masked else "_heatmap"
+        default_base = self._default_name_from_source(suffix)
+        base_path = save_dialog(
+            self,
+            "movitrack_heatmap_combined",
+            "Save heatmap (PNG + CSV)",
+            default_base,
+            "All Files (*.*)"
+        )[0]
+        
+        if not base_path:
+            return
+        
+        # Remove any extension from base_path
+        base_path = os.path.splitext(base_path)[0]
+        
+        # Export PNG
+        png_path = base_path + ".png"
+        try:
+            fig = self._heatmap_figure(self.residence_last, self.residence_masked)
+            fig.savefig(png_path, dpi=300, bbox_inches="tight")
+        except OSError as exc:
+            self.status_label.setText(f"Could not save heatmap PNG: {exc}")
+            return
+        
+        # Export CSV
+        csv_path = base_path + ".csv"
+        try:
+            np.savetxt(csv_path, self.residence_last, delimiter=",", fmt="%.6f")
+        except OSError as exc:
+            self.status_label.setText(f"Could not save heatmap CSV: {exc}")
+            return
+        
+        self.status_label.setText("Heatmap exported as PNG and CSV")
+
     # ------------------------------------------------------------
     @staticmethod
     def _farneback(a, b):
@@ -645,6 +698,7 @@ class MoviTrackWindow(QWidget):
             return
         title = ("Masked vector field" if masked else "Vector field") + (
             " (per frame step)" if consecutive else "")
+        self.current_vector_type = "vectors"
         self._present_vectors(vectors, masked, title,
                               "masked_vector_field.csv" if masked else "vector_field.csv")
 
@@ -665,6 +719,7 @@ class MoviTrackWindow(QWidget):
         if len(vectors) == 0:
             self.status_label.setText("No particles could be tracked across frames")
             return
+        self.current_vector_type = "particle_vectors"
         self._present_vectors(vectors[:, 1:], True,
                               f"Particle vector map ({n_points} pts/particle, summed)",
                               "particle_vector_map.csv", ids=vectors[:, 0])
@@ -682,8 +737,14 @@ class MoviTrackWindow(QWidget):
             mag_nm = np.full_like(mag_px, np.nan)
         self.vector_data = np.column_stack((ids, xs, ys, dx, dy, mag_px, mag_nm, angle))
         self.vector_filename = filename
-        self.btn_export_vector_image.setEnabled(True)
-        self.btn_export_vectors.setEnabled(True)
+        
+        # Enable/disable buttons based on current vector type
+        if self.current_vector_type == "particle_vectors":
+            self.btn_export_particle_vectors.setEnabled(True)
+            self.btn_export_vectors.setEnabled(False)
+        else:
+            self.btn_export_vectors.setEnabled(True)
+            self.btn_export_particle_vectors.setEnabled(False)
         pano = self._panorama(masked)
         fig, ax = _new_figure(pano, self.check_pano_below.isChecked())
         ax.imshow(pano, cmap="gray")
@@ -769,4 +830,95 @@ class MoviTrackWindow(QWidget):
             self.status_label.setText("Vector field image exported")
         except Exception as exc:
             self.status_label.setText(f"Could not save vector field image: {exc}")
+
+    def export_vectors_combined(self):
+        """Export vector field as both PNG and CSV."""
+        if self.vector_data is None:
+            return
+        
+        # Get base path for saving
+        default_base = self._default_name_from_source("_vector_field")
+        base_path = save_dialog(
+            self,
+            "movitrack_vector_combined",
+            "Save vector field (PNG + CSV)",
+            default_base,
+            "All Files (*.*)"
+        )[0]
+        
+        if not base_path:
+            return
+        
+        # Remove any extension from base_path
+        base_path = os.path.splitext(base_path)[0]
+        
+        # Export PNG
+        png_path = base_path + ".png"
+        if self._last_fig_pixmap is not None:
+            try:
+                self._last_fig_pixmap.save(png_path, "PNG")
+            except Exception as exc:
+                self.status_label.setText(f"Could not save vector field PNG: {exc}")
+                return
+        else:
+            self.status_label.setText("No vector field image to export")
+            return
+        
+        # Export CSV
+        csv_path = base_path + ".csv"
+        try:
+            np.savetxt(
+                csv_path, self.vector_data, delimiter=",", comments="", fmt=["%d"] + ["%.6f"] * 7,
+                header="particle_id,x_px,y_px,dx_px,dy_px,magnitude_px,magnitude_nm,angle_deg_clockwise_from_right")
+        except OSError as exc:
+            self.status_label.setText(f"Could not save vector field CSV: {exc}")
+            return
+        
+        self.status_label.setText("Vector field exported as PNG and CSV")
+
+    def export_particle_vectors_combined(self):
+        """Export particle vector map as both PNG and CSV."""
+        if self.vector_data is None:
+            return
+        
+        # Get base path for saving
+        default_base = self._default_name_from_source("_particle_vectors")
+        base_path = save_dialog(
+            self,
+            "movitrack_particle_combined",
+            "Save particle vectors (PNG + CSV)",
+            default_base,
+            "All Files (*.*)"
+        )[0]
+        
+        if not base_path:
+            return
+        
+        # Remove any extension from base_path
+        base_path = os.path.splitext(base_path)[0]
+        
+        # Export PNG
+        png_path = base_path + ".png"
+        if self._last_fig_pixmap is not None:
+            try:
+                self._last_fig_pixmap.save(png_path, "PNG")
+            except Exception as exc:
+                self.status_label.setText(f"Could not save particle vectors PNG: {exc}")
+                return
+        else:
+            self.status_label.setText("No particle vector image to export")
+            return
+        
+        # Export CSV
+        csv_path = base_path + ".csv"
+        try:
+            np.savetxt(
+                csv_path, self.vector_data, delimiter=",", comments="", fmt=["%d"] + ["%.6f"] * 7,
+                header="particle_id,x_px,y_px,dx_px,dy_px,magnitude_px,magnitude_nm,angle_deg_clockwise_from_right")
+        except OSError as exc:
+            self.status_label.setText(f"Could not save particle vectors CSV: {exc}")
+            return
+        
+        self.status_label.setText("Particle vectors exported as PNG and CSV")
+
 
