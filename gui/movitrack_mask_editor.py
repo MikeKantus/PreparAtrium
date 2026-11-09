@@ -36,6 +36,7 @@ from core.segmentation_tools import (
 from gui.movitrack_msd_panel import MsdPanel
 from core.session_name import default_filename, name_from_path, save_dialog
 from core.video_annotations import COLOR_PALETTES
+from core.particle_vectors import SkeletonDetectionParams
 
 COLORS = ["#e41a1c", "#377eb8", "#4daf4a", "#984ea3", "#ff7f00", "#ffff33", "#a65628", "#f781bf"]
 MAX_UNDO = 8
@@ -223,8 +224,9 @@ class MaskEditorDialog(QDialog):
         tg.addWidget(self.check_live, 3, 0, 1, 2)
 
         # Polymer detection / profile parameters and edit scope
-        self.sp_minlen = self._spin(QSpinBox, 1, 5000, 50)
-        self.sp_minw = self._spin(QSpinBox, 1, 200, 2)
+        defaults = SkeletonDetectionParams()
+        self.sp_minlen = self._spin(QSpinBox, 1, 5000, defaults.min_length_px)
+        self.sp_minw = self._spin(QSpinBox, 1, 200, defaults.min_width_px)
         self.sp_maxw = self._spin(QSpinBox, 5, 400, 40)
         self.sp_brush = self._spin(QSpinBox, 1, 100, 5)
         self.cb_scope = QComboBox()
@@ -243,7 +245,7 @@ class MaskEditorDialog(QDialog):
             pg.addWidget(QLabel(text), r, 0)
             pg.addWidget(w, r, 1)
         self.check_branch = QCheckBox("Allow branching")
-        self.check_branch.setChecked(True)
+        self.check_branch.setChecked(defaults.allow_branching)
         self.check_branch.setToolTip("Detect side branches at least as long as 'Min length' and count them (Br column).\nOff: only the longest path is kept.")
         pg.addWidget(self.check_branch, pg.rowCount(), 0, 1, 2)
         self.mode = "navigate"
@@ -592,11 +594,21 @@ class MaskEditorDialog(QDialog):
     # ------------------------------------------------------------
     #                      Polymer handling
     # ------------------------------------------------------------
+    def skeleton_detection_params(self):
+        return SkeletonDetectionParams(self.sp_minlen.value(), self.sp_minw.value(),
+                                       self.check_branch.isChecked())
+
+    def set_skeleton_detection_params(self, params):
+        self.sp_minlen.setValue(params.min_length_px)
+        self.sp_minw.setValue(params.min_width_px)
+        self.check_branch.setChecked(params.allow_branching)
+
     def _detect(self):
         """Detect polymers in the mask of the displayed frame; replaces earlier auto results there."""
+        params = self.skeleton_detection_params()
         found = detect_polymers_from_skeleton(
-            self.mask, min_length_px=self.sp_minlen.value(), min_width_px=self.sp_minw.value(),
-            allow_branching=self.check_branch.isChecked())
+            self.mask, min_length_px=params.min_length_px, min_width_px=params.min_width_px,
+            allow_branching=params.allow_branching)
         self.items = [it for it in self.items
                       if not (it["kind"] == "auto" and it["frame"] == self.frame)]
         for d in found:

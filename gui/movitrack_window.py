@@ -5,23 +5,26 @@ Works on an already drift-corrected stack, so no alignment is done here.
 """
 import json
 import os
+from dataclasses import asdict
 
 import cv2
 import numpy as np
 from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
+from matplotlib.colors import hsv_to_rgb
 from matplotlib.figure import Figure
 
 from PySide6.QtCore import Qt, QTimer, QEvent
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QPushButton,
+    QCheckBox, QComboBox, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QPushButton,
     QSizePolicy, QSlider, QSpinBox, QSplitter, QVBoxLayout, QWidget, QProgressDialog,
 )
 
 from gui.styles.app_theme import section_title
 from core.session_name import get_session_name, default_filename, save_dialog
 from core.video_annotations import COLOR_PALETTES
-from core.particle_vectors import particle_vector_map
+from core.particle_vectors import SkeletonDetectionParams, particle_vector_map_with_tracks
 
 VECTOR_STEP = 20
 GRID_PRESETS = {"32 x 32": (32, 32), "64 x 64": (64, 64)}
@@ -65,6 +68,47 @@ def _meta_z_range(meta):
         return float(meta.get("z_display_min_nm")), float(meta.get("z_display_max_nm"))
     except (TypeError, ValueError, AttributeError):
         return None, None
+
+
+def _skeleton_params_from_meta(meta):
+    if not isinstance(meta, dict):
+        raise ValueError("metadata must be an object")
+    value = meta.get("particle_skeleton_params")
+    if value is None:
+        return SkeletonDetectionParams()
+    if not isinstance(value, dict):
+        raise ValueError("skeleton parameters must be an object")
+    length = value.get("min_length_px")
+    width = value.get("min_width_px")
+    branching = value.get("allow_branching")
+    if (type(length) is not int or not 1 <= length <= 5000 or
+            type(width) is not int or not 1 <= width <= 200 or type(branching) is not bool):
+        raise ValueError("invalid skeleton detection parameters")
+    return SkeletonDetectionParams(length, width, branching)
+
+
+def _particle_skeleton_figure(tracks, background):
+    fig = Figure(figsize=(10, 5))
+    axes = fig.subplots(1, 2, sharex=True, sharey=True)
+    colors = hsv_to_rgb(np.column_stack((
+        np.arange(len(tracks)) / len(tracks),
+        np.full(len(tracks), 0.85), np.ones(len(tracks)))))
+    for ax, title in zip(axes, ("First skeleton per track", "Last skeleton per track")):
+        ax.imshow(background, cmap="gray", vmin=0, vmax=255)
+        ax.set_title(title)
+    for track, color in zip(tracks, colors):
+        for ax, skeleton, points, frame, branches in (
+                (axes[0], track.first_skeleton, track.first_points, track.first_frame, track.first_branches),
+                (axes[1], track.last_skeleton, track.last_points, track.last_frame, track.last_branches)):
+            ax.plot(skeleton[:, 1], skeleton[:, 0], color=color, linewidth=2)
+            for branch in branches:
+                ax.plot(branch[:, 1], branch[:, 0], color=color, linewidth=1.5, linestyle="--")
+            ax.plot(points[:, 1], points[:, 0], "o", color=color, markersize=4)
+            ax.annotate(f"{track.particle_id} (frame {frame})",
+                        (skeleton[0, 1], skeleton[0, 0]), color=color, fontsize=8,
+                        bbox={"facecolor": "black", "alpha": 0.65, "edgecolor": "none", "pad": 1})
+    fig.tight_layout()
+    return fig
 
 
 def sample_mask_otsu(frame):
@@ -145,6 +189,7 @@ class MoviTrackWindow(QWidget):
         self.resize(1500, 800)
 
         self.meta = dict(meta) if meta else {}
+        self._skeleton_params = _skeleton_params_from_meta(self.meta)
         self.stack = _to_uint8(stack, *_meta_z_range(self.meta))
         self.raw_stack = np.asarray(stack, dtype=np.float32)
         self.custom_mask = None
@@ -156,6 +201,9 @@ class MoviTrackWindow(QWidget):
         self.vector_data = None
         self.vector_filename = "vector_field.csv"
         self._last_fig_pixmap = None
+        self._vector_fig_pixmap = None
+        self._particle_tracks = []
+        self._particle_background = None
         self.current_vector_type = None  # "vectors", "particle_vectors"
 
         self.btn_heatmap = QPushButton("Heatmap")
@@ -234,6 +282,8 @@ class MoviTrackWindow(QWidget):
         self.btn_roi = QPushButton("Select region...")
         self.btn_roi.setEnabled(False)
         self.roi_label = QLabel("Full frame")
+        self.btn_show_particle_skeletons = QPushButton("Show particle skeletons...")
+        self.btn_show_particle_skeletons.setEnabled(False)
         grid_row = QHBoxLayout()
         grid_row.addWidget(QLabel("Vector grid:"))
         grid_row.addWidget(self.combo_grid)
@@ -244,6 +294,7 @@ class MoviTrackWindow(QWidget):
         grid_row.addWidget(self.check_roi)
         grid_row.addWidget(self.btn_roi)
         grid_row.addWidget(self.roi_label, 1)
+        grid_row.addWidget(self.btn_show_particle_skeletons)
 
         self.combo_flow = QComboBox()
         self.combo_flow.addItems([FLOW_FIRST_LAST, FLOW_CONSECUTIVE])
@@ -271,6 +322,7 @@ class MoviTrackWindow(QWidget):
         self.btn_vectors.clicked.connect(lambda: self.compute_vectors(False))
         self.btn_vectors_masked.clicked.connect(lambda: self.compute_vectors(True))
         self.btn_particle_vectors.clicked.connect(self.compute_particle_vectors)
+        self.btn_show_particle_skeletons.clicked.connect(self.show_particle_skeletons)
         self.btn_export_heatmap.clicked.connect(self.export_heatmap_combined)
         self.btn_export_vectors.clicked.connect(self.export_vectors_combined)
         self.btn_export_particle_vectors.clicked.connect(self.export_particle_vectors_combined)
@@ -339,19 +391,26 @@ class MoviTrackWindow(QWidget):
             with np.load(path, allow_pickle=False) as data:
                 frames, masks = data["frames"], data["masks"]
                 meta = json.loads(str(data["meta"]))
+            params = _skeleton_params_from_meta(meta)
         except (OSError, KeyError, ValueError) as exc:
             self.status_label.setText(f"Not a valid masked video: {exc}")
             return
         self.raw_stack = np.asarray(frames, dtype=np.float32)
         self.meta = meta
+        self._skeleton_params = params
         self.stack = _to_uint8(self.raw_stack, *_meta_z_range(meta))
         self._static_cache = None
         self.roi = None
         self.residence_last = None
         self.vector_data = None
+        self._vector_fig_pixmap = None
+        self.btn_export_vectors.setEnabled(False)
+        self.btn_export_particle_vectors.setEnabled(False)
         self._set_custom_mask(masks)
         self._update_roi_label()
-        self.status_label.setText(f"Loaded masked video: {len(frames)} frames. " + self._calibration_text())
+        note = (" Skeleton detection uses default settings; adjust them in Edit mask / profiles."
+                if "particle_skeleton_params" not in meta else "")
+        self.status_label.setText(f"Loaded masked video: {len(frames)} frames. " + self._calibration_text() + note)
 
     def _calibration_text(self):
         calib = _pixel_size_nm(self.meta, self.stack.shape[1:])
@@ -464,7 +523,8 @@ class MoviTrackWindow(QWidget):
     def edit_mask(self):
         from gui.movitrack_mask_editor import MaskEditorDialog
         calib = _pixel_size_nm(self.meta, self.stack.shape[1:])
-        z_amp = self.meta.get("z_display_max_nm") or self.meta.get("z_scale_max_nm")
+        z_amp = None if self.meta.get("video_intensity_only") else (
+            self.meta.get("z_display_max_nm") or self.meta.get("z_scale_max_nm"))
         fps = self.meta.get("real_fps") or self.meta.get("fps") or self.meta.get("frame_rate_fps")
         source_files = self.meta.get("source_files") or []
         dlg = MaskEditorDialog(
@@ -473,10 +533,20 @@ class MoviTrackWindow(QWidget):
             z_amp_nm=z_amp, mask=self.custom_mask, dt_s=1.0 / float(fps) if fps else None,
             parent=self, source_filename=self.meta.get("source_filename") or (
                 source_files[0] if source_files else None))
-        dlg.mask_applied.connect(self._set_custom_mask)
+        dlg.combo_color_palette.setCurrentText(self.combo_palette.currentText())
+        dlg.combo_color_palette.currentTextChanged.connect(self.combo_palette.setCurrentText)
+        dlg.set_skeleton_detection_params(self._skeleton_params)
+
+        def apply_mask(masks):
+            self._skeleton_params = dlg.skeleton_detection_params()
+            self.meta["particle_skeleton_params"] = asdict(self._skeleton_params)
+            self._set_custom_mask(masks)
+
+        dlg.mask_applied.connect(apply_mask)
         dlg.exec()
 
     def _set_custom_mask(self, masks):
+        self._clear_particle_skeletons()
         self.custom_mask = np.asarray(masks, dtype=bool)
         self.btn_clear_mask.setEnabled(True)
         self.btn_save_masked.setEnabled(True)
@@ -487,6 +557,7 @@ class MoviTrackWindow(QWidget):
         self._refresh_video()
 
     def clear_custom_mask(self):
+        self._clear_particle_skeletons()
         self.custom_mask = None
         self.btn_clear_mask.setEnabled(False)
         self.mask_label.setText("Mask: automatic (Otsu, first frame)")
@@ -610,12 +681,12 @@ class MoviTrackWindow(QWidget):
     def export_heatmap(self):
         if self.residence_last is None:
             return
-        default_name = self._default_name_from_source(".png")
+        suffix = "_heatmap_masked.png" if self.residence_masked else "_heatmap.png"
         path = save_dialog(
                 self,
                 "movitrack_heatmap",
                 "Save heatmap",
-                default_name,
+                self._default_name_from_source(suffix),
                 "PNG Files (*.png)"
             )[0]
 
@@ -717,15 +788,49 @@ class MoviTrackWindow(QWidget):
         dlg = QProgressDialog("Tracking particles...", None, 0, len(self.custom_mask), self)
         dlg.setWindowModality(Qt.WindowModal)
         dlg.setMinimumDuration(300)
-        vectors = particle_vector_map(self.custom_mask, n_points, progress=dlg.setValue)
-        dlg.close()
+        try:
+            vectors, tracks = particle_vector_map_with_tracks(
+                self.custom_mask, n_points, progress=dlg.setValue, params=self._skeleton_params)
+        finally:
+            dlg.close()
         if len(vectors) == 0:
+            self._clear_particle_skeletons()
             self.status_label.setText("No particles could be tracked across frames")
             return
+        self._particle_tracks = tracks
+        self._particle_background = self._panorama(False)
+        self.btn_show_particle_skeletons.setEnabled(True)
         self.current_vector_type = "particle_vectors"
         self._present_vectors(vectors[:, 1:], True,
                               f"Particle vector map ({n_points} pts/particle, summed)",
                               "particle_vector_map.csv", ids=vectors[:, 0])
+
+    def _clear_particle_skeletons(self):
+        self._particle_tracks = []
+        self._particle_background = None
+        self.btn_show_particle_skeletons.setEnabled(False)
+        if self.current_vector_type == "particle_vectors":
+            self.vector_data = None
+            self._vector_fig_pixmap = None
+            self.current_vector_type = None
+            self.btn_export_particle_vectors.setEnabled(False)
+
+    def show_particle_skeletons(self):
+        if not self._particle_tracks or self._particle_background is None:
+            self.status_label.setText("Compute the particle vector map first")
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Particle skeletons")
+        dialog.resize(1100, 650)
+        layout = QVBoxLayout(dialog)
+        fig = _particle_skeleton_figure(self._particle_tracks, self._particle_background)
+        canvas = FigureCanvasQTAgg(fig)
+        layout.addWidget(NavigationToolbar2QT(canvas, dialog))
+        layout.addWidget(canvas)
+        layout.addWidget(QLabel(
+            "Colors identify tracks; labels show particle ID and frame. Dots are sampled on the main path; "
+            "dashed lines are detected branches."))
+        dialog.exec()
 
     def _present_vectors(self, vectors, masked, title, filename, ids=None):
         xs, ys, dx, dy = vectors.T
@@ -760,6 +865,7 @@ class MoviTrackWindow(QWidget):
             cbar = fig.colorbar(q, ax=ax, ticks=list(range(0, 361, 45)), fraction=0.046, pad=0.03)
             cbar.set_label("Angle (°, clockwise from right)")
         self._show_figure(fig)
+        self._vector_fig_pixmap = self._last_fig_pixmap
 
         unit = f"max |v| = {np.nanmax(mag_nm):.2f} nm" if calib else f"max |v| = {mag_px.max():.2f} px"
         self.status_label.setText(f"Vector field computed ({unit})")
@@ -813,7 +919,8 @@ class MoviTrackWindow(QWidget):
             self.status_label.setText("No vector field image to export")
             return
 
-        default_name = self._default_name_from_source("_vector_field.png")
+        default_name = self._default_name_from_source(suffix)
+        suffix = "_vector_field_masked.png" if self.residence_masked else "_vector_map.png"
         path = save_dialog(
             self,
             "movitrack_vector_image",
@@ -884,8 +991,14 @@ class MoviTrackWindow(QWidget):
         if self.vector_data is None:
             return
         
-        # Get base path for saving
-        default_base = self._default_name_from_source("_particle_vectors")
+        suffix = "_particle_vectors"
+        source_files = self.meta.get("source_files") or []
+        source = self.meta.get("source_filename") or (source_files[0] if source_files else "")
+        source_base = os.path.splitext(source)[0] if source else "output"
+        default_base = os.path.join(
+            os.path.dirname(source_base),
+            default_filename(os.path.basename(source_base) + suffix, suffix),
+        )
         base_path = save_dialog(
             self,
             "movitrack_particle_combined",
@@ -897,19 +1010,16 @@ class MoviTrackWindow(QWidget):
         if not base_path:
             return
         
-        # Remove any extension from base_path
-        base_path = os.path.splitext(base_path)[0]
+        if os.path.splitext(base_path)[1].lower() in (".png", ".csv"):
+            base_path = os.path.splitext(base_path)[0]
         
         # Export PNG
         png_path = base_path + ".png"
-        if self._last_fig_pixmap is not None:
-            try:
-                self._last_fig_pixmap.save(png_path, "PNG")
-            except Exception as exc:
-                self.status_label.setText(f"Could not save particle vectors PNG: {exc}")
-                return
-        else:
+        if self._vector_fig_pixmap is None:
             self.status_label.setText("No particle vector image to export")
+            return
+        if not self._vector_fig_pixmap.save(png_path, "PNG"):
+            self.status_label.setText(f"Could not save particle vectors PNG: {png_path}")
             return
         
         # Export CSV
@@ -923,4 +1033,3 @@ class MoviTrackWindow(QWidget):
             return
         
         self.status_label.setText("Particle vectors exported as PNG and CSV")
-

@@ -12,6 +12,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import numpy as np
 import pytest
 from PySide6.QtCore import QSettings
+from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication, QFileDialog
 
 from core import session_name
@@ -95,6 +96,13 @@ def test_movitrack_passes_source_filename_to_mask_editor(monkeypatch):
         def __init__(self, stack, **kwargs):
             received.update(kwargs)
             self.mask_applied = SimpleNamespace(connect=lambda callback: None)
+            self.combo_color_palette = SimpleNamespace(
+                setCurrentText=lambda text: None,
+                currentTextChanged=SimpleNamespace(connect=lambda callback: None),
+            )
+
+        def set_skeleton_detection_params(self, params):
+            pass
 
         def exec(self):
             pass
@@ -104,6 +112,99 @@ def test_movitrack_passes_source_filename_to_mask_editor(monkeypatch):
         stack=np.zeros((2, 8, 8)), raw_stack=np.zeros((2, 8, 8)),
         meta={"source_files": [os.path.join("folder", "experiment.tif")]},
         custom_mask=None, _set_custom_mask=lambda mask: None,
+        combo_palette=SimpleNamespace(currentText=lambda: "Grayscale", setCurrentText=lambda text: None),
+        _skeleton_params=None,
     )
     MoviTrackWindow.edit_mask(window)
     assert received["source_filename"] == os.path.join("folder", "experiment.tif")
+
+
+@pytest.mark.parametrize("session", ["", "custom"])
+def test_particle_vectors_export_source_path_and_real_data(tmp_path, monkeypatch, session):
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(session_name, "_settings",
+                        lambda: QSettings(str(tmp_path / "settings.ini"), QSettings.IniFormat))
+    monkeypatch.setattr(session_name, "_name", session)
+    source = tmp_path / "input.video.tif"
+    stack = np.zeros((2, 32, 32), dtype=np.uint8)
+    masks = np.zeros_like(stack, dtype=bool)
+    masks[0, 10, 5:18] = True
+    masks[1, 11, 7:20] = True
+    window = MoviTrackWindow(stack, meta={"source_files": [str(source)], "pixel_size_nm": 2})
+    from core.particle_vectors import SkeletonDetectionParams
+    window._skeleton_params = SkeletonDetectionParams(1, 1, True)
+    window._set_custom_mask(masks)
+    window.compute_particle_vectors()
+    assert window.vector_data is not None
+    assert window.btn_export_particle_vectors.isEnabled()
+    expected = tmp_path / (("custom" if session else "input.video") + "_particle_vectors")
+    starts = []
+
+    def save_file(parent, caption, start, file_filter):
+        starts.append(start)
+        return start, file_filter
+
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", save_file)
+    particle_image = window._last_fig_pixmap.toImage()
+    window.compute_heatmap(False)
+    assert window._last_fig_pixmap.toImage() != particle_image
+    window.export_particle_vectors_combined()
+    assert starts == [str(expected)]
+    with open(str(expected) + ".csv", newline="") as fh:
+        rows = list(csv.reader(fh))
+    assert rows[0] == ["particle_id", "x_px", "y_px", "dx_px", "dy_px",
+                       "magnitude_px", "magnitude_nm", "angle_deg_clockwise_from_right"]
+    np.testing.assert_allclose(np.array(rows[1:], dtype=float), window.vector_data, atol=1e-6)
+    np.testing.assert_allclose(window.vector_data[:, 3:5], [[2, 1]] * 3)
+    assert QImage(str(expected) + ".png") == particle_image
+    assert window.status_label.text() == "Particle vectors exported as PNG and CSV"
+    window.close()
+    app.processEvents()
+
+
+@pytest.mark.parametrize("extension", [".png", ".csv"])
+def test_particle_export_uses_selected_extension_and_remembered_directory(tmp_path, monkeypatch, extension):
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(session_name, "_settings",
+                        lambda: QSettings(str(tmp_path / "settings.ini"), QSettings.IniFormat))
+    monkeypatch.setattr(session_name, "_name", "")
+    destination = tmp_path / "exports"
+    destination.mkdir()
+    session_name.remember_dir("movitrack_particle_combined", str(destination))
+    window = MoviTrackWindow(np.zeros((2, 8, 8), dtype=np.uint8),
+                             meta={"source_filename": str(tmp_path / "input.video.tif")})
+    window.vector_data = np.zeros((1, 8))
+    from PySide6.QtGui import QPixmap
+    window._vector_fig_pixmap = QPixmap(4, 4)
+    window._vector_fig_pixmap.fill()
+    starts = []
+
+    def save_file(parent, caption, start, file_filter):
+        starts.append(start)
+        return str(destination / ("chosen.name" + extension)), file_filter
+
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", save_file)
+    window.export_particle_vectors_combined()
+    assert starts == [str(destination / "input.video_particle_vectors")]
+    assert not QImage(str(destination / "chosen.name.png")).isNull()
+    assert (destination / "chosen.name.csv").is_file()
+    window.close()
+    app.processEvents()
+
+
+def test_particle_export_reports_png_failure(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(session_name, "_settings",
+                        lambda: QSettings(str(tmp_path / "settings.ini"), QSettings.IniFormat))
+    monkeypatch.setattr(session_name, "_name", "")
+    window = MoviTrackWindow(np.zeros((2, 8, 8), dtype=np.uint8))
+    window.vector_data = np.zeros((1, 8))
+    window._last_fig_pixmap = SimpleNamespace(save=lambda path, fmt: False)
+    window._vector_fig_pixmap = window._last_fig_pixmap
+    monkeypatch.setattr(QFileDialog, "getSaveFileName",
+                        lambda parent, caption, start, file_filter: (str(tmp_path / "out"), file_filter))
+    window.export_particle_vectors_combined()
+    assert "Could not save particle vectors PNG" in window.status_label.text()
+    assert not (tmp_path / "out.csv").exists()
+    window.close()
+    app.processEvents()
