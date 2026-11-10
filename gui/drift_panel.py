@@ -17,11 +17,11 @@ from PySide6.QtWidgets import (
     QGridLayout, QDialog, QSizePolicy, QSizePolicy, QCheckBox, QComboBox
 )
 from PySide6.QtGui import QPixmap, QImage
-from PySide6.QtCore import Qt, QSize
+from PySide6.QtCore import Qt
 
 from scipy.ndimage import shift as nd_shift
 
-from core.ui_utils import frame_to_qimage_safe
+from core.ui_utils import WrappedLabel, frame_to_qimage_safe
 from core.video_annotations import annotate_frame
 from core.session_name import get_session_name, default_filename, save_dialog
 from gui.styles.app_theme import section_title
@@ -122,24 +122,6 @@ class PlotWindow(QDialog):
 # ============================================================
 #                   DRIFT WINDOW (FULLY FIXED)
 # ============================================================
-class WrappedLabel(QLabel):
-    """Word-wrapped label that never forces its parent wider; long paths may break after separators."""
-
-    def __init__(self, text=""):
-        super().__init__()
-        self.setWordWrap(True)
-        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self.setText(text)
-
-    def setText(self, text):
-        for ch in ("\\", "/", "_", "-", "."):
-            text = text.replace(ch, ch + "\u200b")
-        super().setText(text)
-
-    def minimumSizeHint(self):
-        return QSize(0, super().minimumSizeHint().height())
-
-
 class DriftWindow(QWidget):
     def __init__(self, stack=None, meta=None):
         super().__init__()

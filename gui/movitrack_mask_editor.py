@@ -31,7 +31,7 @@ from core.polymer_tools import (
 )
 from core.segmentation_tools import (
     BACKGROUNDS, DEFAULT_PARAMS, METHODS, apply_brightness_contrast, segment_frame,
-    temporal_majority,
+    temporal_majority, temporal_watershed,
 )
 from gui.movitrack_msd_panel import MsdPanel
 from core.session_name import default_filename, name_from_path, save_dialog
@@ -171,6 +171,15 @@ class MaskEditorDialog(QDialog):
         self.check_keep.setChecked(True)
         self.check_adapt = QCheckBox("Adapt offset / upper to each frame's distribution")
         self.check_adapt.setChecked(True)
+        self.check_watershed = QCheckBox("Adaptive temporal watershed")
+        self.check_watershed.setToolTip(
+            "Separate touching objects using the previous frame. Without a matching object, "
+            "distance peaks are used. Watershed removes boundary pixels from the mask.")
+        self.sp_watershed_motion = self._spin(QSpinBox, 0, 100, 5)
+        self.sp_watershed_peaks = self._spin(QSpinBox, 1, 100, 8)
+        for control in (self.sp_watershed_motion, self.sp_watershed_peaks):
+            control.setEnabled(False)
+            self.check_watershed.toggled.connect(control.setEnabled)
 
         seg = QGroupBox("Segmentation")
         g = QGridLayout(seg)
@@ -222,6 +231,11 @@ class MaskEditorDialog(QDialog):
         tg.addWidget(self.check_keep, 1, 0, 1, 2)
         tg.addWidget(self.check_adapt, 2, 0, 1, 2)
         tg.addWidget(self.check_live, 3, 0, 1, 2)
+        tg.addWidget(self.check_watershed, 4, 0, 1, 2)
+        tg.addWidget(QLabel("Max frame motion (px)"), 5, 0)
+        tg.addWidget(self.sp_watershed_motion, 5, 1)
+        tg.addWidget(QLabel("Fallback peak spacing (px)"), 6, 0)
+        tg.addWidget(self.sp_watershed_peaks, 6, 1)
 
         # Polymer detection / profile parameters and edit scope
         defaults = SkeletonDetectionParams()
@@ -512,6 +526,12 @@ class MaskEditorDialog(QDialog):
 
     def _segment_current(self):
         mask, info = segment_frame(self.height_img, self._params())
+        if self.check_watershed.isChecked():
+            previous = self.masks[self.frame - 1] if self.frame > 0 else None
+            mask, stats = self._temporal_watershed(mask, previous)
+            self.status_label.setText(
+                f"Watershed: {stats['split_components']} components split; "
+                f"{stats['fallback_components']} without history")
         self._set_masks(self.frame, mask)
         self.edited.discard(self.frame)
         self._redraw()
@@ -535,13 +555,27 @@ class MaskEditorDialog(QDialog):
             new[f] = segment_frame(self.height_stack[f], p)[0]
             dlg.setValue(i)
         smoothed = temporal_majority(new, self.sp_twin.value())
+        split_count = fallback_count = 0
         for f in todo:
-            self._set_masks(f, smoothed[f])
+            mask = smoothed[f]
+            if self.check_watershed.isChecked():
+                previous = self.masks[f - 1] if f > 0 else None
+                mask, stats = self._temporal_watershed(mask, previous)
+                split_count += stats["split_components"]
+                fallback_count += stats["fallback_components"]
+            self._set_masks(f, mask)
             self.edited.discard(f)
         dlg.setValue(self.n_frames)
         self._redraw()
         self._update_hist()
-        self.status_label.setText(f"Segmented {len(todo)} frames")
+        message = f"Segmented {len(todo)} frames"
+        if self.check_watershed.isChecked():
+            message += f"; watershed: {split_count} split, {fallback_count} without history"
+        self.status_label.setText(message)
+
+    def _temporal_watershed(self, mask, previous):
+        return temporal_watershed(mask, previous, motion_radius=self.sp_watershed_motion.value(),
+                                  peak_distance=self.sp_watershed_peaks.value())
 
     # ------------------------------------------------------------
     #                      Mask handling

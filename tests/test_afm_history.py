@@ -106,7 +106,7 @@ def test_advanced_preview_acceptance_and_stale_line_undo(loader, monkeypatch):
     preview = loader.processed_stack.copy()
     loader._undo_remove_lines()
     np.testing.assert_array_equal(loader.processed_stack, preview)
-    assert loader.status_label.text() == "Nothing to undo."
+    assert loader.status_label.text().replace("\u200b", "") == "Nothing to undo."
     loader.accept_preview()
     assert len(history(loader)) == 1
     assert history(loader) == loader.meta["processing_history"]

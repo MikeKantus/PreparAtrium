@@ -35,7 +35,7 @@ from AFMReader.asd import load_asd
 from gui.movitrack_window import MoviTrackWindow
 from AFMReader.spm import load_spm
 from PySide6.QtCore import Qt, QTimer, QSize, QEvent
-from core.ui_utils import frame_to_qimage_safe
+from core.ui_utils import WrappedLabel, frame_to_qimage_safe
 from gui.styles.app_theme import section_title
 from core.preloader_hsafm import preload_hsafm_folder
 from core.afm_filters import (
@@ -714,7 +714,7 @@ class AFMLoaderWidget(QWidget):
         speed_row.addWidget(self.btn_set_speed)
 
         # Status + progress
-        self.status_label = QLabel("Status: ready")
+        self.status_label = WrappedLabel("Status: ready")
         self.progress = QProgressBar()
         self.progress.setVisible(False)
 
