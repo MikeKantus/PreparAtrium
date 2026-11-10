@@ -180,6 +180,13 @@ class MaskEditorDialog(QDialog):
         for control in (self.sp_watershed_motion, self.sp_watershed_peaks):
             control.setEnabled(False)
             self.check_watershed.toggled.connect(control.setEnabled)
+        self.btn_ws_apply = QPushButton("Apply watershed")
+        self.btn_ws_undo = QPushButton("Undo watershed")
+        self.btn_ws_apply.setToolTip(
+            "Apply the temporal watershed to the frames in the current edit scope (undoable)")
+        self.btn_ws_undo.setToolTip("Undo the last watershed / mask edit")
+        self.btn_ws_apply.clicked.connect(self._apply_watershed)
+        self.btn_ws_undo.clicked.connect(self._undo_watershed)
 
         seg = QGroupBox("Segmentation")
         g = QGridLayout(seg)
@@ -236,6 +243,8 @@ class MaskEditorDialog(QDialog):
         tg.addWidget(self.sp_watershed_motion, 5, 1)
         tg.addWidget(QLabel("Fallback peak spacing (px)"), 6, 0)
         tg.addWidget(self.sp_watershed_peaks, 6, 1)
+        tg.addWidget(self.btn_ws_apply, 7, 0)
+        tg.addWidget(self.btn_ws_undo, 7, 1)
 
         # Polymer detection / profile parameters and edit scope
         defaults = SkeletonDetectionParams()
@@ -576,6 +585,36 @@ class MaskEditorDialog(QDialog):
     def _temporal_watershed(self, mask, previous):
         return temporal_watershed(mask, previous, motion_radius=self.sp_watershed_motion.value(),
                                   peak_distance=self.sp_watershed_peaks.value())
+
+    def _apply_watershed(self):
+        """Apply the temporal watershed to every frame in the current edit scope,
+        pushing an undo entry first so 'Undo watershed' reverts exactly this."""
+        if not self.check_watershed.isChecked():
+            self.check_watershed.setChecked(True)
+        frames = list(self._scope_frames())
+        if not frames:
+            return
+        self._push_undo()
+        split_count = fallback_count = 0
+        for f in frames:
+            previous = self.masks[f - 1] if f > 0 else None
+            mask, stats = self._temporal_watershed(self.masks[f], previous)
+            split_count += stats["split_components"]
+            fallback_count += stats["fallback_components"]
+            self._set_masks(f, mask)
+            self.edited.discard(f)
+        self._redraw()
+        self._update_hist()
+        self.status_label.setText(
+            f"Watershed applied to {len(frames)} frame(s): {split_count} split, "
+            f"{fallback_count} without history (Undo watershed to revert)")
+
+    def _undo_watershed(self):
+        if not self._undo:
+            self.status_label.setText("Nothing to undo")
+            return
+        self._undo_mask()
+        self.status_label.setText("Watershed edit undone")
 
     # ------------------------------------------------------------
     #                      Mask handling

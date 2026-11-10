@@ -4,6 +4,7 @@
 Works on an already drift-corrected stack, so no alignment is done here.
 """
 import json
+import warnings
 import os
 from dataclasses import asdict
 
@@ -22,7 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from gui.styles.app_theme import section_title
-from core.session_name import get_session_name, default_filename, save_dialog
+from core.session_name import get_session_name, default_filename, save_dialog, open_dialog
 from core.video_annotations import COLOR_PALETTES
 from core.particle_vectors import SkeletonDetectionParams, particle_vector_map_with_tracks
 
@@ -386,8 +387,8 @@ class MoviTrackWindow(QWidget):
         self.status_label.setText("Masked video saved (.npz for analysis, _preview.avi for viewing)")
 
     def load_masked_video(self):
-        path = QFileDialog.getOpenFileName(
-            self, "Load masked video", "", "Masked video (*.npz)")[0]
+        path = open_dialog(
+            self, "movitrack_load_masked", "Load masked video", "", "Masked video (*.npz)")[0]
         if not path:
             return
         try:
@@ -775,8 +776,13 @@ class MoviTrackWindow(QWidget):
                 per_step.append(motion_vector_grid(
                     flow, cols, rows, roi, self._mask_for(f) if masked else None, keep_empty=True))
             stacked = np.stack(per_step)
-            with np.errstate(all="ignore"):
-                vectors = np.nanmean(stacked, axis=0)
+            if not np.isfinite(stacked[..., 2:]).any():
+                self.status_label.setText("No vectors inside the mask")
+                return
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", RuntimeWarning)
+                with np.errstate(all="ignore"):
+                    vectors = np.nanmean(stacked, axis=0)
             vectors[:, :2] = stacked[0, :, :2]
             vectors = vectors[np.isfinite(vectors[:, 2])]
         else:
@@ -936,8 +942,8 @@ class MoviTrackWindow(QWidget):
             self.status_label.setText("No vector field image to export")
             return
 
-        default_name = self._default_name_from_source(suffix)
         suffix = "_vector_field_masked.png" if self.residence_masked else "_vector_map.png"
+        default_name = self._default_name_from_source(suffix)
         path = save_dialog(
             self,
             "movitrack_vector_image",
@@ -961,6 +967,7 @@ class MoviTrackWindow(QWidget):
     def export_vectors_combined(self):
         """Export vector field as both PNG and CSV."""
         if self.vector_data is None:
+            self.status_label.setText("Compute the vector field first")
             return
         
         # Get base path for saving
@@ -979,16 +986,19 @@ class MoviTrackWindow(QWidget):
         # Remove any extension from base_path
         base_path = os.path.splitext(base_path)[0]
         
-        # Export PNG
+        # Export PNG: use the pixmap captured when the vector field was computed
+        # (_vector_fig_pixmap); _last_fig_pixmap may hold a later heatmap.
         png_path = base_path + ".png"
-        if self._last_fig_pixmap is not None:
-            try:
-                self._last_fig_pixmap.save(png_path, "PNG")
-            except Exception as exc:
-                self.status_label.setText(f"Could not save vector field PNG: {exc}")
-                return
-        else:
+        pix = self._vector_fig_pixmap if self._vector_fig_pixmap is not None else self._last_fig_pixmap
+        if pix is None:
             self.status_label.setText("No vector field image to export")
+            return
+        try:
+            if not pix.save(png_path, "PNG"):
+                self.status_label.setText(f"Could not save vector field PNG: {png_path}")
+                return
+        except Exception as exc:
+            self.status_label.setText(f"Could not save vector field PNG: {exc}")
             return
         
         # Export CSV
@@ -1006,6 +1016,7 @@ class MoviTrackWindow(QWidget):
     def export_particle_vectors_combined(self):
         """Export particle vector map as both PNG and CSV."""
         if self.vector_data is None:
+            self.status_label.setText("Compute the particle vector map first")
             return
         
         suffix = "_particle_vectors"

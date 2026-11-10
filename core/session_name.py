@@ -50,6 +50,34 @@ def save_dialog(parent, key, caption, default="", filter=""):
     return path, flt
 
 
+def open_dialog(parent, key, caption, default="", filter=""):
+    """QFileDialog.getOpenFileName that starts in (and remembers) the last folder used with `key`."""
+    from PySide6.QtWidgets import QFileDialog
+    d = last_dir(key)
+    if d:
+        start = os.path.join(d, os.path.basename(default)) if default else d
+    else:
+        start = default
+    path, flt = QFileDialog.getOpenFileName(parent, caption, start, filter)
+    if path:
+        remember_dir(key, path)
+    return path, flt
+
+
+def open_files_dialog(parent, key, caption, default="", filter=""):
+    """QFileDialog.getOpenFileNames that starts in (and remembers) the last folder used with `key`."""
+    from PySide6.QtWidgets import QFileDialog
+    d = last_dir(key)
+    if d:
+        start = os.path.join(d, os.path.basename(default)) if default else d
+    else:
+        start = default
+    paths, flt = QFileDialog.getOpenFileNames(parent, caption, start, filter)
+    if paths:
+        remember_dir(key, paths[0])
+    return paths, flt
+
+
 def folder_dialog(parent, key, caption):
     """QFileDialog.getExistingDirectory that starts in the last folder used with `key`."""
     from PySide6.QtWidgets import QFileDialog
