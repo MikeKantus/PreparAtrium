@@ -4,6 +4,7 @@
 Works on an already drift-corrected stack, so no alignment is done here.
 """
 import json
+import warnings
 import os
 from dataclasses import asdict
 
@@ -775,8 +776,13 @@ class MoviTrackWindow(QWidget):
                 per_step.append(motion_vector_grid(
                     flow, cols, rows, roi, self._mask_for(f) if masked else None, keep_empty=True))
             stacked = np.stack(per_step)
-            with np.errstate(all="ignore"):
-                vectors = np.nanmean(stacked, axis=0)
+            if not np.isfinite(stacked[..., 2:]).any():
+                self.status_label.setText("No vectors inside the mask")
+                return
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", RuntimeWarning)
+                with np.errstate(all="ignore"):
+                    vectors = np.nanmean(stacked, axis=0)
             vectors[:, :2] = stacked[0, :, :2]
             vectors = vectors[np.isfinite(vectors[:, 2])]
         else:
