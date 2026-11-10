@@ -23,7 +23,7 @@ from scipy.ndimage import shift as nd_shift
 
 from core.ui_utils import WrappedLabel, frame_to_qimage_safe
 from core.video_annotations import annotate_frame
-from core.session_name import get_session_name, default_filename, save_dialog
+from core.session_name import get_session_name, default_filename, save_dialog, open_dialog
 from gui.styles.app_theme import section_title
 from core.drift_tools import (
     sample_mask_otsu,
@@ -555,8 +555,8 @@ class DriftWindow(QWidget):
         self.movitrack_window.show()
 
     def load_video(self):
-        path = QFileDialog.getOpenFileName(
-            self, "Select video", "", "AVI Files (*.avi)"
+        path = open_dialog(
+            self, "drift_load_video", "Select video", "", "AVI Files (*.avi)"
         )[0]
         if not path:
             return

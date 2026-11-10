@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 from core.analyticum import (
     KIND_MSD, KIND_MSD_TRACKS, KIND_VECTORS, load_many, stats_table, summarize,
 )
-from core.session_name import save_dialog
+from core.session_name import save_dialog, open_files_dialog
 from gui.styles.app_theme import section_title
 
 QUANTITIES = {
@@ -116,8 +116,8 @@ class AnalyticumWindow(QWidget):
 
     # ------------------------------------------------------------
     def add_csvs(self):
-        paths, _ = QFileDialog.getOpenFileNames(
-            self, "Load exported CSVs", "", "CSV Files (*.csv)")
+        paths, _ = open_files_dialog(
+            self, "analyticum_open", "Load exported CSVs", "", "CSV Files (*.csv)")
         if not paths:
             return
         loaded, errors = load_many(paths)
