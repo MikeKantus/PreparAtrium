@@ -5,7 +5,6 @@ from core.drift_tools import (
     ecc_align_first_sequential,
     template_matching_global,
     template_matching_sequential,
-    ecc_align_final,
     align_with_auto_canvas,
     crop_to_union_area,
     sample_mask_otsu,
@@ -43,11 +42,12 @@ class DriftPipeline:
         aligned, masks = crop_to_union_area(aligned, masks)
         return aligned, masks, drifts, conf
 
-    def run_ecc2(self, drift_stack, drift_vectors):
-        mask0 = clean_mask(sample_mask_otsu(drift_stack[0]))
-        mask_drift = propagate_mask(mask0, drift_vectors)
-        ecc_frames, ecc_masks_raw, ecc_transforms = ecc_align_final(drift_stack, mask_drift)
-        return ecc_frames, ecc_masks_raw, ecc_transforms
+    def run_particle_tracking(self, drift_stack, points, radii, **kwargs):
+        """Fine particle-tracking alignment: the user-selected points (assumed static)
+        are tracked and their mean motion corrects the drift. Returns
+        (aligned, masks, drifts, confidence)."""
+        from core.particle_drift import particle_drift_alignment
+        return particle_drift_alignment(drift_stack, points, radii, **kwargs)
 
 
     @staticmethod
