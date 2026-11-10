@@ -14,10 +14,10 @@ import io
 from PySide6.QtWidgets import (
     QWidget, QLabel, QPushButton, QVBoxLayout,
     QFileDialog, QHBoxLayout, QSlider, QProgressBar,
-    QGridLayout, QDialog, QSizePolicy, QSizePolicy, QCheckBox, QComboBox
+    QGridLayout, QDialog, QSizePolicy, QSizePolicy, QCheckBox, QComboBox, QDoubleSpinBox
 )
 from PySide6.QtGui import QPixmap, QImage
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QEvent
 
 from scipy.ndimage import shift as nd_shift
 
@@ -30,7 +30,6 @@ from core.drift_tools import (
     clean_mask,
     propagate_mask,
     ecc_align_first_global,
-    ecc_align_final,
     align_with_auto_canvas,
     crop_to_union_area,
 )
@@ -147,6 +146,11 @@ class DriftWindow(QWidget):
         self.initial_ecc_masks = None
         self.ecc_frames = None
         self.ecc_masks = None
+        self.particle_points = []
+        self.particle_radii = []
+        self._pending_point = None
+        self.particle_drifts = None
+        self.particle_confidence = None
 
         self.setWindowTitle("PreparAtrium – Drift and ECC Alignment")
         self.setMinimumSize(1366, 768)
@@ -176,10 +180,22 @@ class DriftWindow(QWidget):
         self.btn_align_tm_seq = QPushButton("TM (sequential)")
         self.btn_align_tm = QPushButton("Template Matching")
         self.btn_drift_plot = QPushButton("Show drift (Template Matching drift plot)")
-        self.btn_align_fine_ecc = QPushButton("Fine ECC alignment")
+        self.btn_align_particle = QPushButton("Fine particle tracking alignment")
+        self.btn_clear_points = QPushButton("Clear points")
+        self.spin_point_radius = QSpinBox()
+        self.spin_point_radius.setRange(3, 200)
+        self.spin_point_radius.setValue(20)
+        self.spin_point_radius.setToolTip("Default influence radius (px) used when a point gets no second click")
+        self.spin_pt_search = QSpinBox()
+        self.spin_pt_search.setRange(3, 200)
+        self.spin_pt_search.setValue(15)
+        self.spin_pt_minscore = QDoubleSpinBox()
+        self.spin_pt_minscore.setRange(0.0, 1.0)
+        self.spin_pt_minscore.setSingleStep(0.05)
+        self.spin_pt_minscore.setValue(0.5)
         self.btn_accept_preview = QPushButton("Accept preview")
         self.btn_discard_preview = QPushButton("Discard preview")
-        self.btn_save_fine_ecc = QPushButton("Save aligned video")
+        self.btn_save_aligned = QPushButton("Save aligned video")
         self.btn_open_kymo = QPushButton("Open Kymograph Panel")
         self.btn_open_movitrack = QPushButton("Go to MoviTrack")
         self.checkbox_overlay = QCheckBox("Overlay timestamp (s)")
@@ -288,8 +304,8 @@ class DriftWindow(QWidget):
         processing_buttons = [
             self.btn_align_initial_ecc, self.btn_align_initial_ecc_seq,
             self.btn_align_tm, self.btn_align_tm_seq, self.btn_drift_plot,
-            self.btn_align_fine_ecc, self.btn_accept_preview,
-            self.btn_discard_preview, self.btn_save_fine_ecc,
+            self.btn_align_particle, self.btn_clear_points, self.btn_accept_preview,
+            self.btn_discard_preview, self.btn_save_aligned,
             self.btn_open_kymo, self.btn_open_movitrack,
         ]
 
@@ -301,6 +317,20 @@ class DriftWindow(QWidget):
             controls_grid.addWidget(button, index // 2, index % 2)
 
         processing_box.addLayout(controls_grid)
+
+        particle_box = QVBoxLayout()
+        particle_box.addWidget(QLabel(
+            "Fine particle tracking: click a point on the current video, then click again "
+            "to set its influence area. Add more points; their mean motion corrects the drift."))
+        pt_row2 = QHBoxLayout()
+        pt_row2.addWidget(QLabel("Default radius (px):"))
+        pt_row2.addWidget(self.spin_point_radius)
+        pt_row2.addWidget(QLabel("Search (px):"))
+        pt_row2.addWidget(self.spin_pt_search)
+        pt_row2.addWidget(QLabel("Min score:"))
+        pt_row2.addWidget(self.spin_pt_minscore)
+        particle_box.addLayout(pt_row2)
+        processing_box.addLayout(particle_box)
 
         # Annotation controls
         annotation_layout = QGridLayout()
@@ -420,10 +450,12 @@ class DriftWindow(QWidget):
         self.btn_restore.clicked.connect(self.restore_original)
 
         self.btn_align_initial_ecc.clicked.connect(self.align_initial_ecc)
-        self.btn_align_fine_ecc.clicked.connect(self.align_fine_ecc)
+        self.btn_align_particle.clicked.connect(self.align_particle_tracking)
+        self.btn_clear_points.clicked.connect(self.clear_particle_points)
+        self.label_current.installEventFilter(self)
         self.btn_accept_preview.clicked.connect(self.accept_preview)
         self.btn_discard_preview.clicked.connect(self.discard_preview)
-        self.btn_save_fine_ecc.clicked.connect(self.save_fine_aligned_video)
+        self.btn_save_aligned.clicked.connect(self.save_fine_aligned_video)
         self.btn_open_kymo.clicked.connect(self.open_kymo_panel)
         self.btn_open_movitrack.clicked.connect(self.open_movitrack)
         for control in (self.checkbox_overlay, self.checkbox_overlay_frame, self.checkbox_scale_bar):
@@ -468,6 +500,11 @@ class DriftWindow(QWidget):
         self.initial_ecc_masks = None
         self.ecc_frames = None
         self.ecc_masks = None
+        self.particle_points = []
+        self.particle_radii = []
+        self._pending_point = None
+        self.particle_drifts = None
+        self.particle_confidence = None
 
         self.slider_original.setMaximum(len(self.frames) - 1)
         self.slider_current.setMaximum(len(self.current_stack) - 1)
@@ -692,6 +729,7 @@ class DriftWindow(QWidget):
         if idx is None:
             idx = self.slider_current.value()
         self._display_stack_frame(self.current_stack, idx, self.label_current)
+        self._draw_point_markers()
 
     def update_processed_frame(self, idx=None):
         if idx is None:
@@ -1196,133 +1234,114 @@ class DriftWindow(QWidget):
         win.exec()
 
     # ============================================================
-    #                   ECC FINAL (WITH MASK)
+    #          FINE PARTICLE TRACKING ALIGNMENT (USER POINTS)
     # ============================================================
 
-    def align_fine_ecc(self):
+    def eventFilter(self, obj, event):
+        if obj is getattr(self, "label_current", None) and event.type() == QEvent.MouseButtonPress:
+            pos = self._canvas_image_coords(event.position())
+            if pos is not None:
+                self._on_canvas_click(*pos)
+            return True
+        return super().eventFilter(obj, event)
+
+    def _canvas_image_coords(self, pos):
+        if self.current_stack is None:
+            return None
+        pix = self.label_current.pixmap()
+        if pix is None or pix.width() == 0 or pix.height() == 0:
+            return None
+        H, W = self.current_stack.shape[1], self.current_stack.shape[2]
+        ox = (self.label_current.width() - pix.width()) / 2.0
+        oy = (self.label_current.height() - pix.height()) / 2.0
+        x = (pos.x() - ox) * W / pix.width()
+        y = (pos.y() - oy) * H / pix.height()
+        if 0 <= x < W and 0 <= y < H:
+            return float(y), float(x)
+        return None
+
+    def _on_canvas_click(self, y, x):
+        if self.current_stack is None:
+            return
+        if self._pending_point is None:
+            self._pending_point = (y, x)
+            self.status_label.setText(
+                f"Point at ({x:.0f}, {y:.0f}); click again to set its influence area (radius)")
+        else:
+            r = float(np.hypot(y - self._pending_point[0], x - self._pending_point[1]))
+            if r < 3:
+                r = float(self.spin_point_radius.value())
+            self.particle_points.append(self._pending_point)
+            self.particle_radii.append(r)
+            self._pending_point = None
+            self.status_label.setText(
+                f"Point {len(self.particle_points)} added (radius {r:.0f} px). "
+                "Click to add another point, then run Fine particle tracking alignment.")
+        self._draw_point_markers()
+
+    def clear_particle_points(self):
+        self.particle_points = []
+        self.particle_radii = []
+        self._pending_point = None
+        self.status_label.setText("Tracking points cleared")
+        self._draw_point_markers()
+
+    def _draw_point_markers(self):
+        if self.current_stack is None:
+            return
+        pix = self.label_current.pixmap()
+        if pix is None or pix.width() == 0:
+            return
+        img = pix.toImage()
+        if img.width() == 0:
+            return
+        from PySide6.QtCore import QPointF
+        from PySide6.QtGui import QPainter, QPen, QColor
+        H, W = self.current_stack.shape[1], self.current_stack.shape[2]
+        sx = img.width() / W
+        sy = img.height() / H
+        p = QPainter(img)
+        p.setPen(QPen(QColor("yellow"), 2))
+        for (py, px), r in zip(self.particle_points, self.particle_radii):
+            p.drawEllipse(QPointF(px * sx, py * sy), r * sx, r * sy)
+            p.drawPoint(QPointF(px * sx, py * sy))
+        if self._pending_point is not None:
+            py, px = self._pending_point
+            p.setPen(QPen(QColor("cyan"), 2))
+            p.drawPoint(QPointF(px * sx, py * sy))
+        p.end()
+        self.label_current.setPixmap(QPixmap.fromImage(img))
+
+    def align_particle_tracking(self):
         if self.current_stack is None:
             self.status_label.setText("Load a video first")
             return
-        if self.tm_drifts is None:
-            self.status_label.setText("Run Template Matching first")
+        if not self.particle_points:
+            self.status_label.setText("Click on the current video to choose tracking points first")
             return
 
-        self.status_label.setText("Aligning fine ECC...")
+        self.status_label.setText("Fine particle tracking alignment...")
         self.progress.setValue(0)
 
-        # Fine ECC must consume the stack produced by Template Matching, whose
-        # masks share its canvas. Accept the TM preview or run Fine ECC on it directly.
         frames = self.current_stack
-        masks = self.tm_masks
         tm_frames = getattr(self, "tm_frames", None)
         if (self.processed_stack is not None and tm_frames is not None
-                and self.processed_stack.shape == np.shape(tm_frames)):
+                and np.shape(self.processed_stack) == np.shape(tm_frames)):
             frames = self.processed_stack
-        elif (masks is None or len(masks) != len(frames) or
-                getattr(masks[0], 'shape', None) != frames[0].shape):
-            self.status_label.setText(
-                "Fine ECC needs the Template Matching result: run it and keep/accept the preview")
-            return
 
-        ecc_frames, ecc_masks_raw, ecc_transforms = ecc_align_final(
-            frames, masks
-        )
+        pipeline = DriftPipeline(frames)
+        aligned, masks, drifts, conf = pipeline.run_particle_tracking(
+            frames, self.particle_points, self.particle_radii,
+            search_radius=self.spin_pt_search.value(), min_score=self.spin_pt_minscore.value())
 
-        try:
-            ecc_frames, mask_ecc = crop_to_union_area(ecc_frames, ecc_masks_raw)
-        except ValueError:
-            self.status_label.setText("Fine ECC produced no valid frame coverage")
-            return
-        self.ecc_frames = ecc_frames
-        self.ecc_masks  = mask_ecc
-        self._set_processed_stack(ecc_frames, mask_ecc)
-
-        self.status_label.setText("Fine ECC completed")
+        self.particle_drifts = drifts
+        self.particle_confidence = conf
+        self._set_processed_stack(aligned, masks, drifts)
+        n_ok = int((conf > 0).sum())
+        self.status_label.setText(
+            f"Particle tracking alignment completed "
+            f"({n_ok}/{len(frames)} frames with valid point tracks)")
         self.progress.setValue(100)
-
-
-    def update_fine_ecc_frame(self, idx=None):
-        """
-        Safely display frame idx from ecc_frames.
-        Accept idx=None (read from the slider) or idx=int.
-        """
-        # 1) Determine idx when it was not supplied.
-        if idx is None:
-            if hasattr(self, "slider_fine_ecc"):
-                try:
-                    idx = int(self.slider_fine_ecc.value())
-                except Exception:
-                    idx = 0
-            else:
-                idx = 0
-
-        # 2) Select frames safely (do not evaluate NumPy arrays as booleans).
-        frames = None
-        for name in ("ecc_frames", "frames", "stack"):
-            candidate = getattr(self, name, None)
-            if candidate is not None:
-                frames = candidate
-                break
-
-        # 3) Validaciones
-        if frames is None:
-            return
-        try:
-            if len(frames) == 0:
-                return
-        except Exception:
-            # len no aplica: asumimos que frames es indexable
-            pass
-        # 4) Normalize the index and get the frame.
-        idx = max(0, min(int(idx), len(frames) - 1))
-        frame = frames[idx]
-        if frame is None:
-            return
-
-        # 5) Convert to QImage (use the helper when available).
-        try:
-            qimg = frame_to_qimage_safe(frame)
-        except Exception:
-            import numpy as np
-            from PySide6.QtGui import QImage
-            arr = np.asarray(frame)
-
-            # Convert color images to grayscale.
-            if arr.ndim == 3 and arr.shape[2] in (3, 4):
-                try:
-                    import cv2
-                    arr = cv2.cvtColor(arr, cv2.COLOR_BGR2GRAY)
-                except Exception:
-                    arr = arr[..., 0]
-
-            # Handle NaNs.
-            if np.isnan(arr).any():
-                arr = arr.copy()
-                arr[np.isnan(arr)] = np.nanmin(arr)
-
-            # Normalize to uint8.
-            if arr.dtype != np.uint8:
-                a = arr.astype(np.float32)
-                a = a - np.nanmin(a)
-                rng = np.nanmax(a)
-                if rng == 0 or np.isnan(rng):
-                    rng = 1.0
-                arr = (a / rng * 255.0).astype(np.uint8)
-
-            if not arr.flags['C_CONTIGUOUS']:
-                arr = np.ascontiguousarray(arr)
-
-            h, w = arr.shape[:2]
-            bytes_per_line = arr.strides[0]
-            qimg = QImage(arr.data, w, h, bytes_per_line, QImage.Format_Grayscale8).copy()
-
-        # 6) Create a pixmap and assign it to the corresponding label.
-        pix = QPixmap.fromImage(qimg)
-        lbl = getattr(self, "label_fine_ecc", None) or getattr(self, "label_original", None) or getattr(self, "label_frame", None)
-
-        target_w = max(1, lbl.width())
-        target_h = max(1, lbl.height())
-        lbl.setPixmap(pix.scaled(target_w, target_h, Qt.KeepAspectRatio, Qt.SmoothTransformation))
 
 
     def save_fine_aligned_video(self):
