@@ -1,7 +1,8 @@
 """Per-frame segmentation for MoviTrack (thresholding methods, flattening, cleanup)."""
 import numpy as np
 from scipy import ndimage as ndi
-from skimage import filters, morphology
+from skimage import filters, morphology, segmentation
+from skimage.feature import peak_local_max
 
 METHODS = ["Otsu", "Li", "Triangle", "Yen", "Isodata", "Mean + k*std", "Local (adaptive)", "Manual"]
 BACKGROUNDS = ["None", "Row median", "Plane", "Gaussian"]
@@ -128,3 +129,63 @@ def temporal_majority(masks, window):
     if window <= 1:
         return masks
     return ndi.uniform_filter1d(masks.astype(np.float32), size=int(window), axis=0, mode="nearest") > 0.5
+
+
+def temporal_watershed(mask, previous_mask=None, *, motion_radius=5, peak_distance=8):
+    """Split touching components using the previous frame, or distance peaks without history.
+
+    The returned boolean mask contains watershed lines, so its regions remain separate
+    for consumers that use connected components rather than integer labels.
+    """
+    mask = np.asarray(mask, dtype=bool)
+    if mask.ndim != 2:
+        raise ValueError("mask must be two-dimensional")
+    if motion_radius < 0 or peak_distance < 1:
+        raise ValueError("motion radius must be non-negative and peak distance positive")
+    if previous_mask is not None:
+        previous_mask = np.asarray(previous_mask, dtype=bool)
+        if previous_mask.shape != mask.shape:
+            raise ValueError("previous mask must have the same shape")
+
+    connectivity = np.ones((3, 3), dtype=bool)
+    components, count = ndi.label(mask, structure=connectivity)
+    if previous_mask is not None:
+        previous, previous_count = ndi.label(previous_mask, structure=connectivity)
+    else:
+        previous = np.zeros(mask.shape, dtype=np.int32)
+        previous_count = 0
+    previous_distances = [
+        ndi.distance_transform_edt(previous != index)
+        for index in range(1, previous_count + 1)
+    ]
+    result = mask.copy()
+    fallback_count = 0
+    split_count = 0
+    distance = ndi.distance_transform_edt(mask)
+    for index in range(1, count + 1):
+        component = components == index
+        candidates = [d for d in previous_distances if np.any(component & (d <= motion_radius))]
+        markers = np.zeros(mask.shape, dtype=np.int32)
+        if candidates:
+            distances = np.stack(candidates)
+            nearest = np.argmin(distances, axis=0)
+            for candidate_index in range(len(candidates)):
+                seed = component & (nearest == candidate_index) & (distances[candidate_index] <= motion_radius)
+                if np.any(seed):
+                    scores = np.where(seed, distance, -1)
+                    y, x = np.unravel_index(np.argmax(scores), mask.shape)
+                    markers[y, x] = candidate_index + 1
+        else:
+            fallback_count += 1
+            coords = peak_local_max(distance, labels=component.astype(np.uint8),
+                                    min_distance=peak_distance, exclude_border=False,
+                                    threshold_abs=1)
+            for marker_index, (y, x) in enumerate(coords, 1):
+                markers[y, x] = marker_index
+        if np.unique(markers[component][markers[component] > 0]).size < 2:
+            continue
+        labels = segmentation.watershed(-distance, markers, mask=component,
+                                        connectivity=connectivity, watershed_line=True)
+        result[component & (labels == 0)] = False
+        split_count += 1
+    return result, {"split_components": split_count, "fallback_components": fallback_count}

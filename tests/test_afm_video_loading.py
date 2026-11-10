@@ -7,7 +7,7 @@ import cv2
 import numpy as np
 import pytest
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QApplication, QDialogButtonBox, QFileDialog, QLineEdit, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialogButtonBox, QFileDialog, QLineEdit, QMessageBox, QSizePolicy
 
 from gui.afm_loader import AFMLoaderWidget
 from gui.movitrack_mask_editor import MaskEditorDialog
@@ -187,3 +187,29 @@ def test_afm_video_export_can_be_reloaded(loader, video, tmp_path, monkeypatch):
     assert loader.meta["x_range_nm"] == 320
     assert loader.meta["y_range_nm"] == 240
     assert loader.meta["video_intensity_only"]
+
+
+def test_save_video_long_path_wraps_without_expanding_window(loader, tmp_path, monkeypatch):
+    loader.current_stack = np.zeros((2, 8, 8), dtype=np.float32)
+    loader.original_stack = loader.current_stack.copy()
+    loader.show()
+    app = QApplication.instance()
+    app.processEvents()
+    initial_minimum = loader.layout().minimumSize().width()
+    initial_width = loader.width()
+    folder = tmp_path / ("long_directory_" * 5)
+    folder.mkdir()
+    exported = folder / (("long_video_name_" * 5) + ".avi")
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(exported), ""))
+    loader.save_metadata_and_video()
+    app.processEvents()
+    label = loader.status_label
+    assert exported.is_file()
+    assert label.text().replace("\u200b", "") == f"Saved metadata and video to {exported}"
+    assert label.wordWrap()
+    assert label.sizePolicy().horizontalPolicy() == QSizePolicy.Ignored
+    assert label.minimumSizeHint().width() == 0
+    assert "\u200b" in label.text()
+    assert label.heightForWidth(label.width()) > label.fontMetrics().height()
+    assert loader.layout().minimumSize().width() <= initial_minimum
+    assert loader.width() == initial_width
