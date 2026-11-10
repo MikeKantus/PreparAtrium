@@ -80,7 +80,10 @@ def test_circular_stats_deg():
     assert R == pytest.approx(0.0, abs=1e-9)
     mean2, R2 = circular_stats_deg([350, 10])
     assert mean2 == pytest.approx(0.0, abs=1e-6)
-    assert R2 == pytest.approx(1.0, abs=1e-9)
+    assert R2 == pytest.approx(np.cos(np.radians(10)), abs=1e-9)
+    mean3, R3 = circular_stats_deg([0, 360])
+    assert mean3 == pytest.approx(0.0, abs=1e-6)
+    assert R3 == pytest.approx(1.0, abs=1e-9)
 
 
 def test_msd_stats(tmp_path):
