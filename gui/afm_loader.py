@@ -16,7 +16,8 @@ from PySide6.QtWidgets import (
     QFileDialog, QComboBox, QSlider, QProgressBar, QApplication,
     QSpinBox, QSizePolicy, QCheckBox, QListWidgetItem, QFrame, QGridLayout,
     QToolButton, QSplitter, QGroupBox, QLineEdit, QDoubleSpinBox, QListView, 
-    QTableWidget, QHeaderView, QAbstractItemView
+    QTableWidget, QHeaderView, QAbstractItemView, QDialog, QDialogButtonBox,
+    QFormLayout, QMessageBox
 )
 import warnings
 from scipy.interpolate import Rbf, RBFInterpolator
@@ -212,6 +213,7 @@ class AFMLoaderWidget(QWidget):
     @processed_stack.setter
     def processed_stack(self, value):
         self._processed_stack = value
+        self._pending_history = []
         self._deactivate_mask()
 
     def __init__(self, main_window=None):
@@ -604,6 +606,14 @@ class AFMLoaderWidget(QWidget):
 
         self.group_send_to.setLayout(layout_ST)       
 
+        self.group_load_from = QGroupBox("Load from")
+        layout_load = QHBoxLayout(self.group_load_from)
+        self.btn_load_video = QPushButton("Video...")
+        self.btn_video_calibration = QPushButton("Video calibration...")
+        self.btn_video_calibration.setEnabled(False)
+        layout_load.addWidget(self.btn_load_video)
+        layout_load.addWidget(self.btn_video_calibration)
+
         # ============================================================
         #  B2 — HISTORIAL
         # ============================================================
@@ -673,7 +683,8 @@ class AFMLoaderWidget(QWidget):
         display_grid.addWidget(self.combo_scale_bar_color, 5, 1)
         display_grid.addWidget(QLabel("Video palette"), 5, 2)
         display_grid.addWidget(self.combo_color_palette, 5, 3)
-        display_grid.addWidget(QLabel("Grayscale Z max (nm)"), 6, 0)
+        self.label_grayscale_max = QLabel("Grayscale Z max (nm)")
+        display_grid.addWidget(self.label_grayscale_max, 6, 0)
         display_grid.addWidget(self.z_grayscale_max_input, 6, 1)
         display_grid.addWidget(self.btn_set_grayscale_median, 7, 0)
         display_grid.addWidget(self.btn_set_grayscale_max, 7, 1)
@@ -711,6 +722,7 @@ class AFMLoaderWidget(QWidget):
         self.meta_frame = QFrame()
         meta_layout = QGridLayout(self.meta_frame)
         self.meta_labels = {}
+        self.meta_title_labels = {}
 
         for i, (label, key) in enumerate([
             ("Num Imgs", "num_imgs"),
@@ -724,7 +736,9 @@ class AFMLoaderWidget(QWidget):
             ("FPS", "real_fps"),
             ("Channel", "channel")
         ]):
-            meta_layout.addWidget(QLabel(label), i, 0)
+            title = QLabel(label)
+            meta_layout.addWidget(title, i, 0)
+            self.meta_title_labels[key] = title
             val = QLabel("-")
             meta_layout.addWidget(val, i, 1)
             self.meta_labels[key] = val
@@ -750,7 +764,7 @@ class AFMLoaderWidget(QWidget):
         self.btn_accept.clicked.connect(self.accept_preview)
         self.btn_restart.clicked.connect(self.restart_editing)
 
-        self.btn_delete_history.clicked.connect(lambda: self.list_history.clear())
+        self.btn_delete_history.clicked.connect(self._clear_history)
      
 
         self.slider_lower.valueChanged.connect(self.on_histogram_slider_changed)
@@ -768,6 +782,8 @@ class AFMLoaderWidget(QWidget):
         self.btn_set_speed.clicked.connect(self.update_speed)
 
         self.btn_send.clicked.connect(self.send_to_drift)
+        self.btn_load_video.clicked.connect(self.load_video)
+        self.btn_video_calibration.clicked.connect(self.edit_video_calibration)
         self.btn_open_movitrack.clicked.connect(self.open_movitrack)
         self.btn_save.clicked.connect(self.save_metadata_and_video)
         self.btn_save_frame.clicked.connect(self.save_frame_and_metadata)
@@ -886,6 +902,7 @@ class AFMLoaderWidget(QWidget):
         display_col.addWidget(self.status_label)
         display_col.addWidget(self.progress)
        
+        display_col.addWidget(self.group_load_from)
         display_col.addWidget(self.group_send_to)
 
 
@@ -931,6 +948,208 @@ class AFMLoaderWidget(QWidget):
     # -------------------------
     # Loading folder / files
     # -------------------------
+    def load_video(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Select video", self.current_file_or_folder,
+            "Video Files (*.avi *.mp4);;All files (*)")
+        if not path:
+            return
+
+        base = os.path.splitext(path)[0]
+        sidecar = next((p for p in (base + "_metadata.json", base + ".json")
+                        if os.path.isfile(p)), None)
+        metadata = {}
+        if sidecar:
+            try:
+                with open(sidecar, encoding="utf-8") as fh:
+                    metadata = json.load(fh)
+                if not isinstance(metadata, dict):
+                    raise ValueError("metadata must be a JSON object")
+                if "source_metadata" in metadata:
+                    metadata = metadata["source_metadata"]
+                    if not isinstance(metadata, dict):
+                        raise ValueError("source_metadata must be a JSON object")
+            except (OSError, ValueError) as exc:
+                self.status_label.setText(f"Could not load video metadata: {exc}")
+                QMessageBox.warning(self, "Video metadata", f"Could not load video metadata: {exc}")
+                return
+
+        cap = cv2.VideoCapture(path)
+        try:
+            if not cap.isOpened():
+                raise ValueError("Could not open video")
+            fps = cap.get(cv2.CAP_PROP_FPS)
+            frames = []
+            while True:
+                ok, frame = cap.read()
+                if not ok:
+                    break
+                frames.append(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY))
+            if not frames:
+                raise ValueError("Video contains no readable frames")
+            stack = np.stack(frames).astype(np.float32)
+        except (ValueError, cv2.error) as exc:
+            self.status_label.setText(f"Could not load video: {exc}")
+            QMessageBox.warning(self, "Load video", f"Could not load video: {exc}")
+            return
+        finally:
+            cap.release()
+
+        try:
+            x_range = self.resolve_meta_value(metadata, "x_range_nm")
+            y_range = self.resolve_meta_value(metadata, "y_range_nm")
+            pixel_size = self.resolve_meta_value(metadata, "pixel_size_nm")
+            source_width = self.resolve_meta_value(metadata, "x_pixels")
+            source_height = self.resolve_meta_value(metadata, "y_pixels")
+            numeric_metadata = {}
+            for key in ("real_fps", "frame_rate"):
+                value = self.resolve_meta_value(metadata, key)
+                if value is not None:
+                    value = float(value)
+                    if not np.isfinite(value) or value <= 0:
+                        raise ValueError(f"{key} must be positive and finite")
+                    numeric_metadata[key] = value
+            if x_range is None and pixel_size is not None and source_width:
+                x_range = float(pixel_size) * float(source_width)
+            if y_range is None and pixel_size is not None and source_height:
+                y_range = float(pixel_size) * float(source_height)
+            if x_range is not None:
+                x_range = float(x_range)
+                if not np.isfinite(x_range) or x_range <= 0:
+                    raise ValueError("X range must be positive and finite")
+            if y_range is not None:
+                y_range = float(y_range)
+                if not np.isfinite(y_range) or y_range <= 0:
+                    raise ValueError("Y range must be positive and finite")
+        except (TypeError, ValueError) as exc:
+            self.status_label.setText(f"Could not load video metadata: {exc}")
+            QMessageBox.warning(self, "Video metadata", f"Could not load video metadata: {exc}")
+            return
+
+        self._timer.stop()
+        templates = self.meta.get("processing_templates", {})
+        self.meta = dict(metadata)
+        self.meta["video_source_metadata"] = dict(metadata)
+        self.meta["processing_templates"] = templates
+        self.meta["processing_history"] = []
+        self.meta["_source_format"] = "video"
+        self.meta["video_intensity_only"] = True
+        self.meta["source_filename"] = path
+        self.meta["source_files"] = [path]
+        self.meta["num_imgs"] = len(stack)
+        self.meta["total_frames"] = len(stack)
+        self.meta["y_pixels"], self.meta["x_pixels"] = stack.shape[1:]
+        # Encoded video pixels are display intensities, not recoverable AFM heights.
+        for key in list(self.meta):
+            if key.startswith("z_"):
+                del self.meta[key]
+        self.meta["z_display_min_nm"] = 0.0
+        self.meta["z_display_max_nm"] = 255.0
+        self.meta["z_auto_display_max_nm"] = 255.0
+        for key in ("real_fps", "frame_rate"):
+            for alias in self.meta_aliases[key]:
+                self.meta.pop(alias, None)
+            if key in numeric_metadata:
+                self.meta[key] = numeric_metadata[key]
+        if "real_fps" not in self.meta and np.isfinite(fps) and fps > 0:
+            self.meta["real_fps"] = float(fps)
+        for alias in self.meta_aliases["pixel_size_nm"]:
+            self.meta.pop(alias, None)
+        if x_range is not None:
+            self.meta["x_range_nm"] = x_range
+            self.meta["pixel_size_nm"] = x_range / stack.shape[2]
+        if y_range is not None:
+            self.meta["y_range_nm"] = y_range
+        self.original_stack = stack
+        self.current_stack = stack.copy()
+        self.processed_stack = None
+        self.current_frame = 0
+        self.list_history.clear()
+        self.z_grayscale_max_input.setText("255")
+        set_session_name(name_from_path(path))
+        self.edit_session_name.setText(get_session_name())
+        self.current_file_or_folder = os.path.dirname(path)
+
+        was_blocked = self.list_files.blockSignals(True)
+        self.list_files.clear()
+        for index in range(len(stack)):
+            item = QListWidgetItem(f"{name_from_path(path)}_frame_{index:04d}")
+            item.setData(Qt.UserRole, ("video_frame", index))
+            self.list_files.addItem(item)
+        self.list_files.setCurrentRow(0)
+        self.list_files.blockSignals(was_blocked)
+        self.spin_frame.setRange(0, len(stack) - 1)
+        self.slider_time.setRange(0, len(stack) - 1)
+        self.spin_frame.setValue(0)
+        self.slider_time.setValue(0)
+        self.btn_video_calibration.setEnabled(True)
+        self.label_grayscale_max.setText("Grayscale max (a.u.)")
+        self.meta_title_labels["z_display_min_nm"].setText("Intensity min (a.u.)")
+        self.meta_title_labels["z_display_max_nm"].setText("Intensity max (a.u.)")
+        self.update_preview()
+        self.update_metadata_panel()
+        if sidecar is None:
+            warning = "Metadata not found, calibration will not be accurate"
+            self.status_label.setText(warning)
+            QMessageBox.warning(self, "Video metadata", warning)
+        else:
+            self.status_label.setText(
+                f"Loaded {len(stack)} video frames. Intensities are not calibrated heights.")
+
+    def edit_video_calibration(self):
+        if self.meta.get("_source_format") != "video":
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Video calibration")
+        layout = QFormLayout(dialog)
+        fields = {}
+        for label, key in (("X range (nm)", "x_range_nm"), ("Y range (nm)", "y_range_nm"),
+                           ("FPS", "real_fps"), ("Lines/s", "frame_rate"),
+                           ("Channel", "channel")):
+            value = self.resolve_meta_value(self.meta, key)
+            field = QLineEdit("" if value is None else str(value))
+            fields[key] = field
+            layout.addRow(label, field)
+        layout.addRow(QLabel("Leave unknown values empty. Video intensities are not physical heights."))
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        layout.addRow(buttons)
+        buttons.rejected.connect(dialog.reject)
+
+        def apply_calibration():
+            values = {}
+            for key, field in fields.items():
+                text = field.text().strip()
+                if key != "channel" and text:
+                    try:
+                        value = float(text)
+                        if not np.isfinite(value) or value <= 0:
+                            raise ValueError
+                    except ValueError:
+                        QMessageBox.warning(dialog, "Video calibration",
+                                            "Numeric calibration values must be positive finite numbers.")
+                        return
+                    values[key] = value
+                elif text:
+                    values[key] = text
+            for key in fields:
+                for alias in self.meta_aliases.get(key, [key]):
+                    self.meta.pop(alias, None)
+                if key in values:
+                    self.meta[key] = values[key]
+            for alias in self.meta_aliases["pixel_size_nm"]:
+                self.meta.pop(alias, None)
+            if "x_range_nm" in values:
+                self.meta["pixel_size_nm"] = values["x_range_nm"] / self.current_stack.shape[2]
+            self.update_metadata_panel()
+            self.update_preview()
+            if self._timer.isActive():
+                self._timer.setInterval(self._playback_interval_ms())
+            self.status_label.setText("Video calibration updated")
+            dialog.accept()
+
+        buttons.accepted.connect(apply_calibration)
+        dialog.exec()
+
     def preview_folder_contents(self, item):
         path = item.data(Qt.UserRole)
 
@@ -1839,10 +2058,12 @@ class AFMLoaderWidget(QWidget):
         self.meta_labels["x_range_nm"].setText(f"{int(round(x_range))}" if x_range is not None else "-")
 
         # --- Z min / Z max ---
-        z_min = self.resolve_meta_value(self.meta, "z_display_min_nm") or \
-                self.resolve_meta_value(self.meta, "z_data_min_nm")
-        z_max = self.resolve_meta_value(self.meta, "z_display_max_nm") or \
-                self.resolve_meta_value(self.meta, "z_data_max_nm")
+        z_min = self.resolve_meta_value(self.meta, "z_display_min_nm")
+        z_max = self.resolve_meta_value(self.meta, "z_display_max_nm")
+        if z_min is None:
+            z_min = self.resolve_meta_value(self.meta, "z_data_min_nm")
+        if z_max is None:
+            z_max = self.resolve_meta_value(self.meta, "z_data_max_nm")
 
         self.meta_labels["z_display_min_nm"].setText(
             f"{float(z_min):.2f}" if z_min is not None else "-"
@@ -1981,6 +2202,15 @@ class AFMLoaderWidget(QWidget):
         if not selected_items:
             return
 
+        current = self.list_files.currentItem()
+        data = current.data(Qt.UserRole) if current else None
+        if isinstance(data, (tuple, list)) and len(data) == 2 and data[0] == "video_frame":
+            self.current_frame = int(data[1])
+            self.spin_frame.setValue(self.current_frame)
+            self.slider_time.setValue(self.current_frame)
+            self.update_preview()
+            return
+
         sel_paths = sorted(
             (it.data(Qt.UserRole) for it in selected_items if it.data(Qt.UserRole)),
             key=_natural_path_key,
@@ -2041,7 +2271,13 @@ class AFMLoaderWidget(QWidget):
         self.current_stack = self.original_stack.copy()
         self.processed_stack = None
         self.current_frame = 0
+        self.btn_video_calibration.setEnabled(False)
+        self.label_grayscale_max.setText("Grayscale Z max (nm)")
+        self.meta_title_labels["z_display_min_nm"].setText("Z min (nm)")
+        self.meta_title_labels["z_display_max_nm"].setText("Z max (nm)")
         self.list_history.clear()
+        if self.meta.get("_source_format") == "video":
+            self.meta = {"processing_templates": self.meta.get("processing_templates", {})}
         self.meta["processing_history"] = []
 
         meta_json = file_metas[0] if file_metas else {}
@@ -2178,7 +2414,8 @@ class AFMLoaderWidget(QWidget):
             if not np.isfinite(value) or value <= 0:
                 raise ValueError
         except ValueError:
-            self.status_label.setText("Grayscale Z max must be a positive number in nm")
+            unit = "a.u." if self.meta.get("video_intensity_only") else "nm"
+            self.status_label.setText(f"Grayscale max must be a positive number in {unit}")
             self._set_grayscale_z_max_text()
             return
         self.meta["z_display_max_nm"] = value
@@ -2199,6 +2436,7 @@ class AFMLoaderWidget(QWidget):
             hi = np.percentile(base, hi_pct)
             preview_stack = np.clip(base, lo, hi).astype(np.float32)
             self.processed_stack = preview_stack
+            self._pending_history = [f"Histogram clipping: {lo_pct}% - {hi_pct}%"]
             idx = max(0, min(self.current_frame, len(preview_stack) - 1))
             frame = preview_stack[idx]
             layout = {}
@@ -2282,12 +2520,11 @@ class AFMLoaderWidget(QWidget):
             stack[i] = frame
 
         self.processed_stack = stack.astype(np.float32)
+        self._pending_history = [
+            f"Basic filters applied: level={level_method}, flatten={flat_method}"
+        ]
         self.update_preview()
         self._recompute_grayscale_max(self.processed_stack)
-        self.meta.setdefault("processing_history", []).append(
-            f"Basic filters applied: level={self.combo_level.currentText()}, flatten={self.combo_flatten.currentText()}"
-        )
-        self.list_history.addItem(self.meta["processing_history"][-1])
         val = self.meta.get("z_max_height_nm", None)
         if val is not None:
             self.z_grayscale_max_input.setText(f"{val:.6g}")
@@ -2311,9 +2548,12 @@ class AFMLoaderWidget(QWidget):
             return
 
         self.current_stack = self.processed_stack.copy()
+        for operation in self._pending_history:
+            self.meta.setdefault("processing_history", []).append(operation)
+            self.list_history.addItem(operation)
+        self.processed_stack = None
+        self._lines_undo.clear()
         self._deactivate_mask()
-        self.meta.setdefault("processing_history", []).append("Preview accepted")
-        self.list_history.addItem("Preview accepted")
         # Keep Z range metadata in sync with the accepted stack (sent to MoviTrack/drift)
         self._recompute_grayscale_max(self.current_stack)
         self.update_preview()
@@ -2325,12 +2565,17 @@ class AFMLoaderWidget(QWidget):
             return
 
         self.current_stack = self.original_stack.copy()
-        self.processed_stack = self.current_stack.copy()
+        self.processed_stack = None
+        self._lines_undo.clear()
         self.update_preview()
         self._recompute_grayscale_max(self.current_stack)
         self.meta["processing_history"] = []
         self.list_history.clear()
         self.status_label.setText("Editing restarted. Current stack reset.")
+
+    def _clear_history(self):
+        self.meta["processing_history"] = []
+        self.list_history.clear()
 
     def _on_processing_finished(self, stack):
         self.processed_stack = stack
@@ -2387,16 +2632,17 @@ class AFMLoaderWidget(QWidget):
             stack[index] = frame
 
         self.processed_stack = stack.astype(np.float32)
+        self._pending_history = [
+            f"Advanced filters: plane={self.chk_plane_level.isChecked()} "
+            f"(order {self.spin_plane_order.value()}, passes {self.spin_plane_iterations.value()}), "
+            f"line={self.combo_line_level.currentText()}, "
+            f"median={self.chk_median_filter.isChecked()} (kernel {self.spin_median_size.value()}), "
+            f"despike={self.chk_despike.isChecked()} (sigma {self.spin_despike_sigma.value()}, "
+            f"radius {self.spin_despike_neighborhood.value()}), "
+            f"smooth={self.combo_smooth.currentText()}"
+        ]
         self.update_preview()
         self._recompute_grayscale_max(self.processed_stack)
-        self.meta.setdefault("processing_history", []).append(
-            f"Advanced leveling: plane order {self.spin_plane_order.value()}, "
-            f"robust passes {self.spin_plane_iterations.value()}, "
-            f"line leveling {self.combo_line_level.currentText()}, "
-            f"median kernel {self.spin_median_size.value()}, "
-            f"despike sigma {self.spin_despike_sigma.value()}, radius {self.spin_despike_neighborhood.value()}"
-        )
-        self.list_history.addItem(self.meta["processing_history"][-1])
         self.status_label.setText("Advanced AFM filters applied.")
     # -------------------------
     # Live object mask (Advanced flattening)
@@ -2444,7 +2690,7 @@ class AFMLoaderWidget(QWidget):
         return img_bgr
 
     def _flatten_base_stack(self):
-        return self.processed_stack if self.processed_stack is not None else self.current_stack
+        return self.current_stack
 
     def _masked_stack_op(self, func, label):
         """Run func(frame, mask) on every frame using the live detection settings."""
@@ -2458,9 +2704,9 @@ class AFMLoaderWidget(QWidget):
         finally:
             QApplication.restoreOverrideCursor()
         self.processed_stack = out  # also hides the live mask
+        self._pending_history = [f"{label} applied"]
         self.update_preview()
         self.status_label.setText(f"{label} applied.")
-        self.list_history.addItem(f"{label} applied")
 
 
     def advanced_flatten(self, frame, mask):
@@ -2571,6 +2817,17 @@ class AFMLoaderWidget(QWidget):
             return
 
         idx = max(0, min(self.current_frame, len(base) - 1))
+        first = self.list_files.item(0)
+        first_data = first.data(Qt.UserRole) if first else None
+        if (isinstance(first_data, (tuple, list)) and len(first_data) == 2
+                and first_data[0] == "video_frame"):
+            for widget in (self.spin_frame, self.slider_time, self.list_files):
+                previous = widget.blockSignals(True)
+                if widget is self.list_files:
+                    widget.setCurrentRow(idx)
+                else:
+                    widget.setValue(idx)
+                widget.blockSignals(previous)
         frame = base[idx]
 
         # If applying overlays, work on a copy and do not modify the original 'frame'
@@ -2639,15 +2896,15 @@ class AFMLoaderWidget(QWidget):
         if not self._lines_undo:
             self.status_label.setText("Nothing to undo.")
             return
-        owner, previous, msg = self._lines_undo.pop()
-        if owner is not self.current_stack:
+        owner, result, previous, previous_history, msg = self._lines_undo.pop()
+        if owner is not self.current_stack or result is not self.processed_stack:
             self._lines_undo.clear()
             self.status_label.setText("Nothing to undo.")
             return
         self.processed_stack = previous
+        self._pending_history = previous_history
         self.update_preview()
         self.status_label.setText(f"Undone: {msg}")
-        self.list_history.addItem(f"Undo: {msg}")
 
     def _apply_remove_lines(self):
         base = self.processed_stack if self.processed_stack is not None else self.current_stack
@@ -2667,12 +2924,13 @@ class AFMLoaderWidget(QWidget):
             stack[i] = remove_lines(stack[i], y_a, y_b)
         a, b = sorted((y_a, y_b))
         msg = f"Remove lines {a}-{b} ({'all frames' if len(frames) > 1 else 'frame ' + str(frames[0])})"
-        self._lines_undo.append((self.current_stack, self.processed_stack, msg))
+        previous_history = list(self._pending_history)
+        self._lines_undo.append((self.current_stack, stack, self.processed_stack, previous_history, msg))
         del self._lines_undo[:-10]
         self.processed_stack = stack
+        self._pending_history = previous_history + [msg]
         self.update_preview()
         self.status_label.setText(msg + " applied. Accept preview to keep it.")
-        self.list_history.addItem(msg)
         self._line_points = []
 
     def _update_colorbar(self, frame, height):
@@ -3017,13 +3275,11 @@ class AFMLoaderWidget(QWidget):
             
 
         self.processed_stack = stack.astype(np.float32)
+        name = getattr(self, "current_template_name", None) or "unnamed"
+        self._pending_history = [f"Template '{name}' applied"]
         self.update_preview()
         self._recompute_grayscale_max(self.processed_stack)
         self.status_label.setText("Template applied.")
-        name = getattr(self, "current_template_name", None)
-        if not name:
-            name = "unnamed"
-        self.list_history.addItem(f"Template '{name}' applied")
 
     def _delete_template_operation(self):
         row = self.template_table.currentRow()
