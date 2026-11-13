@@ -6,7 +6,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QGroupBox,
     QLabel, QPushButton, QSpinBox, QDoubleSpinBox, QComboBox,
-    QCheckBox, QDialogButtonBox, QMessageBox
+    QCheckBox, QDialogButtonBox, QMessageBox, QWidget,
 )
 
 

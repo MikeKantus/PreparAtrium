@@ -27,16 +27,14 @@
     }
   ],
   [
-    "zmax",
-    {
-      "zmax": "16.0125"
-    }
-  ],
-  [
     "plane_current",
     {
       "order": 2,
-      "iters": 2
+      "iters": 1
     }
+  ],
+  [
+    "despike_current",
+    {}
   ]
 ]

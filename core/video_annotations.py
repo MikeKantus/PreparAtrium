@@ -46,7 +46,8 @@ def get_display_range(frame, metadata=None):
 def annotate_frame(frame, index, metadata=None, *, show_timestamp=False,
                    show_frame_number=False, text_size="Medium", text_color="White",
                    show_scale_bar=False, scale_bar_color=None, color_palette="Grayscale",
-                   target_size=None, layout_out=None, speed_factor=None, valid_mask=None):
+                   target_size=None, layout_out=None, speed_factor=None, valid_mask=None,
+                   show_speed=True):
     """Return a display-normalized BGR frame with optional scientific annotations.
 
     Annotations are drawn after resampling the image to the output resolution, so
@@ -102,7 +103,7 @@ def annotate_frame(frame, index, metadata=None, *, show_timestamp=False,
             pass
     if show_frame_number:
         labels.append(f"Frame {index}")
-    if speed_factor is not None and abs(float(speed_factor) - 1.0) > 1e-9:
+    if show_speed and speed_factor is not None and abs(float(speed_factor) - 1.0) > 1e-9:
         labels.append(f"Display speed x {float(speed_factor):g}")
 
     # Scale bar length in nm (native pixels), or None if it cannot be computed
