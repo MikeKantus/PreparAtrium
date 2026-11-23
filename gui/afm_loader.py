@@ -48,7 +48,7 @@ from core.segmentation_tools import (
     METHODS as SEG_METHODS, BACKGROUNDS as SEG_BACKGROUNDS,
     DEFAULT_PARAMS as SEG_DEFAULTS, segment_frame,
 )
-from core.session_name import get_session_name, set_session_name, default_filename, name_from_path, save_dialog
+from core.session_name import get_session_name, set_session_name, default_filename, name_from_path, save_dialog, open_dialog, open_files_dialog, folder_dialog
 
 from playnano.processing.filters import (
     remove_plane,
@@ -949,8 +949,8 @@ class AFMLoaderWidget(QWidget):
     # Loading folder / files
     # -------------------------
     def load_video(self):
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Select video", self.current_file_or_folder,
+        path, _ = open_dialog(
+            self, "afm_load_video", "Select video", self.current_file_or_folder or "",
             "Video Files (*.avi *.mp4);;All files (*)")
         if not path:
             return
@@ -1422,7 +1422,7 @@ class AFMLoaderWidget(QWidget):
             self.populate_parent_combo(parent)
 
     def open_folder_or_files(self):
-        folder = QFileDialog.getExistingDirectory(self, "Select folder with AFM files")
+        folder = folder_dialog(self, "afm_folder", "Select folder with AFM files")
 
         if folder:
             self.status_label.setText(f"Preloading HS-AFM folder: {folder}")
@@ -1459,7 +1459,7 @@ class AFMLoaderWidget(QWidget):
             "All files (*)"
         )
 
-        paths, _ = QFileDialog.getOpenFileNames(self, "Open AFM files", "", filters)
+        paths, _ = open_files_dialog(self, "afm_open_files", "Open AFM files", "", filters)
         if not paths:
             return
 
@@ -2093,13 +2093,7 @@ class AFMLoaderWidget(QWidget):
         )
 
     def open_selected_folder_in_explorer(self):
-        last_dir = self.meta.get("last_open_folder_dir", "")
-
-        folder = QFileDialog.getExistingDirectory(
-            self,
-            "Select folder to explore",
-            last_dir
-        )
+        folder = folder_dialog(self, "afm_explore", "Select folder to explore")
 
         if folder:
             self.meta["last_open_folder_dir"] = folder
@@ -3313,8 +3307,9 @@ class AFMLoaderWidget(QWidget):
             self.status_label.setText("No template to save.")
             return
 
-        path, _ = QFileDialog.getSaveFileName(
+        path, _ = save_dialog(
             self,
+            "afm_save_template",
             "Save template",
             os.path.join(self._templates_dir(), "template.json"),
             "JSON Files (*.json)"
