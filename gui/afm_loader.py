@@ -2682,7 +2682,21 @@ class AFMLoaderWidget(QWidget):
         self._recompute_grayscale_max(self.processed_stack)
         self.status_label.setText("Smoothing and denoising applied.")
 
-
+    def _stack_op(self, func, label):
+        """Run func(frame) on every frame."""
+        base = self._flatten_base_stack()
+        if base is None:
+            self.status_label.setText("No stack loaded.")
+            return
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            out = np.array([func(f) for f in base], dtype=np.float32)
+        finally:
+            QApplication.restoreOverrideCursor()
+        self.processed_stack = out
+        self._pending_history = [f"{label} applied"]
+        self.update_preview()
+        self.status_label.setText(f"{label} applied.")
 
     def _flatten_base_stack(self):
         return self.current_stack
