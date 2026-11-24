@@ -494,18 +494,19 @@ class AFMLoaderWidget(QWidget):
         layout_advF.setContentsMargins(4, 4, 4, 4)
         layout_advF.setSpacing(4)
 
-        # Simple flatten dropdown
+        # Simple flatten dropdown + advanced checkbox
         simple_row = QHBoxLayout()
         simple_row.addWidget(QLabel("Simple flatten"))
         self.combo_simple_flatten = QComboBox()
         self.combo_simple_flatten.addItems(["None", "Histogram", "Polynomial"])
         self.combo_simple_flatten.setCurrentIndex(0)
         simple_row.addWidget(self.combo_simple_flatten)
-        simple_row.addStretch()
         
         # Checkbox to enable advanced flattening options
-        self.chk_use_advanced_flattening = QCheckBox("Use advanced flattening options")
+        self.chk_use_advanced_flattening = QCheckBox("Use advanced flattening")
         self.chk_use_advanced_flattening.setChecked(False)
+        simple_row.addWidget(self.chk_use_advanced_flattening)
+        simple_row.addStretch()
         
         # afmlevel flattening parameters
         params_row = QHBoxLayout()
@@ -553,7 +554,6 @@ class AFMLoaderWidget(QWidget):
         
         # Add all widgets to panel
         layout_advF.addLayout(simple_row)
-        layout_advF.addWidget(self.chk_use_advanced_flattening)
         layout_advF.addLayout(params_row)
         layout_advF.addLayout(zero_median_row)
         layout_advF.addLayout(buttons_row)
