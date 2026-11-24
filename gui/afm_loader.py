@@ -397,29 +397,17 @@ class AFMLoaderWidget(QWidget):
         self.group_advanced_smooth.setStyleSheet("QGroupBox { margin-top: 4px; }")
         layout_SD.setContentsMargins(4, 4, 4, 4)
         layout_SD.setSpacing(4)
-        # Median + Kernel + Smooth dropdown
-        median_smooth_row = QHBoxLayout()
-
-        self.chk_median_filter = QCheckBox("Median filter")
-        median_smooth_row.addWidget(self.chk_median_filter)
-
-        median_smooth_row.addWidget(QLabel("Kernel"))
-        self.spin_median_size = QSpinBox()
-        self.spin_median_size.setRange(1, 15)
-        self.spin_median_size.setFixedWidth(55)
-        median_smooth_row.addWidget(self.spin_median_size)
-
-        median_smooth_row.addWidget(QLabel("Smooth"))
+        
+        # Smooth method + parameters in one row
+        smooth_row = QHBoxLayout()
+        
+        smooth_row.addWidget(QLabel("Smooth"))
         self.combo_smooth = QComboBox()
         self.combo_smooth.addItems([
-            "None", "Gaussian smooth", "Kernel (mean) smooth", "Savitzky-Golay smooth"
+            "None", "Median filter", "Gaussian smooth", "Kernel (mean) smooth", "Savitzky-Golay smooth"
         ])
-        median_smooth_row.addWidget(self.combo_smooth)
-
-        layout_SD.addLayout(median_smooth_row)
-
-        # Smooth parameters
-        smooth_row = QHBoxLayout()
+        self.combo_smooth.currentTextChanged.connect(self._update_smooth_controls)
+        smooth_row.addWidget(self.combo_smooth)
 
         smooth_row.addWidget(QLabel("Sigma"))
         self.spin_smooth_sigma = QDoubleSpinBox()
@@ -440,6 +428,16 @@ class AFMLoaderWidget(QWidget):
         smooth_row.addWidget(self.spin_smooth_order)
 
         layout_SD.addLayout(smooth_row)
+        
+        # Median filter size (used when Median filter is selected)
+        median_row = QHBoxLayout()
+        median_row.addWidget(QLabel("Median kernel"))
+        self.spin_median_size = QSpinBox()
+        self.spin_median_size.setRange(1, 15)
+        self.spin_median_size.setFixedWidth(55)
+        median_row.addWidget(self.spin_median_size)
+        median_row.addStretch()
+        layout_SD.addLayout(median_row)
 
         # Despike
         despike_row = QHBoxLayout()
@@ -2587,6 +2585,7 @@ class AFMLoaderWidget(QWidget):
         self.spin_smooth_sigma.setEnabled(method == "Gaussian smooth")
         self.spin_smooth_size.setEnabled(method in ("Kernel (mean) smooth", "Savitzky-Golay smooth"))
         self.spin_smooth_order.setEnabled(method == "Savitzky-Golay smooth")
+        self.spin_median_size.setEnabled(method == "Median filter")
 
     def apply_advanced_pipeline(self, base_stack):
         """Apply leveling pipeline: simple leveling always, advanced leveling if checkbox is checked."""
@@ -2653,9 +2652,12 @@ class AFMLoaderWidget(QWidget):
 
         stack = base_stack.copy().astype(np.float64)
 
+        smooth_method = self.combo_smooth.currentText()
+        
         for index, frame in enumerate(stack):
             # Only apply smoothing and denoising filters
-            if self.chk_median_filter.isChecked():
+            # Median filter is now part of smooth combo
+            if smooth_method == "Median filter":
                 frame = median_filter(frame, size=self.spin_median_size.value())
             if self.chk_despike.isChecked():
                 frame, mask_pix, mask_line = despike_outliers(
@@ -2672,11 +2674,10 @@ class AFMLoaderWidget(QWidget):
 
         self.processed_stack = stack.astype(np.float32)
         self._pending_history = [
-            f"Smoothing and denoising: median={self.chk_median_filter.isChecked()} "
-            f"(kernel {self.spin_median_size.value()}), "
+            f"Smoothing and denoising: smooth={smooth_method} "
+            f"(kernel {self.spin_median_size.value() if smooth_method == 'Median filter' else self.spin_smooth_size.value()}), "
             f"despike={self.chk_despike.isChecked()} (sigma {self.spin_despike_sigma.value()}, "
-            f"radius {self.spin_despike_neighborhood.value()}), "
-            f"smooth={self.combo_smooth.currentText()}"
+            f"radius {self.spin_despike_neighborhood.value()})"
         ]
         self.update_preview()
         self._recompute_grayscale_max(self.processed_stack)
