@@ -2699,7 +2699,8 @@ class AFMLoaderWidget(QWidget):
         self.status_label.setText(f"{label} applied.")
 
     def _flatten_base_stack(self):
-        return self.current_stack
+        # Use processed_stack if available (for chaining operations like leveling -> flattening)
+        return self.processed_stack if self.processed_stack is not None else self.current_stack
 
     def advanced_flatten(self, frame):
         """Apply flattening: simple flatten always, advanced flattening if checkbox is checked."""
