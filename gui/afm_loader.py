@@ -2738,7 +2738,50 @@ class AFMLoaderWidget(QWidget):
         return frame.astype(np.float32)
 
     def _apply_advanced_flatten(self):
-        self._stack_op(self.advanced_flatten, "Advanced flatten (afmlevel)")
+        """Apply flattening using afmlevel directly on the stack."""
+        base = self._flatten_base_stack()
+        if base is None:
+            self.status_label.setText("No stack loaded.")
+            return
+        
+        stack = base.copy().astype(np.float64)
+        
+        # Always apply simple flatten
+        simple_flatten = self.combo_simple_flatten.currentText()
+        if simple_flatten == "Histogram":
+            stack = np.clip(stack, np.nanmin(stack), np.nanmax(stack))
+        elif simple_flatten == "Polynomial":
+            for i in range(len(stack)):
+                stack[i] = polynomial_flatten(stack[i], order=2)
+        
+        # Apply advanced flattening only if checkbox is checked
+        use_advanced = hasattr(self, 'chk_use_advanced_flattening') and self.chk_use_advanced_flattening.isChecked()
+        if use_advanced and AFMLEVEL_AVAILABLE:
+            try:
+                method = self.combo_afmlevel_flatten_method.currentText()
+                polyx = self.spin_afmlevel_polyx.value()
+                polyy = self.spin_afmlevel_polyy.value()
+                
+                # Apply afmlevel flattening directly on the whole stack
+                stack = apply_level(
+                    stack,
+                    polyx=polyx,
+                    polyy=polyy,
+                    method=method
+                )
+                
+                # Apply zero median if requested
+                if hasattr(self, 'chk_zero_median_flatten') and self.chk_zero_median_flatten.isChecked():
+                    for i in range(len(stack)):
+                        stack[i] = subtract_median(stack[i])
+            except Exception as e:
+                print(f"afmlevel flattening failed: {e}")
+                self.status_label.setText("afmlevel failed, using simple flattening only.")
+        
+        self.processed_stack = stack.astype(np.float32)
+        self._pending_history = ["Advanced flatten (afmlevel) applied"]
+        self.update_preview()
+        self.status_label.setText("Advanced flatten (afmlevel) applied.")
 
     def _apply_fft_clean(self):
         self._stack_op(self.fft_clean, "FFT artifact removal")
