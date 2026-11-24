@@ -44,10 +44,16 @@ from core.afm_filters import (
 from core.video_annotations import annotate_frame, get_display_range, COLOR_PALETTES
 from core.afm_filters import remove_lines
 from core.masked_flatten import masked_flatten, masked_fft_clean, ROW_METHODS
-from core.segmentation_tools import (
-    METHODS as SEG_METHODS, BACKGROUNDS as SEG_BACKGROUNDS,
-    DEFAULT_PARAMS as SEG_DEFAULTS, segment_frame,
-)
+
+
+# afmlevel integration for advanced leveling/flattening
+try:
+    from afmlevel.background_model import xyplanefit, linefit, subtract_median, level_ml_bg
+    from afmlevel.mask_model import apply_level, ml_mask, apply_level_weighted
+    AFMLEVEL_AVAILABLE = True
+except ImportError:
+    AFMLEVEL_AVAILABLE = False
+    print("Note: afmlevel not available. Using fallback masked_flatten.")
 from core.session_name import get_session_name, set_session_name, default_filename, name_from_path, save_dialog, open_dialog, open_files_dialog, folder_dialog
 
 from playnano.processing.filters import (
@@ -214,12 +220,10 @@ class AFMLoaderWidget(QWidget):
     def processed_stack(self, value):
         self._processed_stack = value
         self._pending_history = []
-        self._deactivate_mask()
 
     def __init__(self, main_window=None):
         super().__init__()
         self.main_window = main_window
-        self._mask_active = False
 
         # --- Window ---
         self.resize(1680, 1050)
@@ -316,61 +320,71 @@ class AFMLoaderWidget(QWidget):
 
 
         # ============================================================
-        #  B1 — SIMPLE + ADVANCED FILTERS
+        #  ADVANCED LEVELING (GROUP 1) - using afmlevel
         # ============================================================
 
-        # Simple filters
-        self.combo_level = QComboBox()
-        self.combo_level.addItems(["None", "Plane", "Line"])
-        self.combo_flatten = QComboBox()
-        self.combo_flatten.addItems(["None", "Histogram", "Polynomial"])
-        self.btn_apply = QPushButton("Apply filters")
-
-        level_grid = QGridLayout()
-        level_grid.addWidget(QLabel("Leveling"), 0, 0)
-        level_grid.addWidget(self.combo_level, 0, 1)
-        level_grid.addWidget(QLabel("Flatten"), 0, 2)
-        level_grid.addWidget(self.combo_flatten, 0, 3)
-        level_grid.addWidget(self.btn_apply, 0, 4)
-        level_grid.setColumnStretch(1, 1)
-        level_grid.setColumnStretch(3, 1)
-
-        # ============================================================
-        #  ADVANCED LEVELING (GROUP 1)
-        # ============================================================
-
-        self.group_advanced_level = QGroupBox("Advanced Leveling")
+        self.group_advanced_level = QGroupBox("Advanced Leveling (afmlevel)")
         layout_advL = QVBoxLayout()
         self.group_advanced_level.setStyleSheet("QGroupBox { margin-top: 4px; }")
         layout_advL.setContentsMargins(4, 4, 4, 4)
         layout_advL.setSpacing(4)
         
-        plane_line_row = QHBoxLayout()
-
-        self.chk_plane_level = QCheckBox("Robust leveling")
-        plane_line_row.addWidget(self.chk_plane_level)
-
-        plane_line_row.addWidget(QLabel("Order"))
-        self.spin_plane_order = QSpinBox()
-        self.spin_plane_order.setRange(1, 3)
-        self.spin_plane_order.setFixedWidth(55)
-        plane_line_row.addWidget(self.spin_plane_order)
-
-        plane_line_row.addWidget(QLabel("Passes"))
-        self.spin_plane_iterations = QSpinBox()
-        self.spin_plane_iterations.setRange(1, 10)
-        self.spin_plane_iterations.setFixedWidth(55)
-        plane_line_row.addWidget(self.spin_plane_iterations)
-
-        plane_line_row.addWidget(QLabel("Line leveling"))
-        self.combo_line_level = QComboBox()
-        self.combo_line_level.addItems([
-            "No line leveling", "Median offset", "Median slope",
-            "Mean offset", "Mean slope"
+        # Row 1: Simple leveling dropdowns
+        simple_row = QHBoxLayout()
+        simple_row.addWidget(QLabel("Simple leveling"))
+        
+        # Old simple leveling options (None, Plane, Line)
+        self.combo_simple_leveling = QComboBox()
+        self.combo_simple_leveling.addItems(["None", "Plane", "Line"])
+        self.combo_simple_leveling.setCurrentIndex(0)
+        simple_row.addWidget(self.combo_simple_leveling)
+        layout_advL.addLayout(simple_row)
+        
+        # Row 2: Checkbox to enable advanced leveling options
+        self.chk_use_advanced_leveling = QCheckBox("Use advanced leveling options")
+        self.chk_use_advanced_leveling.setChecked(False)
+        layout_advL.addWidget(self.chk_use_advanced_leveling)
+        
+        # Row 3: Method, Poly X and Poly Y in same row
+        params_row = QHBoxLayout()
+        params_row.addWidget(QLabel("Method:"))
+        self.combo_level_method = QComboBox()
+        self.combo_level_method.addItems([
+            "plane", "line", "med_line", "mean_plane", "log_y"
         ])
-        plane_line_row.addWidget(self.combo_line_level)
-
-        layout_advL.addLayout(plane_line_row)
+        self.combo_level_method.setCurrentText("plane")
+        self.combo_level_method.setToolTip("Leveling method: plane (2D poly), line (row-wise), med_line (median row-wise), mean_plane, log_y")
+        params_row.addWidget(self.combo_level_method)
+        
+        params_row.addWidget(QLabel("Poly X order:"))
+        self.spin_afmlevel_polyx = QSpinBox()
+        self.spin_afmlevel_polyx.setRange(0, 6)
+        self.spin_afmlevel_polyx.setValue(1)
+        self.spin_afmlevel_polyx.setFixedWidth(55)
+        params_row.addWidget(self.spin_afmlevel_polyx)
+        
+        params_row.addWidget(QLabel("Poly Y order:"))
+        self.spin_afmlevel_polyy = QSpinBox()
+        self.spin_afmlevel_polyy.setRange(0, 6)
+        self.spin_afmlevel_polyy.setValue(1)
+        self.spin_afmlevel_polyy.setFixedWidth(55)
+        params_row.addWidget(self.spin_afmlevel_polyy)
+        layout_advL.addLayout(params_row)
+        
+        # Zero median and Apply button row
+        bottom_row = QHBoxLayout()
+        self.chk_zero_median = QCheckBox("Zero median after leveling")
+        self.chk_zero_median.setChecked(True)
+        self.chk_zero_median.setToolTip("Subtract the median value to ensure zero-height reference")
+        bottom_row.addWidget(self.chk_zero_median)
+        bottom_row.addStretch()
+        
+        self.btn_apply_leveling = QPushButton("Apply advanced leveling")
+        self.btn_apply_leveling.clicked.connect(lambda: self.apply_advanced_pipeline(self.current_stack))
+        bottom_row.addWidget(self.btn_apply_leveling)
+        
+        layout_advL.addLayout(bottom_row)
+        
         self.group_advanced_level.setLayout(layout_advL)
 
 
@@ -465,92 +479,86 @@ class AFMLoaderWidget(QWidget):
         lines_row.addWidget(self.btn_apply_lines)
         layout_SD.addLayout(lines_row)
 
+        # Apply button for smoothing and denoising
+        self.btn_apply_smoothing = QPushButton("Apply smoothing and denoising")
+        self.btn_apply_smoothing.clicked.connect(lambda: self.apply_smoothing_pipeline(self.current_stack))
+        layout_SD.addWidget(self.btn_apply_smoothing)
+
         self.group_advanced_smooth.setLayout(layout_SD)
        
         # ============================================================
-        #  ADVANCED FLATTENING PANEL
+        #  ADVANCED FLATTENING PANEL (afmlevel-based)
         # ============================================================
 
-        self.group_advanced_flat = QGroupBox("Advanced Flattening")
+        self.group_advanced_flat = QGroupBox("Advanced Flattening (afmlevel)")
         layout_advF = QVBoxLayout()
         self.group_advanced_flat.setStyleSheet("QGroupBox { margin-top: 4px; }")
         layout_advF.setContentsMargins(4, 4, 4, 4)
         layout_advF.setSpacing(4)
 
-        # --- Object detection (live mask drawn over the preview) ---
-        self.btn_detect_objects = QPushButton("Detect objects (live mask)")
-        self.btn_detect_objects.setCheckable(True)
-        self.btn_detect_objects.toggled.connect(self._on_detect_toggled)
-
-        self.combo_detect_method = QComboBox()
-        self.combo_detect_method.addItems(SEG_METHODS)
-        self.combo_detect_background = QComboBox()
-        self.combo_detect_background.addItems(SEG_BACKGROUNDS)
-        self.combo_detect_background.setCurrentText("Plane")
-        self.combo_detect_polarity = QComboBox()
-        self.combo_detect_polarity.addItems(["Bright objects", "Dark objects"])
-        self.combo_detect_polarity.setCurrentIndex(1)
-
-        # Threshold offset in % of the data range; smoothing sigma in px
-        self.slider_detect_threshold = QSlider(Qt.Horizontal)
-        self.slider_detect_threshold.setRange(-50, 50)
-        self.slider_detect_threshold.setValue(0)
-
-        self.slider_detect_smoothing = QSlider(Qt.Horizontal)
-        self.slider_detect_smoothing.setRange(0, 10)
-        self.slider_detect_smoothing.setValue(1)
-
-        detect_layout = QGridLayout()
-        detect_layout.addWidget(QLabel("Method"), 0, 0)
-        detect_layout.addWidget(self.combo_detect_method, 0, 1)
-        detect_layout.addWidget(QLabel("Background"), 0, 2)
-        detect_layout.addWidget(self.combo_detect_background, 0, 3)
-        detect_layout.addWidget(QLabel("Objects"), 1, 0)
-        detect_layout.addWidget(self.combo_detect_polarity, 1, 1, 1, 3)
-        detect_layout.addWidget(QLabel("Threshold offset (%)"), 2, 0)
-        detect_layout.addWidget(self.slider_detect_threshold, 2, 1, 1, 3)
-        detect_layout.addWidget(QLabel("Smoothing (px)"), 3, 0)
-        detect_layout.addWidget(self.slider_detect_smoothing, 3, 1, 1, 3)
-
-        # Masked flatten model (Gwyddion / TopoStats style)
-        self.spin_flat_order = QSpinBox()
-        self.spin_flat_order.setRange(1, 3)
-        self.spin_flat_order.setValue(1)
-        self.combo_flat_rows = QComboBox()
-        self.combo_flat_rows.addItems(ROW_METHODS)
-        self.spin_flat_grow = QSpinBox()
-        self.spin_flat_grow.setRange(0, 30)
-        self.spin_flat_grow.setValue(3)
-        detect_layout.addWidget(QLabel("Plane order"), 4, 0)
-        detect_layout.addWidget(self.spin_flat_order, 4, 1)
-        detect_layout.addWidget(QLabel("Mask grow (px)"), 4, 2)
-        detect_layout.addWidget(self.spin_flat_grow, 4, 3)
-        detect_layout.addWidget(QLabel("Row alignment"), 5, 0)
-        detect_layout.addWidget(self.combo_flat_rows, 5, 1, 1, 3)
-        detect_layout.setColumnStretch(1, 1)
-        detect_layout.setColumnStretch(3, 1)
-        for w in (self.combo_detect_method, self.combo_detect_background, self.combo_detect_polarity):
-            w.currentIndexChanged.connect(self._refresh_mask_overlay)
-        for w in (self.slider_detect_threshold, self.slider_detect_smoothing):
-            w.valueChanged.connect(self._refresh_mask_overlay)
-
-        # --- Advanced flatten ---
-        self.btn_apply_adv_flat = QPushButton("Apply advanced flatten")
+        # Simple flatten dropdown
+        simple_row = QHBoxLayout()
+        simple_row.addWidget(QLabel("Simple flatten"))
+        self.combo_simple_flatten = QComboBox()
+        self.combo_simple_flatten.addItems(["None", "Histogram", "Polynomial"])
+        self.combo_simple_flatten.setCurrentIndex(0)
+        simple_row.addWidget(self.combo_simple_flatten)
+        simple_row.addStretch()
+        
+        # Checkbox to enable advanced flattening options
+        self.chk_use_advanced_flattening = QCheckBox("Use advanced flattening options")
+        self.chk_use_advanced_flattening.setChecked(False)
+        
+        # afmlevel flattening parameters
+        params_row = QHBoxLayout()
+        params_row.addWidget(QLabel("Method:"))
+        self.combo_afmlevel_flatten_method = QComboBox()
+        self.combo_afmlevel_flatten_method.addItems([
+            "plane", "line", "med_line", "mean_plane"
+        ])
+        self.combo_afmlevel_flatten_method.setCurrentText("plane")
+        self.combo_afmlevel_flatten_method.setToolTip("afmlevel flattening method")
+        params_row.addWidget(self.combo_afmlevel_flatten_method)
+        
+        params_row.addWidget(QLabel("Poly X order:"))
+        self.spin_afmlevel_polyx = QSpinBox()
+        self.spin_afmlevel_polyx.setRange(0, 6)
+        self.spin_afmlevel_polyx.setValue(1)
+        self.spin_afmlevel_polyx.setFixedWidth(55)
+        params_row.addWidget(self.spin_afmlevel_polyx)
+        
+        params_row.addWidget(QLabel("Poly Y order:"))
+        self.spin_afmlevel_polyy = QSpinBox()
+        self.spin_afmlevel_polyy.setRange(0, 6)
+        self.spin_afmlevel_polyy.setValue(1)
+        self.spin_afmlevel_polyy.setFixedWidth(55)
+        params_row.addWidget(self.spin_afmlevel_polyy)
+        
+        # Zero median option
+        zero_median_row = QHBoxLayout()
+        self.chk_zero_median_flatten = QCheckBox("Zero median after flattening")
+        self.chk_zero_median_flatten.setChecked(True)
+        self.chk_zero_median_flatten.setToolTip("Subtract the median value to ensure zero-height reference")
+        zero_median_row.addWidget(self.chk_zero_median_flatten)
+        zero_median_row.addStretch()
+        
+        # Buttons
+        self.btn_apply_adv_flat = QPushButton("Apply advanced flatten (afmlevel)")
         self.btn_apply_adv_flat.clicked.connect(self._apply_advanced_flatten)
 
-        # --- FFT cleaning ---
         self.btn_apply_fft = QPushButton("Apply FFT artifact removal")
         self.btn_apply_fft.clicked.connect(self._apply_fft_clean)
-
-        # Add widgets to panel
-        layout_advF.addWidget(self.btn_detect_objects)
-        layout_advF.addLayout(detect_layout)
-        buttons_advF = QHBoxLayout()
-        buttons_advF.addWidget(self.btn_apply_adv_flat)
-        buttons_advF.addWidget(self.btn_apply_fft)
-
-        layout_advF.addLayout(buttons_advF)
-
+        
+        buttons_row = QHBoxLayout()
+        buttons_row.addWidget(self.btn_apply_adv_flat)
+        buttons_row.addWidget(self.btn_apply_fft)
+        
+        # Add all widgets to panel
+        layout_advF.addLayout(simple_row)
+        layout_advF.addWidget(self.chk_use_advanced_flattening)
+        layout_advF.addLayout(params_row)
+        layout_advF.addLayout(zero_median_row)
+        layout_advF.addLayout(buttons_row)
 
         self.group_advanced_flat.setLayout(layout_advF)
 
@@ -564,11 +572,9 @@ class AFMLoaderWidget(QWidget):
         layout_PB.setContentsMargins(4, 4, 4, 4)
         layout_PB.setSpacing(4)
 
-        self.btn_apply_advanced = QPushButton("Apply Advanced")
         self.btn_accept = QPushButton("Accept preview")
         self.btn_restart = QPushButton("Restart editing")
 
-        layout_PB.addWidget(self.btn_apply_advanced)
         layout_PB.addWidget(self.btn_accept)
         layout_PB.addWidget(self.btn_restart)
 
@@ -759,8 +765,6 @@ class AFMLoaderWidget(QWidget):
 
         self.btn_load_template.clicked.connect(self._load_template)
 
-        self.btn_apply.clicked.connect(self.apply_filters)
-        self.btn_apply_advanced.clicked.connect(lambda: self.apply_advanced_pipeline(self.current_stack))
         self.btn_accept.clicked.connect(self.accept_preview)
         self.btn_restart.clicked.connect(self.restart_editing)
 
@@ -804,12 +808,11 @@ class AFMLoaderWidget(QWidget):
         files_col.addWidget(self.chk_allow_mixed_sizes)
 
         filters_col = QVBoxLayout()
-        filters_col.addLayout(level_grid)
         filters_col.addWidget(self.group_advanced_level)
-        filters_col.addWidget(self.group_advanced_smooth)
         filters_col.addWidget(self.group_advanced_flat)
+        filters_col.addWidget(self.group_advanced_smooth)
         filters_col.addWidget(self.group_advanced_actions)
-
+        
 
         history_col = QVBoxLayout()
         history_col.addWidget(self.list_history)
@@ -836,6 +839,7 @@ class AFMLoaderWidget(QWidget):
             "Histogram flatten": ("histogram", {"low": 1, "high": 99}),
             "Polynomial flatten": ("polynomial", {"order": 2}),
             "Advanced flatten": ("advanced_flatten", {}),
+            "afmlevel Leveling": ("afmlevel_level", {"method": "plane", "polyx": 1, "polyy": 1, "zero_median": True}),
             "Median filter": ("median", {"size": 3}),
             "Despike outliers": ("despike", {"k_sigma": 3.0, "neigh": 3}),
             "Smooth filter": ("smooth", {
@@ -848,7 +852,7 @@ class AFMLoaderWidget(QWidget):
         }
         self.template_operations.update({
             "Set grayscale Z max": ("zmax", {}),
-            "Robust plane leveling (current settings)": ("plane_current", {}),
+            "afmlevel Leveling (current settings)": ("afmlevel_level", {}),
             "Despike (current settings)": ("despike_current", {}),
             "Smooth (current settings)": ("smooth_current", {}),
             "Detect objects (MaskEditor)": ("detect_objects", {}),
@@ -2486,8 +2490,8 @@ class AFMLoaderWidget(QWidget):
 
         stack = (self.current_stack if self.current_stack is not None else self.original_stack).copy().astype(np.float64)
 
-        level_method = self.combo_level.currentText()
-        flat_method = self.combo_flatten.currentText()
+        level_method = self.combo_simple_leveling.currentText()
+        flat_method = self.combo_simple_flatten.currentText()
 
         # Apply filters frame‑by‑frame
         for i in range(stack.shape[0]):
@@ -2547,7 +2551,6 @@ class AFMLoaderWidget(QWidget):
             self.list_history.addItem(operation)
         self.processed_stack = None
         self._lines_undo.clear()
-        self._deactivate_mask()
         # Keep Z range metadata in sync with the accepted stack (sent to MoviTrack/drift)
         self._recompute_grayscale_max(self.current_stack)
         self.update_preview()
@@ -2586,30 +2589,72 @@ class AFMLoaderWidget(QWidget):
         self.spin_smooth_order.setEnabled(method == "Savitzky-Golay smooth")
 
     def apply_advanced_pipeline(self, base_stack):
+        """Apply leveling pipeline: simple leveling always, advanced leveling if checkbox is checked."""
+        if base_stack is None:
+            self.status_label.setText("No stack loaded.")
+            return
+
+        stack = base_stack.copy().astype(np.float64)
+        
+        # Get simple leveling option
+        simple_level = self.combo_simple_leveling.currentText()
+        use_advanced = hasattr(self, 'chk_use_advanced_leveling') and self.chk_use_advanced_leveling.isChecked()
+        
+        for index, frame in enumerate(stack):
+            # Always apply simple leveling
+            if simple_level == "Plane":
+                frame = plane_fit_subtract(frame, order=1, robust=True, iters=2)
+            elif simple_level == "Line":
+                frame = line_level(frame, method="median", fit="offset")
+            
+            # Apply advanced leveling only if checkbox is checked
+            if use_advanced and AFMLEVEL_AVAILABLE:
+                try:
+                    method = self.combo_level_method.currentText()
+                    polyx = self.spin_afmlevel_polyx.value()
+                    polyy = self.spin_afmlevel_polyy.value()
+                    zero_median = hasattr(self, 'chk_zero_median') and self.chk_zero_median.isChecked()
+                    
+                    frame = apply_level(
+                        frame,
+                        polyx=polyx,
+                        polyy=polyy,
+                        method=method
+                    )
+                    
+                    # Apply zero median if requested
+                    if zero_median:
+                        frame = subtract_median(frame)
+                except Exception as e:
+                    print(f"afmlevel pipeline failed: {e}")
+                    self.status_label.setText("afmlevel failed, using simple leveling only.")
+            
+            stack[index] = frame
+
+        self.processed_stack = stack.astype(np.float32)
+        self._pending_history = [
+            f"Advanced leveling: simple={simple_level}, advanced={use_advanced}"
+        ]
+        if use_advanced:
+            self._pending_history[0] += f" (method={self.combo_level_method.currentText()}, "
+            self._pending_history[0] += f"polyx={self.spin_afmlevel_polyx.value()}, "
+            self._pending_history[0] += f"polyy={self.spin_afmlevel_polyy.value()}, "
+            self._pending_history[0] += f"zero_median={hasattr(self, 'chk_zero_median') and self.chk_zero_median.isChecked()})"
+        
+        self.update_preview()
+        self._recompute_grayscale_max(self.processed_stack)
+        self.status_label.setText("Leveling applied.")
+
+    def apply_smoothing_pipeline(self, base_stack):
+        """Apply only smoothing and denoising filters from Advanced Smoothing group."""
         if base_stack is None:
             self.status_label.setText("No stack loaded.")
             return
 
         stack = base_stack.copy().astype(np.float64)
 
-        line_options = {
-            "Median offset": ("median", "offset"),
-            "Median slope": ("median", "slope"),
-            "Mean offset": ("mean", "offset"),
-            "Mean slope": ("mean", "slope"),
-        }
-        line_setting = line_options.get(self.combo_line_level.currentText())
-
         for index, frame in enumerate(stack):
-            if self.chk_plane_level.isChecked():
-                frame = plane_fit_subtract(
-                    frame,
-                    order=self.spin_plane_order.value(),
-                    robust=True,
-                    iters=self.spin_plane_iterations.value(),
-                )
-            if line_setting is not None:
-                frame = line_level(frame, method=line_setting[0], fit=line_setting[1])
+            # Only apply smoothing and denoising filters
             if self.chk_median_filter.isChecked():
                 frame = median_filter(frame, size=self.spin_median_size.value())
             if self.chk_despike.isChecked():
@@ -2617,7 +2662,7 @@ class AFMLoaderWidget(QWidget):
                     frame,
                     k_sigma=float(self.spin_despike_sigma.value()),
                     neigh=self.spin_despike_neighborhood.value(),
-            )
+                )
 
             frame = smooth_filter(
                 frame, self.combo_smooth.currentText(), sigma=self.spin_smooth_sigma.value(),
@@ -2627,95 +2672,66 @@ class AFMLoaderWidget(QWidget):
 
         self.processed_stack = stack.astype(np.float32)
         self._pending_history = [
-            f"Advanced filters: plane={self.chk_plane_level.isChecked()} "
-            f"(order {self.spin_plane_order.value()}, passes {self.spin_plane_iterations.value()}), "
-            f"line={self.combo_line_level.currentText()}, "
-            f"median={self.chk_median_filter.isChecked()} (kernel {self.spin_median_size.value()}), "
+            f"Smoothing and denoising: median={self.chk_median_filter.isChecked()} "
+            f"(kernel {self.spin_median_size.value()}), "
             f"despike={self.chk_despike.isChecked()} (sigma {self.spin_despike_sigma.value()}, "
             f"radius {self.spin_despike_neighborhood.value()}), "
             f"smooth={self.combo_smooth.currentText()}"
         ]
         self.update_preview()
         self._recompute_grayscale_max(self.processed_stack)
-        self.status_label.setText("Advanced AFM filters applied.")
-    # -------------------------
-    # Live object mask (Advanced flattening)
-    # -------------------------
-    def _detect_params(self):
-        p = dict(SEG_DEFAULTS)
-        p.update(
-            background=self.combo_detect_background.currentText(),
-            sigma=float(self.slider_detect_smoothing.value()),
-            dark=self.combo_detect_polarity.currentIndex() == 1,
-            method=self.combo_detect_method.currentText(),
-            offset=float(self.slider_detect_threshold.value()),
-            manual=50.0,
-        )
-        return p
+        self.status_label.setText("Smoothing and denoising applied.")
 
-    def _segment_frame(self, frame):
-        mask, _ = segment_frame(np.nan_to_num(np.asarray(frame, dtype=np.float32)), self._detect_params())
-        return mask
 
-    def _on_detect_toggled(self, on):
-        self._mask_active = bool(on)
-        self.update_preview()
-
-    def _refresh_mask_overlay(self, *_):
-        if self._mask_active:
-            self.update_preview()
-
-    def _deactivate_mask(self):
-        self._mask_active = False
-        btn = getattr(self, "btn_detect_objects", None)
-        if btn is not None and btn.isChecked():
-            btn.blockSignals(True)
-            btn.setChecked(False)
-            btn.blockSignals(False)
-
-    @staticmethod
-    def _blend_mask(img_bgr, mask, layout):
-        """Tint the masked pixels red over the image area of an annotated frame."""
-        x, y, w, h = layout["img_x"], layout["img_y"], layout["img_w"], layout["img_h"]
-        roi = img_bgr[y:y + h, x:x + w]
-        m = cv2.resize(mask.astype(np.uint8), (roi.shape[1], roi.shape[0]),
-                       interpolation=cv2.INTER_NEAREST).astype(bool)
-        roi[m] = (0.65 * roi[m] + 0.35 * np.array([0, 0, 255])).astype(np.uint8)
-        return img_bgr
 
     def _flatten_base_stack(self):
         return self.current_stack
 
-    def _masked_stack_op(self, func, label):
-        """Run func(frame, mask) on every frame using the live detection settings."""
-        base = self._flatten_base_stack()
-        if base is None:
-            self.status_label.setText("No stack loaded.")
-            return
-        QApplication.setOverrideCursor(Qt.WaitCursor)
-        try:
-            out = np.array([func(f, self._segment_frame(f)) for f in base], dtype=np.float32)
-        finally:
-            QApplication.restoreOverrideCursor()
-        self.processed_stack = out  # also hides the live mask
-        self._pending_history = [f"{label} applied"]
-        self.update_preview()
-        self.status_label.setText(f"{label} applied.")
-
-
-    def advanced_flatten(self, frame, mask):
-        """Plane + row alignment fitted outside the mask (TopoStats / Gwyddion style), applied to the whole frame."""
-        return masked_flatten(
-            frame, mask, plane_order=self.spin_flat_order.value(),
-            row_method=self.combo_flat_rows.currentText(), grow=self.spin_flat_grow.value())
+    def advanced_flatten(self, frame):
+        """Apply flattening: simple flatten always, advanced flattening if checkbox is checked."""
+        frame = np.asarray(frame, dtype=np.float64)
+        
+        # Always apply simple flatten
+        simple_flatten = self.combo_simple_flatten.currentText()
+        if simple_flatten == "Histogram":
+            frame = np.clip(frame, np.nanmin(frame), np.nanmax(frame))
+        elif simple_flatten == "Polynomial":
+            frame = polynomial_flatten(frame, order=2)
+        
+        # Apply advanced flattening only if checkbox is checked
+        use_advanced = hasattr(self, 'chk_use_advanced_flattening') and self.chk_use_advanced_flattening.isChecked()
+        if use_advanced and AFMLEVEL_AVAILABLE:
+            try:
+                method = self.combo_afmlevel_flatten_method.currentText()
+                polyx = self.spin_afmlevel_polyx.value() if hasattr(self, 'spin_afmlevel_polyx') else self.spin_flat_order.value()
+                polyy = self.spin_afmlevel_polyy.value() if hasattr(self, 'spin_afmlevel_polyy') else self.spin_flat_order.value()
+                
+                # Apply afmlevel flattening
+                frame = apply_level(
+                    frame, 
+                    polyx=polyx, 
+                    polyy=polyy,
+                    method=method
+                )
+                
+                # Apply zero median if requested
+                if hasattr(self, 'chk_zero_median_flatten') and self.chk_zero_median_flatten.isChecked():
+                    frame = subtract_median(frame)
+            except Exception as e:
+                print(f"afmlevel flattening failed: {e}")
+                self.status_label.setText("afmlevel failed, using simple flattening only.")
+        
+        return frame.astype(np.float32)
 
     def _apply_advanced_flatten(self):
-        self._masked_stack_op(self.advanced_flatten, "Advanced flatten")
+        self._stack_op(self.advanced_flatten, "Advanced flatten (afmlevel)")
 
     def _apply_fft_clean(self):
-        self._masked_stack_op(self.fft_clean, "FFT artifact removal")
-    def fft_clean(self, frame, mask):
-        return masked_fft_clean(frame, mask, grow=self.spin_flat_grow.value())
+        self._stack_op(self.fft_clean, "FFT artifact removal")
+    
+    def fft_clean(self, frame):
+        """FFT artifact removal using original masked_fft_clean."""
+        return masked_fft_clean(frame, None, grow=self.spin_flat_grow.value())
 
     def _recompute_grayscale_max(self, stack):
         
@@ -2829,8 +2845,6 @@ class AFMLoaderWidget(QWidget):
         frame_disp = self._overlay_frame(frame, idx, self._preview_target(), layout)
         layout.update(out_w=frame_disp.shape[1], out_h=frame_disp.shape[0])
         self._preview_layout = layout
-        if self._mask_active:
-            frame_disp = self._blend_mask(frame_disp, self._segment_frame(frame), layout)
 
         rgb_frame = np.ascontiguousarray(cv2.cvtColor(frame_disp, cv2.COLOR_BGR2RGB))
         qimg = QImage(rgb_frame.data, rgb_frame.shape[1], rgb_frame.shape[0],
@@ -3166,10 +3180,12 @@ class AFMLoaderWidget(QWidget):
             # Dynamic parameters
             if op == "zmax":
                 params = {"zmax": self.z_grayscale_max_input.text()}
-            elif op == "plane_current":
+            elif op == "afmlevel_level":
                 params = {
-                    "order": self.spin_plane_order.value(),
-                    "iters": self.spin_plane_iterations.value()
+                    "method": self.combo_level_method.currentText(),
+                    "polyx": self.spin_afmlevel_polyx.value(),
+                    "polyy": self.spin_afmlevel_polyy.value(),
+                    "zero_median": hasattr(self, 'chk_zero_median') and self.chk_zero_median.isChecked()
                 }
             elif op == "despike":
                 params = {
@@ -3203,8 +3219,28 @@ class AFMLoaderWidget(QWidget):
             elif op == "line":
                 stack = np.array([line_level(f, **params) for f in stack])
             elif op == "advanced_flatten":
-                stack = np.array([self.advanced_flatten(frame, self._segment_frame(frame)) for frame in stack])
+                stack = np.array([self.advanced_flatten(frame) for frame in stack])
                 self.status_label.setText("Advanced flatten applied.")
+            elif op == "afmlevel_level":
+                # Apply afmlevel leveling
+                method = params.get("method", "plane")
+                polyx = params.get("polyx", 1)
+                polyy = params.get("polyy", 1)
+                zero_median = params.get("zero_median", True)
+                
+                if AFMLEVEL_AVAILABLE:
+                    try:
+                        for i, frame in enumerate(stack):
+                            frame = apply_level(frame, polyx=polyx, polyy=polyy, method=method)
+                            if zero_median:
+                                frame = subtract_median(frame)
+                            stack[i] = frame
+                        self.status_label.setText(f"afmlevel leveling ({method}) applied.")
+                    except Exception as e:
+                        print(f"afmlevel leveling failed: {e}")
+                        self.status_label.setText("afmlevel failed, skipping.")
+                else:
+                    self.status_label.setText("afmlevel not available, skipping.")
 
             elif op == "median":
                 stack = np.array([median_filter(f, **params) for f in stack])
@@ -3249,21 +3285,12 @@ class AFMLoaderWidget(QWidget):
                     np.clip(f, np.nanmin(f), zmax)
                     for f in stack
                 ])
-            elif op == "plane_current":
-                order = self.spin_plane_order.value()
-                iters = self.spin_plane_iterations.value()
-
-                stack = np.array([
-                    plane_fit_subtract(f, order=order, robust=True, iters=iters)
-                    for f in stack
-                ])
-                
             elif op == "detect_objects":
                 # Masks are computed per frame from the detection settings when needed
                 self.status_label.setText("Object detection uses the current detection settings.")
 
             elif op == "fft_clean":
-                stack = np.array([self.fft_clean(frame, self._segment_frame(frame)) for frame in stack])
+                stack = np.array([self.fft_clean(frame) for frame in stack])
                 self.status_label.setText("FFT artifact removal applied.")
                 
             
