@@ -488,74 +488,95 @@ class AFMLoaderWidget(QWidget):
         #  ADVANCED FLATTENING PANEL (afmlevel-based)
         # ============================================================
 
-        self.group_advanced_flat = QGroupBox("Advanced Flattening (afmlevel)")
+        self.group_advanced_flat = QGroupBox("Advanced Flattening (afmlevel ML)")
         layout_advF = QVBoxLayout()
         self.group_advanced_flat.setStyleSheet("QGroupBox { margin-top: 4px; }")
         layout_advF.setContentsMargins(4, 4, 4, 4)
         layout_advF.setSpacing(4)
 
-        # Simple flatten dropdown + advanced checkbox
+        # Simple flatten dropdown
         simple_row = QHBoxLayout()
         simple_row.addWidget(QLabel("Simple flatten"))
         self.combo_simple_flatten = QComboBox()
         self.combo_simple_flatten.addItems(["None", "Histogram", "Polynomial"])
         self.combo_simple_flatten.setCurrentIndex(0)
         simple_row.addWidget(self.combo_simple_flatten)
-        
-        # Checkbox to enable advanced flattening options
-        self.chk_use_advanced_flattening = QCheckBox("Use advanced flattening")
-        self.chk_use_advanced_flattening.setChecked(False)
-        simple_row.addWidget(self.chk_use_advanced_flattening)
         simple_row.addStretch()
+        layout_advF.addLayout(simple_row)
         
-        # afmlevel flattening parameters
-        params_row = QHBoxLayout()
-        params_row.addWidget(QLabel("Method:"))
-        self.combo_afmlevel_flatten_method = QComboBox()
-        self.combo_afmlevel_flatten_method.addItems([
-            "plane", "line", "med_line", "mean_plane"
-        ])
-        self.combo_afmlevel_flatten_method.setCurrentText("plane")
-        self.combo_afmlevel_flatten_method.setToolTip("afmlevel flattening method")
-        params_row.addWidget(self.combo_afmlevel_flatten_method)
+        # ML Background flattening (level_ml_bg)
+        ml_bg_row = QHBoxLayout()
+        ml_bg_row.addWidget(QLabel("ML Background model:"))
+        self.chk_use_ml_background = QCheckBox("Use ML background")
+        self.chk_use_ml_background.setChecked(False)
+        self.chk_use_ml_background.setToolTip("Use machine learning model to predict and subtract background")
+        ml_bg_row.addWidget(self.chk_use_ml_background)
         
-        params_row.addWidget(QLabel("Poly X order:"))
-        self.spin_afmlevel_polyx = QSpinBox()
-        self.spin_afmlevel_polyx.setRange(0, 6)
-        self.spin_afmlevel_polyx.setValue(1)
-        self.spin_afmlevel_polyx.setFixedWidth(55)
-        params_row.addWidget(self.spin_afmlevel_polyx)
+        ml_bg_row.addWidget(QLabel("Line order:"))
+        self.spin_ml_bg_line_order = QSpinBox()
+        self.spin_ml_bg_line_order.setRange(0, 6)
+        self.spin_ml_bg_line_order.setValue(3)
+        self.spin_ml_bg_line_order.setFixedWidth(55)
+        self.spin_ml_bg_line_order.setToolTip("Polynomial order for final line-based correction")
+        ml_bg_row.addWidget(self.spin_ml_bg_line_order)
         
-        params_row.addWidget(QLabel("Poly Y order:"))
-        self.spin_afmlevel_polyy = QSpinBox()
-        self.spin_afmlevel_polyy.setRange(0, 6)
-        self.spin_afmlevel_polyy.setValue(1)
-        self.spin_afmlevel_polyy.setFixedWidth(55)
-        params_row.addWidget(self.spin_afmlevel_polyy)
+        ml_bg_row.addWidget(QLabel("Device:"))
+        self.combo_ml_device = QComboBox()
+        self.combo_ml_device.addItems(["auto", "cpu", "cuda"])
+        self.combo_ml_device.setCurrentText("auto")
+        self.combo_ml_device.setFixedWidth(70)
+        self.combo_ml_device.setToolTip("Compute device for ML model")
+        ml_bg_row.addWidget(self.combo_ml_device)
+        layout_advF.addLayout(ml_bg_row)
         
-        # Zero median option
+        # ML Mask for feature detection (ml_mask)
+        ml_mask_row = QHBoxLayout()
+        self.chk_use_ml_mask = QCheckBox("Generate ML mask")
+        self.chk_use_ml_mask.setChecked(False)
+        self.chk_use_ml_mask.setToolTip("Generate mask using ML model (1=background, 0=feature)")
+        ml_mask_row.addWidget(self.chk_use_ml_mask)
+        
+        ml_mask_row.addWidget(QLabel("Threshold:"))
+        self.spin_ml_mask_threshold = QDoubleSpinBox()
+        self.spin_ml_mask_threshold.setRange(0.0, 1.0)
+        self.spin_ml_mask_threshold.setValue(0.5)
+        self.spin_ml_mask_threshold.setSingleStep(0.1)
+        self.spin_ml_mask_threshold.setFixedWidth(60)
+        self.spin_ml_mask_threshold.setToolTip("Sigmoid threshold for mask prediction")
+        ml_mask_row.addWidget(self.spin_ml_mask_threshold)
+        
+        ml_mask_row.addWidget(QLabel("Min size:"))
+        self.spin_ml_mask_min_size = QSpinBox()
+        self.spin_ml_mask_min_size.setRange(1, 100)
+        self.spin_ml_mask_min_size.setValue(30)
+        self.spin_ml_mask_min_size.setFixedWidth(55)
+        self.spin_ml_mask_min_size.setToolTip("Minimum zero-region size to preserve")
+        ml_mask_row.addWidget(self.spin_ml_mask_min_size)
+        
+        ml_mask_row.addStretch()
+        layout_advF.addLayout(ml_mask_row)
+        
+        # Zero median option (applies to both ML methods)
         zero_median_row = QHBoxLayout()
         self.chk_zero_median_flatten = QCheckBox("Zero median after flattening")
         self.chk_zero_median_flatten.setChecked(True)
         self.chk_zero_median_flatten.setToolTip("Subtract the median value to ensure zero-height reference")
         zero_median_row.addWidget(self.chk_zero_median_flatten)
         zero_median_row.addStretch()
+        layout_advF.addLayout(zero_median_row)
         
         # Buttons
-        self.btn_apply_adv_flat = QPushButton("Apply advanced flatten (afmlevel)")
+        self.btn_apply_adv_flat = QPushButton("Apply advanced flatten (ML)")
         self.btn_apply_adv_flat.clicked.connect(self._apply_advanced_flatten)
 
         self.btn_apply_fft = QPushButton("Apply FFT artifact removal")
         self.btn_apply_fft.clicked.connect(self._apply_fft_clean)
         
         buttons_row = QHBoxLayout()
-        buttons_row.addWidget(self.btn_apply_adv_flat)
         buttons_row.addWidget(self.btn_apply_fft)
+        buttons_row.addWidget(self.btn_apply_adv_flat)
         
         # Add all widgets to panel
-        layout_advF.addLayout(simple_row)
-        layout_advF.addLayout(params_row)
-        layout_advF.addLayout(zero_median_row)
         layout_advF.addLayout(buttons_row)
 
         self.group_advanced_flat.setLayout(layout_advF)
@@ -2704,7 +2725,7 @@ class AFMLoaderWidget(QWidget):
         return self.processed_stack if self.processed_stack is not None else self.current_stack
 
     def advanced_flatten(self, frame):
-        """Apply flattening: simple flatten always, advanced flattening if checkbox is checked."""
+        """Apply flattening using ML models if configured."""
         frame = np.asarray(frame, dtype=np.float64)
         
         # Always apply simple flatten
@@ -2714,33 +2735,34 @@ class AFMLoaderWidget(QWidget):
         elif simple_flatten == "Polynomial":
             frame = polynomial_flatten(frame, order=2)
         
-        # Apply advanced flattening only if checkbox is checked
-        use_advanced = hasattr(self, 'chk_use_advanced_flattening') and self.chk_use_advanced_flattening.isChecked()
-        if use_advanced and AFMLEVEL_AVAILABLE:
+        # Apply ML background flattening if checked
+        use_ml_bg = hasattr(self, 'chk_use_ml_background') and self.chk_use_ml_background.isChecked()
+        if use_ml_bg and AFMLEVEL_AVAILABLE:
             try:
-                method = self.combo_afmlevel_flatten_method.currentText()
-                polyx = self.spin_afmlevel_polyx.value() if hasattr(self, 'spin_afmlevel_polyx') else self.spin_flat_order.value()
-                polyy = self.spin_afmlevel_polyy.value() if hasattr(self, 'spin_afmlevel_polyy') else self.spin_flat_order.value()
+                device = self.combo_ml_device.currentText()
+                if device == "auto":
+                    device = None
+                line_order = self.spin_ml_bg_line_order.value()
                 
-                # Apply afmlevel flattening
-                frame = apply_level(
-                    frame, 
-                    polyx=polyx, 
-                    polyy=polyy,
-                    method=method
+                frame = level_ml_bg(
+                    frame,
+                    line_order=line_order,
+                    background=False,
+                    zero_median=False,
+                    device=device
                 )
-                
-                # Apply zero median if requested
-                if hasattr(self, 'chk_zero_median_flatten') and self.chk_zero_median_flatten.isChecked():
-                    frame = subtract_median(frame)
             except Exception as e:
-                print(f"afmlevel flattening failed: {e}")
-                self.status_label.setText("afmlevel failed, using simple flattening only.")
+                print(f"ML background flattening failed: {e}")
+                self.status_label.setText("ML background failed, using simple flattening only.")
+        
+        # Apply zero median if requested
+        if hasattr(self, 'chk_zero_median_flatten') and self.chk_zero_median_flatten.isChecked():
+            frame = subtract_median(frame)
         
         return frame.astype(np.float32)
 
     def _apply_advanced_flatten(self):
-        """Apply flattening using afmlevel directly on the stack."""
+        """Apply flattening using afmlevel ML models."""
         base = self._flatten_base_stack()
         if base is None:
             self.status_label.setText("No stack loaded.")
@@ -2756,35 +2778,67 @@ class AFMLoaderWidget(QWidget):
             for i in range(len(stack)):
                 stack[i] = polynomial_flatten(stack[i], order=2)
         
-        # Apply advanced flattening only if checkbox is checked
-        use_advanced = hasattr(self, 'chk_use_advanced_flattening') and self.chk_use_advanced_flattening.isChecked()
-        if use_advanced and AFMLEVEL_AVAILABLE:
+        # Apply ML background flattening if checked
+        use_ml_bg = hasattr(self, 'chk_use_ml_background') and self.chk_use_ml_background.isChecked()
+        if use_ml_bg and AFMLEVEL_AVAILABLE:
             try:
-                method = self.combo_afmlevel_flatten_method.currentText()
-                polyx = self.spin_afmlevel_polyx.value()
-                polyy = self.spin_afmlevel_polyy.value()
+                device = self.combo_ml_device.currentText()
+                if device == "auto":
+                    device = None
+                line_order = self.spin_ml_bg_line_order.value()
                 
-                # Apply afmlevel flattening directly on the whole stack
-                stack = apply_level(
+                # Apply ML background leveling
+                stack = level_ml_bg(
                     stack,
-                    polyx=polyx,
-                    polyy=polyy,
-                    method=method
+                    line_order=line_order,
+                    background=False,  # Return levelled image
+                    zero_median=False,  # We handle this separately below
+                    device=device
                 )
-                
-                # Apply zero median if requested
-                if hasattr(self, 'chk_zero_median_flatten') and self.chk_zero_median_flatten.isChecked():
-                    for i in range(len(stack)):
-                        stack[i] = subtract_median(stack[i])
             except Exception as e:
-                print(f"afmlevel flattening failed: {e}")
-                self.status_label.setText("afmlevel failed, using simple flattening only.")
+                print(f"ML background flattening failed: {e}")
+                self.status_label.setText("ML background failed, using simple flattening only.")
+        
+        # Generate ML mask if checked
+        use_ml_mask = hasattr(self, 'chk_use_ml_mask') and self.chk_use_ml_mask.isChecked()
+        if use_ml_mask and AFMLEVEL_AVAILABLE:
+            try:
+                device = self.combo_ml_device.currentText()
+                if device == "auto":
+                    device = None
+                threshold = self.spin_ml_mask_threshold.value()
+                min_size = self.spin_ml_mask_min_size.value()
+                
+                # Generate mask (1=background, 0=feature)
+                mask = ml_mask(
+                    stack,
+                    threshold=threshold,
+                    polyx=1,
+                    polyy=1,
+                    min_size=min_size,
+                    device=device
+                )
+                # Store mask for potential use elsewhere
+                self._ml_mask = mask
+                self.status_label.setText("ML mask generated.")
+            except Exception as e:
+                print(f"ML mask generation failed: {e}")
+                self.status_label.setText("ML mask generation failed.")
+        
+        # Apply zero median if requested
+        if hasattr(self, 'chk_zero_median_flatten') and self.chk_zero_median_flatten.isChecked():
+            for i in range(len(stack)):
+                stack[i] = subtract_median(stack[i])
         
         self.processed_stack = stack.astype(np.float32)
-        self._pending_history = ["Advanced flatten (afmlevel) applied"]
+        self._pending_history = ["Advanced flatten (ML) applied"]
+        if use_ml_bg:
+            self._pending_history[0] += f" (ML background, line_order={line_order}, device={device})"
+        if use_ml_mask:
+            self._pending_history[0] += f" (ML mask, threshold={threshold}, min_size={min_size})"
         self._recompute_grayscale_max(self.processed_stack)
         self.update_preview()
-        self.status_label.setText("Advanced flatten (afmlevel) applied.")
+        self.status_label.setText("Advanced flatten (ML) applied.")
 
     def _apply_fft_clean(self):
         self._stack_op(self.fft_clean, "FFT artifact removal")
