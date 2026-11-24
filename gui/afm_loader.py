@@ -2780,6 +2780,7 @@ class AFMLoaderWidget(QWidget):
         
         self.processed_stack = stack.astype(np.float32)
         self._pending_history = ["Advanced flatten (afmlevel) applied"]
+        self._recompute_grayscale_max(self.processed_stack)
         self.update_preview()
         self.status_label.setText("Advanced flatten (afmlevel) applied.")
 
