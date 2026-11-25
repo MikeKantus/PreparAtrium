@@ -1,5 +1,6 @@
 import os
 import json
+import numpy as np
 import tifffile
 from playnano.io.loader import load_afm_stack
 
@@ -49,6 +50,8 @@ def preload_hsafm_folder(folder, output_folder, read_metadata_fn):
 
         # Preserve already converted frames; write only sources missing a TIFF.
         if not os.path.exists(tiff_path):
+            # Flip JPK images vertically as they come reversed in Y axis
+            frame = np.flip(frame, axis=0)
             tifffile.imwrite(tiff_path, frame)
 
         if not os.path.exists(json_path):

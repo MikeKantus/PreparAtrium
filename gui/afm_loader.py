@@ -49,7 +49,8 @@ from core.masked_flatten import masked_flatten, masked_fft_clean, ROW_METHODS
 # afmlevel integration for advanced leveling/flattening
 try:
     from afmlevel.background_model import xyplanefit, linefit, subtract_median, level_ml_bg
-    from afmlevel.mask_model import apply_level, ml_mask, apply_level_weighted
+    from afmlevel.mask_model import apply_level, ml_mask, apply_level_weighted, ml_edges
+    from afmlevel.mask_model import dilation, erosion, remove_small_holes, remove_small_objects, remove_small_zeros, swap01, disk
     AFMLEVEL_AVAILABLE = True
 except ImportError:
     AFMLEVEL_AVAILABLE = False
@@ -404,40 +405,23 @@ class AFMLoaderWidget(QWidget):
         smooth_row.addWidget(QLabel("Smooth"))
         self.combo_smooth = QComboBox()
         self.combo_smooth.addItems([
-            "None", "Median filter", "Gaussian smooth", "Kernel (mean) smooth", "Savitzky-Golay smooth"
+            "None", "Median filter", "Gaussian smooth", "Kernel (mean) smooth"
         ])
         self.combo_smooth.currentTextChanged.connect(self._update_smooth_controls)
         smooth_row.addWidget(self.combo_smooth)
 
-        smooth_row.addWidget(QLabel("Sigma"))
+        smooth_row.addWidget(QLabel("Sigma / Kernel size"))
         self.spin_smooth_sigma = QDoubleSpinBox()
         self.spin_smooth_sigma.setRange(0.1, 10.0)
         self.spin_smooth_sigma.setFixedWidth(65)
         smooth_row.addWidget(self.spin_smooth_sigma)
 
-        smooth_row.addWidget(QLabel("Window"))
-        self.spin_smooth_size = QSpinBox()
-        self.spin_smooth_size.setRange(3, 51)
-        self.spin_smooth_size.setFixedWidth(55)
-        smooth_row.addWidget(self.spin_smooth_size)
-
-        smooth_row.addWidget(QLabel("Order"))
-        self.spin_smooth_order = QSpinBox()
-        self.spin_smooth_order.setRange(1, 6)
-        self.spin_smooth_order.setFixedWidth(55)
-        smooth_row.addWidget(self.spin_smooth_order)
-
-        layout_SD.addLayout(smooth_row)
+        # For Median filter: use spin_median_size (renamed for reuse)
+        # For Gaussian: spin_smooth_sigma
+        # For Kernel: spin_smooth_size (reusing spin_smooth_sigma for all)
         
-        # Median filter size (used when Median filter is selected)
-        median_row = QHBoxLayout()
-        median_row.addWidget(QLabel("Median kernel"))
-        self.spin_median_size = QSpinBox()
-        self.spin_median_size.setRange(1, 15)
-        self.spin_median_size.setFixedWidth(55)
-        median_row.addWidget(self.spin_median_size)
-        median_row.addStretch()
-        layout_SD.addLayout(median_row)
+        smooth_row.addStretch()
+        layout_SD.addLayout(smooth_row)
 
         # Despike
         despike_row = QHBoxLayout()
@@ -534,6 +518,7 @@ class AFMLoaderWidget(QWidget):
         self.chk_use_ml_mask = QCheckBox("Generate ML mask")
         self.chk_use_ml_mask.setChecked(False)
         self.chk_use_ml_mask.setToolTip("Generate mask using ML model (1=background, 0=feature)")
+        self.chk_use_ml_mask.stateChanged.connect(self._apply_advanced_flatten)
         ml_mask_row.addWidget(self.chk_use_ml_mask)
         
         ml_mask_row.addWidget(QLabel("Threshold:"))
@@ -543,6 +528,7 @@ class AFMLoaderWidget(QWidget):
         self.spin_ml_mask_threshold.setSingleStep(0.1)
         self.spin_ml_mask_threshold.setFixedWidth(60)
         self.spin_ml_mask_threshold.setToolTip("Sigmoid threshold for mask prediction")
+        self.spin_ml_mask_threshold.valueChanged.connect(self._apply_advanced_flatten)
         ml_mask_row.addWidget(self.spin_ml_mask_threshold)
         
         ml_mask_row.addWidget(QLabel("Min size:"))
@@ -551,7 +537,15 @@ class AFMLoaderWidget(QWidget):
         self.spin_ml_mask_min_size.setValue(30)
         self.spin_ml_mask_min_size.setFixedWidth(55)
         self.spin_ml_mask_min_size.setToolTip("Minimum zero-region size to preserve")
+        self.spin_ml_mask_min_size.valueChanged.connect(self._apply_advanced_flatten)
         ml_mask_row.addWidget(self.spin_ml_mask_min_size)
+        
+        # Show mask checkbox for live preview
+        self.chk_show_ml_mask = QCheckBox("Show mask")
+        self.chk_show_ml_mask.setChecked(False)
+        self.chk_show_ml_mask.setToolTip("Show the generated ML mask for threshold adjustment")
+        self.chk_show_ml_mask.stateChanged.connect(self._update_mask_preview)
+        ml_mask_row.addWidget(self.chk_show_ml_mask)
         
         ml_mask_row.addStretch()
         layout_advF.addLayout(ml_mask_row)
@@ -580,6 +574,72 @@ class AFMLoaderWidget(QWidget):
         layout_advF.addLayout(buttons_row)
 
         self.group_advanced_flat.setLayout(layout_advF)
+
+        # ============================================================
+        #  ML TOOLS GROUP
+        # ============================================================
+        self.group_ml_tools = QGroupBox("ML Tools (afmlevel)")
+        layout_ML = QVBoxLayout()
+        self.group_ml_tools.setStyleSheet("QGroupBox { margin-top: 4px; }")
+        layout_ML.setContentsMargins(4, 4, 4, 4)
+        layout_ML.setSpacing(4)
+        
+        # ML Edges detection
+        edges_row = QHBoxLayout()
+        self.chk_use_ml_edges = QCheckBox("Detect edges (ML)")
+        self.chk_use_ml_edges.setChecked(False)
+        self.chk_use_ml_edges.setToolTip("Detect edges using ML model")
+        self.chk_use_ml_edges.stateChanged.connect(lambda: self._apply_ml_edges() if self.chk_use_ml_edges.isChecked() else None)
+        edges_row.addWidget(self.chk_use_ml_edges)
+        
+        edges_row.addWidget(QLabel("Device:"))
+        self.combo_ml_edges_device = QComboBox()
+        self.combo_ml_edges_device.addItems(["auto", "cpu", "cuda"])
+        self.combo_ml_edges_device.setCurrentText("auto")
+        self.combo_ml_edges_device.setFixedWidth(70)
+        edges_row.addWidget(self.combo_ml_edges_device)
+        edges_row.addStretch()
+        layout_ML.addLayout(edges_row)
+        
+        # Mask operations (morphological)
+        morph_row = QHBoxLayout()
+        self.btn_dilation = QPushButton("Dilation")
+        self.btn_dilation.clicked.connect(self._apply_dilation)
+        self.btn_dilation.setFixedWidth(80)
+        morph_row.addWidget(self.btn_dilation)
+        
+        self.btn_erosion = QPushButton("Erosion")
+        self.btn_erosion.clicked.connect(self._apply_erosion)
+        self.btn_erosion.setFixedWidth(80)
+        morph_row.addWidget(self.btn_erosion)
+        
+        self.btn_remove_holes = QPushButton("Remove small holes")
+        self.btn_remove_holes.clicked.connect(self._apply_remove_holes)
+        self.btn_remove_holes.setFixedWidth(110)
+        morph_row.addWidget(self.btn_remove_holes)
+        
+        self.btn_remove_objects = QPushButton("Remove small objects")
+        self.btn_remove_objects.clicked.connect(self._apply_remove_objects)
+        self.btn_remove_objects.setFixedWidth(120)
+        morph_row.addWidget(self.btn_remove_objects)
+        
+        layout_ML.addLayout(morph_row)
+        
+        # ML Mask display/export
+        mask_display_row = QHBoxLayout()
+        self.btn_show_mask = QPushButton("Show ML mask")
+        self.btn_show_mask.clicked.connect(self._show_ml_mask)
+        self.btn_show_mask.setFixedWidth(90)
+        mask_display_row.addWidget(self.btn_show_mask)
+        
+        self.btn_export_mask = QPushButton("Export ML mask")
+        self.btn_export_mask.clicked.connect(self._export_ml_mask)
+        self.btn_export_mask.setFixedWidth(100)
+        mask_display_row.addWidget(self.btn_export_mask)
+        mask_display_row.addStretch()
+        layout_ML.addLayout(mask_display_row)
+        
+        self.group_ml_tools.setLayout(layout_ML)
 
         # ============================================================
         #  ADVANCED ACTIONS (GROUP 3)
@@ -2603,10 +2663,11 @@ class AFMLoaderWidget(QWidget):
         self.status_label.setText("Filters applied")
     def _update_smooth_controls(self, *_):
         method = self.combo_smooth.currentText()
-        self.spin_smooth_sigma.setEnabled(method == "Gaussian smooth")
-        self.spin_smooth_size.setEnabled(method in ("Kernel (mean) smooth", "Savitzky-Golay smooth"))
-        self.spin_smooth_order.setEnabled(method == "Savitzky-Golay smooth")
-        self.spin_median_size.setEnabled(method == "Median filter")
+        # spin_smooth_sigma is used for all methods now
+        # For Gaussian: sigma value
+        # For Kernel: kernel size (integer)
+        # For Median: kernel size (integer)
+        self.spin_smooth_sigma.setEnabled(method in ("Gaussian smooth", "Kernel (mean) smooth", "Median filter"))
 
     def apply_advanced_pipeline(self, base_stack):
         """Apply leveling pipeline: simple leveling always, advanced leveling if checkbox is checked."""
@@ -2676,10 +2737,7 @@ class AFMLoaderWidget(QWidget):
         smooth_method = self.combo_smooth.currentText()
         
         for index, frame in enumerate(stack):
-            # Only apply smoothing and denoising filters
-            # Median filter is now part of smooth combo
-            if smooth_method == "Median filter":
-                frame = median_filter(frame, size=self.spin_median_size.value())
+            # Apply despike first if checked
             if self.chk_despike.isChecked():
                 frame, mask_pix, mask_line = despike_outliers(
                     frame,
@@ -2687,16 +2745,25 @@ class AFMLoaderWidget(QWidget):
                     neigh=self.spin_despike_neighborhood.value(),
                 )
 
-            frame = smooth_filter(
-                frame, self.combo_smooth.currentText(), sigma=self.spin_smooth_sigma.value(),
-                size=self.spin_smooth_size.value(), polyorder=self.spin_smooth_order.value(),
-            )
+            # Apply smoothing based on method
+            if smooth_method == "Median filter":
+                frame = median_filter(frame, size=int(self.spin_smooth_sigma.value()))
+            elif smooth_method in ("Gaussian smooth", "Kernel (mean) smooth"):
+                # For Gaussian: sigma
+                # For Kernel: size (convert to int)
+                param = self.spin_smooth_sigma.value()
+                if smooth_method == "Kernel (mean) smooth":
+                    param = int(param)
+                frame = smooth_filter(
+                    frame, smooth_method, sigma=param, size=param, polyorder=2,
+                )
+            
             stack[index] = frame
 
         self.processed_stack = stack.astype(np.float32)
         self._pending_history = [
             f"Smoothing and denoising: smooth={smooth_method} "
-            f"(kernel {self.spin_median_size.value() if smooth_method == 'Median filter' else self.spin_smooth_size.value()}), "
+            f"(param={int(self.spin_smooth_sigma.value()) if smooth_method != 'Gaussian smooth' else self.spin_smooth_sigma.value()}), "
             f"despike={self.chk_despike.isChecked()} (sigma {self.spin_despike_sigma.value()}, "
             f"radius {self.spin_despike_neighborhood.value()})"
         ]
@@ -2830,15 +2897,28 @@ class AFMLoaderWidget(QWidget):
             for i in range(len(stack)):
                 stack[i] = subtract_median(stack[i])
         
-        self.processed_stack = stack.astype(np.float32)
-        self._pending_history = ["Advanced flatten (ML) applied"]
-        if use_ml_bg:
-            self._pending_history[0] += f" (ML background, line_order={line_order}, device={device})"
-        if use_ml_mask:
-            self._pending_history[0] += f" (ML mask, threshold={threshold}, min_size={min_size})"
+        # Store the flattened stack
+        self._flattened_stack = stack.astype(np.float32)
+        
+        # Check if we should show the mask
+        show_mask = hasattr(self, 'chk_show_ml_mask') and self.chk_show_ml_mask.isChecked()
+        
+        if show_mask and use_ml_mask and hasattr(self, '_ml_mask') and self._ml_mask is not None:
+            # Show the mask
+            self.processed_stack = self._ml_mask.astype(np.float32)
+            self._pending_history = ["Showing ML mask"]
+        else:
+            # Show the flattened stack
+            self.processed_stack = self._flattened_stack
+            self._pending_history = ["Advanced flatten (ML) applied"]
+            if use_ml_bg:
+                self._pending_history[0] += f" (ML background, line_order={line_order}, device={device})"
+            if use_ml_mask:
+                self._pending_history[0] += f" (ML mask, threshold={threshold}, min_size={min_size})"
+        
         self._recompute_grayscale_max(self.processed_stack)
         self.update_preview()
-        self.status_label.setText("Advanced flatten (ML) applied.")
+        self.status_label.setText("Advanced flatten (ML) applied." if not show_mask else "Showing ML mask.")
 
     def _apply_fft_clean(self):
         self._stack_op(self.fft_clean, "FFT artifact removal")
@@ -2846,6 +2926,145 @@ class AFMLoaderWidget(QWidget):
     def fft_clean(self, frame):
         """FFT artifact removal using original masked_fft_clean."""
         return masked_fft_clean(frame, None, grow=self.spin_flat_grow.value())
+    
+    # ============================================================
+    # ML TOOLS FUNCTIONS
+    # ============================================================
+    
+    def _apply_ml_edges(self):
+        """Apply ML edge detection."""
+        base = self._flatten_base_stack()
+        if base is None:
+            self.status_label.setText("No stack loaded.")
+            return
+        
+        stack = base.copy().astype(np.float64)
+        
+        try:
+            device = self.combo_ml_edges_device.currentText()
+            if device == "auto":
+                device = None
+            
+            # Apply ML edge detection
+            edges = ml_edges(stack, device=device)
+            
+            # Store edges for visualization
+            self._ml_edges = edges
+            self.processed_stack = edges.astype(np.float32)
+            self._pending_history = [f"ML edge detection applied (device={device})"]
+            self._recompute_grayscale_max(self.processed_stack)
+            self.update_preview()
+            self.status_label.setText("ML edge detection applied.")
+        except Exception as e:
+            print(f"ML edge detection failed: {e}")
+            self.status_label.setText(f"ML edge detection failed: {e}")
+    
+    def _apply_dilation(self):
+        """Apply morphological dilation to mask."""
+        if not hasattr(self, '_ml_mask') or self._ml_mask is None:
+            self.status_label.setText("No ML mask available. Generate mask first.")
+            return
+        
+        try:
+            # Apply dilation to the stored mask
+            self._ml_mask = dilation(self._ml_mask)
+            self.status_label.setText("Dilation applied to ML mask.")
+        except Exception as e:
+            print(f"Dilation failed: {e}")
+            self.status_label.setText(f"Dilation failed: {e}")
+    
+    def _apply_erosion(self):
+        """Apply morphological erosion to mask."""
+        if not hasattr(self, '_ml_mask') or self._ml_mask is None:
+            self.status_label.setText("No ML mask available. Generate mask first.")
+            return
+        
+        try:
+            self._ml_mask = erosion(self._ml_mask)
+            self.status_label.setText("Erosion applied to ML mask.")
+        except Exception as e:
+            print(f"Erosion failed: {e}")
+            self.status_label.setText(f"Erosion failed: {e}")
+    
+    def _apply_remove_holes(self):
+        """Remove small holes from mask."""
+        if not hasattr(self, '_ml_mask') or self._ml_mask is None:
+            self.status_label.setText("No ML mask available. Generate mask first.")
+            return
+        
+        try:
+            self._ml_mask = remove_small_holes(self._ml_mask)
+            self.status_label.setText("Small holes removed from ML mask.")
+        except Exception as e:
+            print(f"Remove holes failed: {e}")
+            self.status_label.setText(f"Remove holes failed: {e}")
+    
+    def _apply_remove_objects(self):
+        """Remove small objects from mask."""
+        if not hasattr(self, '_ml_mask') or self._ml_mask is None:
+            self.status_label.setText("No ML mask available. Generate mask first.")
+            return
+        
+        try:
+            self._ml_mask = remove_small_objects(self._ml_mask)
+            self.status_label.setText("Small objects removed from ML mask.")
+        except Exception as e:
+            print(f"Remove objects failed: {e}")
+            self.status_label.setText(f"Remove objects failed: {e}")
+    
+    def _show_ml_mask(self):
+        """Show the generated ML mask."""
+        if not hasattr(self, '_ml_mask') or self._ml_mask is None:
+            self.status_label.setText("No ML mask available. Generate mask first.")
+            return
+        
+        try:
+            # Display the mask as a binary image
+            self.processed_stack = self._ml_mask.astype(np.float32)
+            self._pending_history = ["Showing ML mask"]
+            self._recompute_grayscale_max(self.processed_stack)
+            self.update_preview()
+            self.status_label.setText("Showing ML mask.")
+        except Exception as e:
+            print(f"Show mask failed: {e}")
+            self.status_label.setText(f"Show mask failed: {e}")
+    
+    def _export_ml_mask(self):
+        """Export the generated ML mask."""
+        if not hasattr(self, '_ml_mask') or self._ml_mask is None:
+            self.status_label.setText("No ML mask available. Generate mask first.")
+            return
+        
+        try:
+            # For now, just show a message - full export implementation needed
+            self.status_label.setText("ML mask export functionality to be implemented.")
+        except Exception as e:
+            print(f"Export mask failed: {e}")
+            self.status_label.setText(f"Export mask failed: {e}")
+    
+    def _update_mask_preview(self):
+        """Update preview to show/hide ML mask based on checkbox."""
+        if not hasattr(self, 'chk_show_ml_mask') or not self.chk_show_ml_mask.isChecked():
+            # If unchecked or mask not available, revert to normal preview
+            if hasattr(self, '_ml_mask') and self._ml_mask is not None:
+                # We have a mask, show the original stack
+                if hasattr(self, '_original_preview_stack'):
+                    self.processed_stack = self._original_preview_stack.copy()
+                    self._pending_history = ["Flattening preview (mask hidden)"]
+                    self.update_preview()
+            return
+        
+        # Show ML mask if available
+        if hasattr(self, '_ml_mask') and self._ml_mask is not None:
+            # Store current stack as original preview
+            if hasattr(self, 'processed_stack') and self.processed_stack is not None:
+                self._original_preview_stack = self.processed_stack.copy()
+            
+            # Show mask
+            self.processed_stack = self._ml_mask.astype(np.float32)
+            self._pending_history = ["Showing ML mask"]
+            self.update_preview()
+            self.status_label.setText("Showing ML mask.")
 
     def _recompute_grayscale_max(self, stack):
         
@@ -3309,9 +3528,7 @@ class AFMLoaderWidget(QWidget):
             elif op == "smooth":
                 params = {
                     "method": self.combo_smooth.currentText(),
-                    "sigma": self.spin_smooth_sigma.value(),
-                    "size": self.spin_smooth_size.value(),
-                    "polyorder": self.spin_smooth_order.value()
+                    "param": self.spin_smooth_sigma.value()
                 }
             else:
                 params = dict(params)
@@ -3368,12 +3585,10 @@ class AFMLoaderWidget(QWidget):
                 ])
             elif op == "smooth":
                 method = self.combo_smooth.currentText()
-                sigma = self.spin_smooth_sigma.value()
-                size = self.spin_smooth_size.value()
-                order = self.spin_smooth_order.value()
-
+                param = self.spin_smooth_sigma.value()
+                
                 stack = np.array([
-                    smooth_filter(f, method, sigma=sigma, size=size, polyorder=order)
+                    smooth_filter(f, method, sigma=param, size=int(param) if method == "Kernel (mean) smooth" else param, polyorder=2)
                     for f in stack
                 ])
             elif op == "histogram":
