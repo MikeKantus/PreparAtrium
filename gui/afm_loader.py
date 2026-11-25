@@ -3337,6 +3337,12 @@ class AFMLoaderWidget(QWidget):
         stack_min = float(np.min(stack[finite_all])) if finite_all.any() else 0.0
         self.meta["z_display_min_nm"] = stack_min
         self.meta["z_display_max_nm"] = max_height
+        
+        # Auto-scale if Z min is negative
+        if stack_min < 0:
+            self._auto_scale_z_range()
+            # Update max_height to the adjusted value
+            max_height = self.meta["z_display_max_nm"]
 
         # Update the menu field with the applied value
         self.z_grayscale_max_input.blockSignals(True)
