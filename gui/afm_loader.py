@@ -580,6 +580,15 @@ class AFMLoaderWidget(QWidget):
         buttons_row.addWidget(self.btn_apply_fft)
         buttons_row.addWidget(self.btn_apply_adv_flat)
         
+        # FFT grow parameter
+        buttons_row.addWidget(QLabel("FFT grow:"))
+        self.spin_flat_grow = QSpinBox()
+        self.spin_flat_grow.setRange(0, 20)
+        self.spin_flat_grow.setValue(3)
+        self.spin_flat_grow.setFixedWidth(55)
+        self.spin_flat_grow.setToolTip("Grow radius for FFT artifact removal")
+        buttons_row.addWidget(self.spin_flat_grow)
+        
         # Add all widgets to panel
         layout_advF.addLayout(buttons_row)
 
