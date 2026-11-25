@@ -55,6 +55,16 @@ try:
 except ImportError:
     AFMLEVEL_AVAILABLE = False
     print("Note: afmlevel not available. Using fallback masked_flatten.")
+
+# Hugging Face Hub integration for ML models
+try:
+    import huggingface_hub
+    HF_HUB_AVAILABLE = True
+except ImportError:
+    HF_HUB_AVAILABLE = False
+except ImportError:
+    AFMLEVEL_AVAILABLE = False
+    print("Note: afmlevel not available. Using fallback masked_flatten.")
 from core.session_name import get_session_name, set_session_name, default_filename, name_from_path, save_dialog, open_dialog, open_files_dialog, folder_dialog
 
 from playnano.processing.filters import (
@@ -583,6 +593,25 @@ class AFMLoaderWidget(QWidget):
         self.group_ml_tools.setStyleSheet("QGroupBox { margin-top: 4px; }")
         layout_ML.setContentsMargins(4, 4, 4, 4)
         layout_ML.setSpacing(4)
+        
+        # Hugging Face token configuration (to suppress rate limit warning)
+        hf_token_row = QHBoxLayout()
+        hf_token_row.addWidget(QLabel("HF Token:"))
+        self.input_hf_token = QLineEdit()
+        self.input_hf_token.setPlaceholderText("Set Hugging Face token for higher rate limits...")
+        self.input_hf_token.setFixedWidth(250)
+        self.input_hf_token.setToolTip("Enter your Hugging Face token from https://huggingface.co/settings/tokens")
+        self.input_hf_token.editingFinished.connect(self._set_hf_token)
+        hf_token_row.addWidget(self.input_hf_token)
+        
+        # Load saved token if exists
+        saved_token = self.meta.get("hf_token", "")
+        if saved_token:
+            self.input_hf_token.setText(saved_token)
+            self._set_hf_token()
+        
+        hf_token_row.addStretch()
+        layout_ML.addLayout(hf_token_row)
         
         # ML Edges detection
         edges_row = QHBoxLayout()
@@ -2151,7 +2180,6 @@ class AFMLoaderWidget(QWidget):
         self.meta_labels["z_display_min_nm"].setText(
             f"{float(z_min):.2f}" if z_min is not None else "-"
         )
-        print("DEBUG PANEL Z MIN/MAX:", z_min, z_max)
 
         self.meta_labels["z_display_max_nm"].setText(
             f"{float(z_max):.2f}" if z_max is not None else "-"
@@ -3028,6 +3056,27 @@ class AFMLoaderWidget(QWidget):
         except Exception as e:
             print(f"Show mask failed: {e}")
             self.status_label.setText(f"Show mask failed: {e}")
+    
+    def _set_hf_token(self):
+        """Set Hugging Face token to suppress rate limit warning."""
+        token = self.input_hf_token.text().strip()
+        if token:
+            # Set environment variable
+            os.environ["HF_TOKEN"] = token
+            # Also login via huggingface_hub if available
+            if HF_HUB_AVAILABLE:
+                try:
+                    huggingface_hub.login(token=token)
+                except Exception as e:
+                    print(f"HF login warning: {e}")
+            # Save token to metadata
+            self.meta["hf_token"] = token
+            self.status_label.setText("HF token set successfully.")
+        else:
+            # Clear token if empty
+            os.environ.pop("HF_TOKEN", None)
+            self.meta.pop("hf_token", None)
+            self.status_label.setText("HF token cleared.")
     
     def _export_ml_mask(self):
         """Export the generated ML mask."""
