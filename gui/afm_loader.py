@@ -2877,6 +2877,15 @@ class AFMLoaderWidget(QWidget):
         use_ml_bg = hasattr(self, 'chk_use_ml_background') and self.chk_use_ml_background.isChecked()
         if use_ml_bg and AFMLEVEL_AVAILABLE:
             try:
+                # Check minimum size for ML model (128x128 minimum)
+                min_height = 128
+                min_width = 128
+                if stack.shape[1] < min_height or stack.shape[2] < min_width:
+                    raise ValueError(
+                        f"ML background model requires images >= {min_height}x{min_width} pixels. "
+                        f"Current: {stack.shape[1]}x{stack.shape[2]}"
+                    )
+                
                 device = self.combo_ml_device.currentText()
                 if device == "auto":
                     device = None
@@ -2892,12 +2901,21 @@ class AFMLoaderWidget(QWidget):
                 )
             except Exception as e:
                 print(f"ML background flattening failed: {e}")
-                self.status_label.setText("ML background failed, using simple flattening only.")
+                self.status_label.setText(f"ML background failed: {str(e)[:60]}... Using simple flattening only.")
         
         # Generate ML mask if checked
         use_ml_mask = hasattr(self, 'chk_use_ml_mask') and self.chk_use_ml_mask.isChecked()
         if use_ml_mask and AFMLEVEL_AVAILABLE:
             try:
+                # Check minimum size for ML model (128x128 minimum)
+                min_height = 128
+                min_width = 128
+                if stack.shape[1] < min_height or stack.shape[2] < min_width:
+                    raise ValueError(
+                        f"ML mask model requires images >= {min_height}x{min_width} pixels. "
+                        f"Current: {stack.shape[1]}x{stack.shape[2]}"
+                    )
+                
                 device = self.combo_ml_device.currentText()
                 if device == "auto":
                     device = None
@@ -2918,7 +2936,7 @@ class AFMLoaderWidget(QWidget):
                 self.status_label.setText("ML mask generated.")
             except Exception as e:
                 print(f"ML mask generation failed: {e}")
-                self.status_label.setText("ML mask generation failed.")
+                self.status_label.setText(f"ML mask failed: {str(e)[:60]}...")
         
         # Apply zero median if requested
         if hasattr(self, 'chk_zero_median_flatten') and self.chk_zero_median_flatten.isChecked():
