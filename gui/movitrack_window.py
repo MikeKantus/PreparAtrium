@@ -796,8 +796,11 @@ class MoviTrackWindow(QWidget):
         title = ("Masked vector field" if masked else "Vector field") + (
             " (per frame step)" if consecutive else "")
         self.current_vector_type = "vectors"
-        self._present_vectors(vectors, masked, title,
-                              "masked_vector_field.csv" if masked else "vector_field.csv")
+        # Build suffix based on flow type and masked status
+        flow_suffix = "_Consecutive" if consecutive else "_FirstLast"
+        masked_suffix = "_masked" if masked else ""
+        csv_suffix = f"_VF{flow_suffix}{masked_suffix}.csv"
+        self._present_vectors(vectors, masked, title, csv_suffix)
 
     def compute_particle_vectors(self):
         if self.custom_mask is None:
@@ -824,9 +827,10 @@ class MoviTrackWindow(QWidget):
         self._particle_background = self._panorama(False)
         self.btn_show_particle_skeletons.setEnabled(True)
         self.current_vector_type = "particle_vectors"
+        self._particle_points = n_points
         self._present_vectors(vectors[:, 1:], True,
                               f"Particle vector map ({n_points} pts/particle, summed)",
-                              "particle_vector_map.csv", ids=vectors[:, 0])
+                              f"particleV{n_points}.csv", ids=vectors[:, 0])
 
     def _clear_particle_skeletons(self):
         self._particle_tracks = []
@@ -915,12 +919,16 @@ class MoviTrackWindow(QWidget):
     def export_vectors(self):
         if self.vector_data is None:
             return
-        default_name = self._default_name_from_source(".csv")
+        suffix = self.vector_filename if hasattr(self, 'vector_filename') and self.vector_filename else "vector_field.csv"
+        default_name = self._default_name_from_source("")
+        # Replace the .csv extension with the proper suffix
+        if default_name.endswith(".csv"):
+            default_name = default_name[:-4]
         path = save_dialog(
             self,
             "movitrack_vector_csv",
             "Save vector field",
-            default_name,
+            default_name + suffix,
             "CSV Files (*.csv)"
         )[0]
 
@@ -942,7 +950,10 @@ class MoviTrackWindow(QWidget):
             self.status_label.setText("No vector field image to export")
             return
 
-        suffix = "_vector_field_masked.png" if self.residence_masked else "_vector_map.png"
+        consecutive = self.combo_flow.currentText() == FLOW_CONSECUTIVE
+        flow_suffix = "_Consecutive" if consecutive else "_FirstLast"
+        masked_suffix = "_masked" if self.residence_masked else ""
+        suffix = f"_VF{flow_suffix}{masked_suffix}.png"
         default_name = self._default_name_from_source(suffix)
         path = save_dialog(
             self,
@@ -970,8 +981,14 @@ class MoviTrackWindow(QWidget):
             self.status_label.setText("Compute the vector field first")
             return
         
+        # Determine suffix based on flow type and masked status
+        consecutive = self.combo_flow.currentText() == FLOW_CONSECUTIVE
+        flow_suffix = "_Consecutive" if consecutive else "_FirstLast"
+        masked_suffix = "_masked" if self.residence_masked else ""
+        suffix = f"_VF{flow_suffix}{masked_suffix}"
+        
         # Get base path for saving
-        default_base = self._default_name_from_source("_vector_field")
+        default_base = self._default_name_from_source(suffix)
         base_path = save_dialog(
             self,
             "movitrack_vector_combined",
@@ -1019,14 +1036,12 @@ class MoviTrackWindow(QWidget):
             self.status_label.setText("Compute the particle vector map first")
             return
         
-        suffix = "_particle_vectors"
+        n_points = getattr(self, '_particle_points', 0)
+        suffix = f"_particleV{n_points}" if n_points > 0 else "_particle_vectors"
         source_files = self.meta.get("source_files") or []
         source = self.meta.get("source_filename") or (source_files[0] if source_files else "")
         source_base = os.path.splitext(source)[0] if source else "output"
-        default_base = os.path.join(
-            os.path.dirname(source_base),
-            default_filename(os.path.basename(source_base) + suffix, suffix),
-        )
+        default_base = self._default_name_from_source(suffix)
         base_path = save_dialog(
             self,
             "movitrack_particle_combined",

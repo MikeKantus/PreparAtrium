@@ -1,5 +1,6 @@
 pip
 playNano
+afmlevel
 PySide6
 numpy
 opencv-python

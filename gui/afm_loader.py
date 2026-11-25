@@ -49,7 +49,7 @@ from core.masked_flatten import masked_flatten, masked_fft_clean, ROW_METHODS
 # afmlevel integration for advanced leveling/flattening
 try:
     from afmlevel.background_model import xyplanefit, linefit, subtract_median, level_ml_bg
-    from afmlevel.mask_model import apply_level, ml_mask, apply_level_weighted, ml_edges
+    from afmlevel.mask_model import apply_level, ml_mask, apply_level_weighted, ml_edges, level_ml_mask
     from afmlevel.mask_model import dilation, erosion, remove_small_holes, remove_small_objects, remove_small_zeros, swap01, disk
     AFMLEVEL_AVAILABLE = True
 except ImportError:
@@ -349,6 +349,7 @@ class AFMLoaderWidget(QWidget):
         self.combo_simple_leveling.addItems(["None", "Plane", "Line"])
         self.combo_simple_leveling.setCurrentIndex(0)
         simple_row.addWidget(self.combo_simple_leveling)
+        simple_row.addStretch()
         layout_advL.addLayout(simple_row)
         
         # Row 2: Checkbox to enable advanced leveling options
@@ -382,12 +383,65 @@ class AFMLoaderWidget(QWidget):
         params_row.addWidget(self.spin_afmlevel_polyy)
         layout_advL.addLayout(params_row)
         
-        # Zero median and Apply button row
-        bottom_row = QHBoxLayout()
+        # Row 4: Zero median checkbox
+        zero_median_row = QHBoxLayout()
         self.chk_zero_median = QCheckBox("Zero median after leveling")
         self.chk_zero_median.setChecked(True)
         self.chk_zero_median.setToolTip("Subtract the median value to ensure zero-height reference")
-        bottom_row.addWidget(self.chk_zero_median)
+        zero_median_row.addWidget(self.chk_zero_median)
+        zero_median_row.addStretch()
+        layout_advL.addLayout(zero_median_row)
+        
+        # Row 5: ML Leveling (level_ml_mask) section
+        ml_leveling_row = QHBoxLayout()
+        self.chk_use_ml_leveling = QCheckBox("Use ML leveling (level_ml_mask)")
+        self.chk_use_ml_leveling.setChecked(False)
+        self.chk_use_ml_leveling.setToolTip("Use ML model for advanced leveling with automatic feature detection")
+        ml_leveling_row.addWidget(self.chk_use_ml_leveling)
+        
+        ml_leveling_row.addWidget(QLabel("Method:"))
+        self.combo_ml_leveling_method = QComboBox()
+        self.combo_ml_leveling_method.addItems([
+            "iterative-ml-mask",
+            "ml-mask",
+            "multi-plane-ml-mask",
+            "ml-edge-mask",
+            "multi-plane-ml-mask-line"
+        ])
+        self.combo_ml_leveling_method.setCurrentText("iterative-ml-mask")
+        self.combo_ml_leveling_method.setFixedWidth(180)
+        self.combo_ml_leveling_method.setToolTip("ML leveling routine: iterative-ml-mask (recommended), ml-mask (faster), multi-plane-ml-mask (multi-level)")
+        ml_leveling_row.addWidget(self.combo_ml_leveling_method)
+        
+        ml_leveling_row.addWidget(QLabel("Threshold:"))
+        self.spin_ml_leveling_threshold = QDoubleSpinBox()
+        self.spin_ml_leveling_threshold.setRange(0.0, 1.0)
+        self.spin_ml_leveling_threshold.setValue(0.5)
+        self.spin_ml_leveling_threshold.setSingleStep(0.05)
+        self.spin_ml_leveling_threshold.setFixedWidth(60)
+        self.spin_ml_leveling_threshold.setToolTip("Sigmoid threshold for ML mask binarization")
+        ml_leveling_row.addWidget(self.spin_ml_leveling_threshold)
+        
+        ml_leveling_row.addWidget(QLabel("Min size:"))
+        self.spin_ml_leveling_min_size = QSpinBox()
+        self.spin_ml_leveling_min_size.setRange(1, 1000)
+        self.spin_ml_leveling_min_size.setValue(30)
+        self.spin_ml_leveling_min_size.setFixedWidth(55)
+        self.spin_ml_leveling_min_size.setToolTip("Minimum feature size to preserve")
+        ml_leveling_row.addWidget(self.spin_ml_leveling_min_size)
+        
+        ml_leveling_row.addWidget(QLabel("Device:"))
+        self.combo_ml_leveling_device = QComboBox()
+        self.combo_ml_leveling_device.addItems(["auto", "cpu", "cuda"])
+        self.combo_ml_leveling_device.setCurrentText("auto")
+        self.combo_ml_leveling_device.setFixedWidth(70)
+        self.combo_ml_leveling_device.setToolTip("Compute device for ML model")
+        ml_leveling_row.addWidget(self.combo_ml_leveling_device)
+        
+        layout_advL.addLayout(ml_leveling_row)
+        
+        # Apply button row
+        bottom_row = QHBoxLayout()
         bottom_row.addStretch()
         
         self.btn_apply_leveling = QPushButton("Apply advanced leveling")
@@ -488,24 +542,32 @@ class AFMLoaderWidget(QWidget):
         layout_advF.setContentsMargins(4, 4, 4, 4)
         layout_advF.setSpacing(4)
 
-        # Simple flatten dropdown
-        simple_row = QHBoxLayout()
-        simple_row.addWidget(QLabel("Simple flatten"))
+        # Simple flatten and ML Background in same row
+        flatten_row = QHBoxLayout()
+        flatten_row.addWidget(QLabel("Simple flatten"))
         self.combo_simple_flatten = QComboBox()
         self.combo_simple_flatten.addItems(["None", "Histogram", "Polynomial"])
         self.combo_simple_flatten.setCurrentIndex(0)
-        simple_row.addWidget(self.combo_simple_flatten)
-        simple_row.addStretch()
-        layout_advF.addLayout(simple_row)
+        flatten_row.addWidget(self.combo_simple_flatten)
         
-        # ML Background flattening (level_ml_bg)
-        ml_bg_row = QHBoxLayout()
-        ml_bg_row.addWidget(QLabel("ML Background model:"))
+        flatten_row.addWidget(QLabel("Model:"))
+        self.combo_flatten_model = QComboBox()
+        self.combo_flatten_model.addItems(["bg-unet", "mask-unet", "edge-unet"])
+        self.combo_flatten_model.setCurrentText("bg-unet")
+        self.combo_flatten_model.setFixedWidth(100)
+        self.combo_flatten_model.setToolTip("ML model for flattening: bg-unet (background), mask-unet (mask), edge-unet (edges)")
+        flatten_row.addWidget(self.combo_flatten_model)
+        
         self.chk_use_ml_background = QCheckBox("Use ML background")
         self.chk_use_ml_background.setChecked(False)
         self.chk_use_ml_background.setToolTip("Use machine learning model to predict and subtract background")
-        ml_bg_row.addWidget(self.chk_use_ml_background)
+        flatten_row.addWidget(self.chk_use_ml_background)
         
+        flatten_row.addStretch()
+        layout_advF.addLayout(flatten_row)
+        
+        # ML Background parameters row
+        ml_bg_row = QHBoxLayout()
         ml_bg_row.addWidget(QLabel("Line order:"))
         self.spin_ml_bg_line_order = QSpinBox()
         self.spin_ml_bg_line_order.setRange(0, 6)
@@ -521,6 +583,7 @@ class AFMLoaderWidget(QWidget):
         self.combo_ml_device.setFixedWidth(70)
         self.combo_ml_device.setToolTip("Compute device for ML model")
         ml_bg_row.addWidget(self.combo_ml_device)
+        ml_bg_row.addStretch()
         layout_advF.addLayout(ml_bg_row)
         
         # ML Mask for feature detection (ml_mask)
@@ -2707,7 +2770,7 @@ class AFMLoaderWidget(QWidget):
         self.spin_smooth_sigma.setEnabled(method in ("Gaussian smooth", "Kernel (mean) smooth", "Median filter"))
 
     def apply_advanced_pipeline(self, base_stack):
-        """Apply leveling pipeline: simple leveling always, advanced leveling if checkbox is checked."""
+        """Apply leveling pipeline: simple leveling always, advanced leveling if checkbox is checked, ML leveling if checked."""
         if base_stack is None:
             self.status_label.setText("No stack loaded.")
             return
@@ -2717,7 +2780,58 @@ class AFMLoaderWidget(QWidget):
         # Get simple leveling option
         simple_level = self.combo_simple_leveling.currentText()
         use_advanced = hasattr(self, 'chk_use_advanced_leveling') and self.chk_use_advanced_leveling.isChecked()
+        use_ml_leveling = hasattr(self, 'chk_use_ml_leveling') and self.chk_use_ml_leveling.isChecked()
         
+        # Check if we should use ML leveling (takes precedence)
+        if use_ml_leveling and AFMLEVEL_AVAILABLE:
+            try:
+                # Check minimum size for ML model (128x128 minimum)
+                min_height = 128
+                min_width = 128
+                if stack.shape[1] < min_height or stack.shape[2] < min_width:
+                    raise ValueError(
+                        f"ML leveling model requires images >= {min_height}x{min_width} pixels. "
+                        f"Current: {stack.shape[1]}x{stack.shape[2]}"
+                    )
+                
+                method = self.combo_ml_leveling_method.currentText()
+                threshold = self.spin_ml_leveling_threshold.value()
+                min_size = self.spin_ml_leveling_min_size.value()
+                device = self.combo_ml_leveling_device.currentText()
+                if device == "auto":
+                    device = None
+                
+                # Apply ML leveling to entire stack
+                stack = level_ml_mask(
+                    stack,
+                    method=method,
+                    threshold=threshold,
+                    min_size=min_size,
+                    device=device
+                )
+                
+                # Apply zero median if requested
+                zero_median = hasattr(self, 'chk_zero_median') and self.chk_zero_median.isChecked()
+                if zero_median:
+                    for i in range(len(stack)):
+                        stack[i] = subtract_median(stack[i])
+                
+                self.processed_stack = stack.astype(np.float32)
+                self._pending_history = [
+                    f"ML Leveling: method={method}, threshold={threshold}, min_size={min_size}, "
+                    f"device={device}, zero_median={zero_median}"
+                ]
+                self.update_preview()
+                self._recompute_grayscale_max(self.processed_stack)
+                self.status_label.setText("ML Leveling applied.")
+                return  # Exit early, ML leveling replaces other leveling
+                
+            except Exception as e:
+                print(f"ML leveling failed: {e}")
+                self.status_label.setText(f"ML leveling failed: {str(e)[:60]}... Using standard leveling.")
+                # Continue with standard leveling
+        
+        # Standard leveling (simple + advanced)
         for index, frame in enumerate(stack):
             # Always apply simple leveling
             if simple_level == "Plane":
@@ -2884,14 +2998,22 @@ class AFMLoaderWidget(QWidget):
         
         # Apply ML background flattening if checked
         use_ml_bg = hasattr(self, 'chk_use_ml_background') and self.chk_use_ml_background.isChecked()
+        ml_bg_success = False
+        line_order = None
+        device = None
+        flatten_model = None
+        
         if use_ml_bg and AFMLEVEL_AVAILABLE:
+            # Get selected model
+            flatten_model = hasattr(self, 'combo_flatten_model') and self.combo_flatten_model.currentText() or "bg-unet"
+            
             try:
                 # Check minimum size for ML model (128x128 minimum)
                 min_height = 128
                 min_width = 128
                 if stack.shape[1] < min_height or stack.shape[2] < min_width:
                     raise ValueError(
-                        f"ML background model requires images >= {min_height}x{min_width} pixels. "
+                        f"ML model requires images >= {min_height}x{min_width} pixels. "
                         f"Current: {stack.shape[1]}x{stack.shape[2]}"
                     )
                 
@@ -2908,12 +3030,17 @@ class AFMLoaderWidget(QWidget):
                     zero_median=False,  # We handle this separately below
                     device=device
                 )
+                ml_bg_success = True
             except Exception as e:
-                print(f"ML background flattening failed: {e}")
-                self.status_label.setText(f"ML background failed: {str(e)[:60]}... Using simple flattening only.")
+                print(f"ML flattening failed: {e}")
+                self.status_label.setText(f"ML flattening failed: {str(e)[:60]}... Using simple flattening only.")
         
         # Generate ML mask if checked
         use_ml_mask = hasattr(self, 'chk_use_ml_mask') and self.chk_use_ml_mask.isChecked()
+        ml_mask_success = False
+        threshold = None
+        min_size = None
+        
         if use_ml_mask and AFMLEVEL_AVAILABLE:
             try:
                 # Check minimum size for ML model (128x128 minimum)
@@ -2943,6 +3070,7 @@ class AFMLoaderWidget(QWidget):
                 # Store mask for potential use elsewhere
                 self._ml_mask = mask
                 self.status_label.setText("ML mask generated.")
+                ml_mask_success = True
             except Exception as e:
                 print(f"ML mask generation failed: {e}")
                 self.status_label.setText(f"ML mask failed: {str(e)[:60]}...")
@@ -2966,9 +3094,10 @@ class AFMLoaderWidget(QWidget):
             # Show the flattened stack
             self.processed_stack = self._flattened_stack
             self._pending_history = ["Advanced flatten (ML) applied"]
-            if use_ml_bg:
-                self._pending_history[0] += f" (ML background, line_order={line_order}, device={device})"
-            if use_ml_mask:
+            flatten_model = hasattr(self, 'combo_flatten_model') and self.combo_flatten_model.currentText() or "bg-unet"
+            if use_ml_bg and ml_bg_success:
+                self._pending_history[0] += f" (model={flatten_model}, line_order={line_order}, device={device})"
+            if use_ml_mask and ml_mask_success:
                 self._pending_history[0] += f" (ML mask, threshold={threshold}, min_size={min_size})"
         
         self._recompute_grayscale_max(self.processed_stack)

@@ -14,7 +14,7 @@ import io
 from PySide6.QtWidgets import (
     QWidget, QLabel, QPushButton, QVBoxLayout,
     QFileDialog, QHBoxLayout, QSlider, QProgressBar,
-    QGridLayout, QDialog, QSizePolicy, QSizePolicy, QCheckBox, QComboBox, QDoubleSpinBox
+    QGridLayout, QDialog, QSizePolicy, QCheckBox, QComboBox, QDoubleSpinBox, QSpinBox
 )
 from PySide6.QtGui import QPixmap, QImage
 from PySide6.QtCore import Qt, QEvent

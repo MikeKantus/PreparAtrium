@@ -261,7 +261,7 @@ class MaskEditorDialog(QDialog):
         pg.addWidget(self.cb_units, r, 1)
         
         for r, (text, w) in enumerate([
-            ("Min length (skeleton px)", self.sp_minlen), ("Min width (px)", self.sp_minw),
+            ("Min length (px)", self.sp_minlen), ("Min width (px)", self.sp_minw),
             ("Max profile width (px)", self.sp_maxw), ("Brush radius (px)", self.sp_brush),
             ("Edits apply to", self.cb_scope),
         ]):
