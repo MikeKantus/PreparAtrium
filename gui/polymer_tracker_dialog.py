@@ -12,12 +12,23 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox, QDialog, QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel, QPushButton,
-    QSlider, QSpinBox, QVBoxLayout,
+    QSlider, QSpinBox, QVBoxLayout, QWidget, QGroupBox,
 )
 
-from core.polymer_track import analyze_selected_polymer, segment_displacements, select_component
+from core.polymer_track import analyze_selected_polymer, segment_displacements, select_component, centerline_of, split_centerline
 from core.session_name import get_session_name, default_filename, save_dialog
 from gui.styles.app_theme import section_title
+from scipy.ndimage import label as nd_label
+
+
+def _get_component_by_label(mask, label_value):
+    """Extract a single connected component from a boolean mask by its label."""
+    if not mask.any():
+        return None
+    labeled, num_features = nd_label(mask)
+    if label_value < 1 or label_value > num_features:
+        return None
+    return labeled == label_value
 
 
 def _pixel_size_nm(meta, shape):
@@ -40,7 +51,7 @@ def _pixel_size_nm(meta, shape):
 
 
 class _ClickLabel(QLabel):
-    clicked = Signal(int, int)
+    clicked = Signal(int, int, int)  # y, x, button (1=left, 2=right)
 
     def __init__(self, pixmap_size_getter, parent=None):
         super().__init__(parent)
@@ -58,7 +69,8 @@ class _ClickLabel(QLabel):
         x = (ev.position().x() - ox) * self._pixmap_size_getter()[1] / pw
         y = (ev.position().y() - oy) * self._pixmap_size_getter()[0] / ph
         if 0 <= x < self._pixmap_size_getter()[1] and 0 <= y < self._pixmap_size_getter()[0]:
-            self.clicked.emit(int(round(y)), int(round(x)))
+            button = 1 if ev.button() == Qt.LeftButton else 2 if ev.button() == Qt.RightButton else 0
+            self.clicked.emit(int(round(y)), int(round(x)), button)
 
 
 class _CandidatePickerDialog(QDialog):
@@ -71,30 +83,44 @@ class _CandidatePickerDialog(QDialog):
         self.setWindowTitle(title or "Confirm tracked polymer")
         self.choice = None
         self.candidates = list(candidates)
+        self._frame_u8 = frame_u8
+        self._mask = mask
+        self._last_pos = last_pos
+        self._frame_shape = frame_u8.shape
         H, W = frame_u8.shape
         rgb = cv2.cvtColor(np.ascontiguousarray(frame_u8), cv2.COLOR_GRAY2RGB)
         if mask is not None and mask.any():
             rgb[mask] = (rgb[mask].astype(np.float32) * 0.35 + np.array([0, 220, 0]) * 0.65).astype(np.uint8)
         for i, c in enumerate(self.candidates):
             y, x = int(round(c["pos"][0])), int(round(c["pos"][1]))
-            cv2.circle(rgb, (x, y), 8, (255, 80, 80), 2)
-            cv2.putText(rgb, str(i), (x + 10, y - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 0), 2)
-        if last_pos is not None and np.isfinite(last_pos).all():
-            ly, lx = int(round(last_pos[0])), int(round(last_pos[1]))
-            cv2.drawMarker(rgb, (lx, ly), (0, 255, 255), cv2.MARKER_CROSS, 12, 2)
         self.label = _ClickLabel(lambda: (H, W))
-        qimg = QImage(rgb.data, W, H, 3 * W, QImage.Format_RGB888).copy()
-        self.label.setPixmap(QPixmap.fromImage(qimg))
         self.label.clicked.connect(self._on_click)
         btn_skip = QPushButton("Skip (treat as missing)")
         btn_skip.clicked.connect(self._on_skip)
+        btn_cancel = QPushButton("Cancel (abort tracking)")
+        btn_cancel.clicked.connect(self.reject)
+        
+        # Store original candidates for right-click addition
+        self._original_candidates = list(candidates)
+        
+        # Initial render
+        self._update_image()
         lay = QVBoxLayout(self)
         lay.addWidget(QLabel("Click the numbered candidate that is the tracked polymer. "
-                             "Yellow cross = last position."))
+                             "Yellow cross = last position. Right-click to add a new candidate."))
         lay.addWidget(self.label)
         lay.addWidget(btn_skip)
+        lay.addWidget(btn_cancel)
 
-    def _on_click(self, y, x):
+    def _on_click(self, y, x, button):
+        if button == 2:  # Right-click
+            # Add a new candidate at the clicked position
+            new_candidate = {"pos": np.array([float(y), float(x)])}
+            self.candidates.append(new_candidate)
+            self.choice = len(self.candidates) - 1
+            self._update_image()
+            return
+        
         if not self.candidates:
             return
         dists = [float(np.hypot(c["pos"][0] - y, c["pos"][1] - x)) for c in self.candidates]
@@ -106,6 +132,22 @@ class _CandidatePickerDialog(QDialog):
     def _on_skip(self):
         self.choice = None
         self.accept()
+    
+    def _update_image(self):
+        """Regenerate the image with current candidates."""
+        H, W = self._frame_shape
+        rgb = cv2.cvtColor(np.ascontiguousarray(self._frame_u8), cv2.COLOR_GRAY2RGB)
+        if self._mask is not None and self._mask.any():
+            rgb[self._mask] = (rgb[self._mask].astype(np.float32) * 0.35 + np.array([0, 220, 0]) * 0.65).astype(np.uint8)
+        for i, c in enumerate(self.candidates):
+            y, x = int(round(c["pos"][0])), int(round(c["pos"][1]))
+            cv2.circle(rgb, (x, y), 8, (255, 80, 80), 2)
+            cv2.putText(rgb, str(i), (x + 10, y - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 0), 2)
+        if self._last_pos is not None and np.isfinite(self._last_pos).all():
+            ly, lx = int(round(self._last_pos[0])), int(round(self._last_pos[1]))
+            cv2.drawMarker(rgb, (lx, ly), (0, 255, 255), cv2.MARKER_CROSS, 12, 2)
+        qimg = QImage(rgb.data, W, H, 3 * W, QImage.Format_RGB888).copy()
+        self.label.setPixmap(QPixmap.fromImage(qimg))
 
 
 class PolymerTrackerDialog(QDialog):
@@ -121,7 +163,11 @@ class PolymerTrackerDialog(QDialog):
         self.T, self.H, self.W = self.stack.shape
         self.seed_frame = 0
         self.seed_mask = None
+        self.seed_centerline = None
+        self.seed_splits = None
         self.result = None
+        self.merge_mode = False
+        self.selected_masks = []  # For merge mode - store selected mask indices
 
         calib = _pixel_size_nm(self.meta, (self.H, self.W))
         self.px_x, self.px_y = calib if calib else (1.0, 1.0)
@@ -161,8 +207,10 @@ class PolymerTrackerDialog(QDialog):
         self.spin_maxlag = QSpinBox()
         self.spin_maxlag.setRange(2, max(2, self.T - 1))
         self.spin_maxlag.setValue(min(30, self.T - 1))
-        self.chk_ask = QCheckBox("Ask me when uncertain (click the right polymer)")
-        self.chk_ask.setChecked(True)
+        
+        # Tracking uncertainty parameters
+        self.chk_ask = QCheckBox("Ask when uncertain")
+        self.chk_ask.setChecked(False)
         self.spin_uncert = QDoubleSpinBox()
         self.spin_uncert.setRange(0.05, 1.0)
         self.spin_uncert.setSingleStep(0.05)
@@ -171,7 +219,7 @@ class PolymerTrackerDialog(QDialog):
         self.spin_band.setRange(0.0, 0.5)
         self.spin_band.setSingleStep(0.05)
         self.spin_band.setValue(0.15)
-
+        
         form = QFormLayout()
         form.addRow("Seed frame:", self.spin_seed_frame)
         form.addRow("Segments:", self.spin_segments)
@@ -182,8 +230,8 @@ class PolymerTrackerDialog(QDialog):
         form.addRow("Min match score:", self.spin_minscore)
         form.addRow("Max MSD lag:", self.spin_maxlag)
         form.addRow("Ask when uncertain:", self.chk_ask)
-        form.addRow("Object uncertainty cost:", self.spin_uncert)
-        form.addRow("Segment score band:", self.spin_band)
+        form.addRow("Uncertainty cost:", self.spin_uncert)
+        form.addRow("Score band:", self.spin_band)
 
         self.btn_run = QPushButton("Run tracking")
         self.btn_run.clicked.connect(self.run)
@@ -191,7 +239,14 @@ class PolymerTrackerDialog(QDialog):
         self.btn_export.setEnabled(False)
         self.btn_export.clicked.connect(self.export_csvs)
         self.status = QLabel("Click on a polymer in the image to select it.")
-
+        
+        # Merge mode controls
+        self.chk_merge_mode = QCheckBox("Merge mode (select multiple masks with left-click, right-click to merge)")
+        self.chk_merge_mode.setChecked(False)
+        self.chk_merge_mode.stateChanged.connect(self._on_merge_mode_changed)
+        self.btn_edit_masks = QPushButton("Edit masks...")
+        self.btn_edit_masks.clicked.connect(self._edit_masks)
+        
         self.fig = Figure(figsize=(6, 6), dpi=110)
         self.canvas = FigureCanvas(self.fig)
         self.ax_map = self.fig.add_subplot(121)
@@ -203,12 +258,16 @@ class PolymerTrackerDialog(QDialog):
         row = QHBoxLayout()
         row.addWidget(self.frame_slider, 1)
         row.addWidget(self.frame_label)
-        left.addWidget(row)
+        row_widget = QWidget()
+        row_widget.setLayout(row)
+        left.addWidget(row_widget)
 
         right = QVBoxLayout()
         right.addWidget(section_title("Selected polymer tracking"))
         right.addWidget(self.seed_label)
         right.addLayout(form)
+        right.addWidget(self.chk_merge_mode)
+        right.addWidget(self.btn_edit_masks)
         right.addWidget(self.btn_run)
         right.addWidget(self.btn_export)
         right.addWidget(self.canvas, 1)
@@ -231,19 +290,103 @@ class PolymerTrackerDialog(QDialog):
         if dlg.choice is not None:
             self.status.setText(f"Frame {frame}: user picked candidate {dlg.choice}")
         return dlg.choice
-
-    def _on_image_click(self, y, x):
+    
+    def _on_merge_mode_changed(self, state):
+        """Toggle merge mode."""
+        self.merge_mode = state == 2  # 2 = Qt.Checked
+        if self.merge_mode:
+            self.selected_masks = []
+            self.status.setText("Merge mode: Select masks with left-click, right-click to merge.")
+        else:
+            self.selected_masks = []
+            self.status.setText("Click on a polymer in the image to select it.")
+        self._render()
+    
+    def _edit_masks(self):
+        """Open mask editor for the current frame."""
         f = self.frame_slider.value()
+        from gui.movitrack_mask_editor import MaskEditorDialog
+        calib = _pixel_size_nm(self.meta, (self.H, self.W))
+        fps = self.meta.get("real_fps") or self.meta.get("fps") or self.meta.get("frame_rate_fps") or 10
+        
+        dlg = MaskEditorDialog(
+            np.expand_dims(self.raw[f], axis=0),
+            px_x_nm=calib[0] if calib else None, px_y_nm=calib[1] if calib else None,
+            z_amp_nm=None, mask=self.masks[f:f+1], dt_s=1.0 / float(fps) if fps else None,
+            parent=self, source_filename=self.meta.get("source_filename")
+        )
+        
+        def apply_mask(new_masks):
+            # Update the mask for the current frame
+            if new_masks is not None and len(new_masks) > 0:
+                self.masks[f] = new_masks[0]
+                self._render()
+                self.status.setText("Mask updated. Re-click to select polymer.")
+        
+        dlg.mask_applied.connect(apply_mask)
+        dlg.exec()
+
+    def _on_image_click(self, y, x, button=1):
+        f = self.frame_slider.value()
+        
+        if self.merge_mode:
+            # Merge mode: select multiple masks
+            if button == 1:  # Left-click to select/deselect
+                try:
+                    comp, label_val = select_component(self.masks[f], point=(y, x))
+                    # Find the label index in selected_masks
+                    if label_val in self.selected_masks:
+                        self.selected_masks.remove(label_val)
+                        self.status.setText(f"Deselected mask {label_val}. {len(self.selected_masks)} masks selected.")
+                    else:
+                        self.selected_masks.append(label_val)
+                        self.status.setText(f"Selected mask {label_val}. {len(self.selected_masks)} masks selected.")
+                except ValueError:
+                    self.status.setText("Click landed outside any mask; try again.")
+            elif button == 2 and len(self.selected_masks) > 1:  # Right-click to merge
+                # Merge all selected masks into one
+                merged = np.zeros((self.H, self.W), dtype=bool)
+                num_merged = len(self.selected_masks)
+                for label_val in self.selected_masks:
+                    comp = _get_component_by_label(self.masks[f], label_val)
+                    if comp is not None:
+                        merged = merged | comp
+                # Clear the frame and add the merged mask
+                self.masks[f] = merged
+                self.selected_masks = []
+                self.merge_mode = False
+                self.chk_merge_mode.setChecked(False)
+                self.status.setText(f"Merged {num_merged} masks into one. Re-click to select.")
+            self._render()
+            return
+        
+        # Normal mode: select single mask
         try:
-            comp, _lab = select_component(self.masks[f], point=(y, x))
+            comp, label_val = select_component(self.masks[f], point=(y, x))
         except ValueError:
             self.status.setText("Click landed outside any mask; try again.")
             return
+        # Find the label value for display
+        labeled, _ = nd_label(self.masks[f])
+        mask_label = labeled[y, x] if comp[y, x] else 0
         self.seed_mask = comp
         self.seed_frame = f
         self.spin_seed_frame.setValue(f)
-        self.seed_label.setText(f"Seed: frame {f}, component area {int(comp.sum())} px")
-        self.status.setText("Seed set. Adjust parameters and press Run tracking.")
+        
+        # Calculate centerline and preview segments automatically
+        centerline = centerline_of(comp)
+        if centerline is not None and len(centerline) >= 4:
+            n_segments = self.spin_segments.value()
+            splits = split_centerline(centerline, n_segments=n_segments)
+            self.seed_centerline = centerline
+            self.seed_splits = splits
+            self.seed_label.setText(f"Seed: frame {f}, area {int(comp.sum())} px, centerline length {len(centerline)} px")
+            self.status.setText("Seed set with centerline and segments. Adjust parameters and press Run tracking.")
+        else:
+            self.seed_centerline = None
+            self.seed_splits = None
+            self.seed_label.setText(f"Seed: frame {f}, component area {int(comp.sum())} px (no valid centerline)")
+            self.status.setText("Seed set but no valid centerline found. Try a different mask.")
         self._render()
 
     def _render(self):
@@ -256,13 +399,71 @@ class PolymerTrackerDialog(QDialog):
             rgb[m] = (rgb[m].astype(np.float32) * 0.35 + np.array([0, 220, 0]) * 0.65).astype(np.uint8)
         if self.seed_mask is not None and f == self.seed_frame:
             rgb[self.seed_mask] = (255, 60, 60)
+            # Draw centerline and segment splits with 50% transparency
+            if self.seed_centerline is not None:
+                overlay = np.zeros((self.H, self.W, 3), dtype=np.uint8)
+                # Draw centerline in white
+                for i in range(len(self.seed_centerline) - 1):
+                    y1, x1 = int(round(self.seed_centerline[i, 0])), int(round(self.seed_centerline[i, 1]))
+                    y2, x2 = int(round(self.seed_centerline[i + 1, 0])), int(round(self.seed_centerline[i + 1, 1]))
+                    cv2.line(overlay, (x1, y1), (x2, y2), (255, 255, 255), 2)
+                # Draw segment split points as yellow circles
+                if self.seed_splits is not None:
+                    for sp in self.seed_splits:
+                        y, x = int(round(sp[0])), int(round(sp[1]))
+                        cv2.circle(overlay, (x, y), 4, (0, 255, 255), -1)
+                # Blend with 50% transparency
+                alpha = 0.5
+                rgb = cv2.addWeighted(rgb, 1 - alpha, overlay, alpha, 0)
+        # Show mask numbers on all masks in the current frame
+        if m.any():
+            labeled, num_features = nd_label(m)
+            for lbl in range(1, num_features + 1):
+                comp = labeled == lbl
+                # Get centroid of the mask
+                y_coords, x_coords = np.where(comp)
+                if len(y_coords) > 0 and len(x_coords) > 0:
+                    y_centroid = int(np.mean(y_coords))
+                    x_centroid = int(np.mean(x_coords))
+                    # Draw the label number
+                    cv2.putText(rgb, str(lbl), (x_centroid + 5, y_centroid - 5),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 2)
+        
+        # Show selected masks in merge mode
+        if self.merge_mode and self.selected_masks:
+            overlay_merge = np.zeros((self.H, self.W, 3), dtype=np.uint8)
+            for label_val in self.selected_masks:
+                comp = _get_component_by_label(self.masks[f], label_val)
+                if comp is not None:
+                    # Draw selected mask with semi-transparent blue
+                    mask_pts = np.where(comp)
+                    overlay_merge[mask_pts[0], mask_pts[1]] = (255, 0, 0)  # Blue in BGR
+            alpha = 0.3
+            rgb = cv2.addWeighted(rgb, 1 - alpha, overlay_merge, alpha, 0)
+        
         if self.result is not None:
             pos = self.result["seg_pos"]
             ok = np.isfinite(pos[:, f]).all(axis=1)
             if ok.any():
-                yy = pos[ok, f, 0]
-                xx = pos[ok, f, 1]
-                rgb[np.clip(yy, 0, self.H - 1).astype(int), np.clip(xx, 0, self.W - 1).astype(int)] = (255, 255, 0)
+                # Draw segment endpoints as yellow dots with numbers
+                for k in range(len(pos)):
+                    if ok[k]:
+                        y, x = int(round(pos[k, f, 0])), int(round(pos[k, f, 1]))
+                        cv2.circle(rgb, (x, y), 3, (0, 255, 255), -1)  # Yellow dot
+                        # Put segment number nearby
+                        cv2.putText(rgb, str(k), (x + 8, y - 8),
+                                   cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 255), 1)
+                
+                # Draw segment profiles as semi-transparent lines (50% transparency)
+                overlay = np.zeros((self.H, self.W, 3), dtype=np.uint8)
+                for k in range(len(pos) - 1):
+                    if ok[k] and ok[k + 1]:
+                        y1, x1 = int(round(pos[k, f, 0])), int(round(pos[k, f, 1]))
+                        y2, x2 = int(round(pos[k + 1, f, 0])), int(round(pos[k + 1, f, 1]))
+                        cv2.line(overlay, (x1, y1), (x2, y2), (0, 255, 255), 2)
+                # Blend overlay with 50% transparency
+                alpha = 0.5
+                rgb = cv2.addWeighted(rgb, 1 - alpha, overlay, alpha, 0)
         qimg = QImage(rgb.data, self.W, self.H, 3 * self.W, QImage.Format_RGB888).copy()
         self.img_label.setPixmap(QPixmap.fromImage(qimg).scaled(
             self.img_label.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
@@ -275,6 +476,7 @@ class PolymerTrackerDialog(QDialog):
         if self.seed_mask.shape != (self.H, self.W):
             self.status.setText("Seed frame changed: re-click the polymer on the new frame.")
             return
+        # Disable interactive confirmation by default for faster tracking
         confirm_fn = self._confirm_fn if self.chk_ask.isChecked() else None
         try:
             self.result = analyze_selected_polymer(
@@ -326,18 +528,18 @@ class PolymerTrackerDialog(QDialog):
             dy = disp[k, f_idx, 0] * self.px_y
             self.ax_map.quiver(x, y, dx, dy, color=cmap[k], angles="xy", scale_units="xy",
                                scale=1, width=0.004)
-        self.ax_map.set_title("Per-segment displacement vectors (nm/frame step)")
+        self.ax_map.set_title("Per-segment displacement vectors", fontsize=10)
         sm = res["msd_segments"]
         tau = sm["tau"]
         for k in range(K):
             self.ax_msd.loglog(tau, sm["msd"][k], color=cmap[k], lw=1, label=f"seg {k}")
         mw = res["msd_whole"]
         self.ax_msd.loglog(mw["lags"] * self.dt, mw["msd"], "k--", lw=2, label="whole polymer")
-        self.ax_msd.set_xlabel(f"lag (s, dt={self.dt:.3g})")
-        self.ax_msd.set_ylabel("MSD")
-        self.ax_msd.set_title("MSD per segment vs whole polymer")
-        self.ax_msd.legend(fontsize=7)
-        self.fig.tight_layout()
+        self.ax_msd.set_xlabel(f"lag (s, dt={self.dt:.3g})", fontsize=9)
+        self.ax_msd.set_ylabel("MSD", fontsize=9)
+        self.ax_msd.set_title("MSD per segment vs whole polymer", fontsize=10)
+        self.ax_msd.legend(fontsize=7, loc='center left', bbox_to_anchor=(1, 0.5))
+        self.fig.tight_layout(rect=[0, 0, 0.9, 1])
         self.canvas.draw()
 
     # ------------------------------------------------------------

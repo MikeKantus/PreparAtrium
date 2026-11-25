@@ -201,6 +201,7 @@ class MoviTrackWindow(QWidget):
         self.residence_mask = None
         self.vector_data = None
         self.vector_filename = "vector_field.csv"
+        self.vector_masked = False
         self._last_fig_pixmap = None
         self._vector_fig_pixmap = None
         self._particle_tracks = []
@@ -869,6 +870,9 @@ class MoviTrackWindow(QWidget):
         self.vector_data = np.column_stack((ids, xs, ys, dx, dy, mag_px, mag_nm, angle))
         self.vector_filename = filename
         
+        # Store vector type metadata for export suffix
+        self.vector_masked = masked
+        
         # Enable/disable buttons based on current vector type
         if self.current_vector_type == "particle_vectors":
             self.btn_export_particle_vectors.setEnabled(True)
@@ -915,12 +919,28 @@ class MoviTrackWindow(QWidget):
     def export_vectors(self):
         if self.vector_data is None:
             return
-        default_name = self._default_name_from_source(".csv")
+        
+        # Build suffix: vector_map + _masked + _Xpx + _FirstLast or _consecutive + .csv
+        suffix_parts = ["vector_map"]
+        if self.vector_masked:
+            suffix_parts.append("masked")
+        
+        cols, rows, _ = self._grid_shape()
+        grid_px = cols * rows
+        suffix_parts.append(f"{grid_px}px")
+        
+        if self.combo_flow.currentText() == FLOW_FIRST_LAST:
+            suffix_parts.append("FirstLast")
+        else:
+            suffix_parts.append("consecutive")
+        
+        suffix = "_" + "_".join(suffix_parts) + ".csv"
+        
         path = save_dialog(
             self,
             "movitrack_vector_csv",
             "Save vector field",
-            default_name,
+            self._default_name_from_source(suffix),
             "CSV Files (*.csv)"
         )[0]
 
@@ -942,13 +962,27 @@ class MoviTrackWindow(QWidget):
             self.status_label.setText("No vector field image to export")
             return
 
-        suffix = "_vector_field_masked.png" if self.residence_masked else "_vector_map.png"
-        default_name = self._default_name_from_source(suffix)
+        # Build suffix: vector_map + _masked + _Xpx + _FirstLast or _consecutive
+        suffix_parts = ["vector_map"]
+        if self.vector_masked:
+            suffix_parts.append("masked")
+        
+        cols, rows, _ = self._grid_shape()
+        grid_px = cols * rows
+        suffix_parts.append(f"{grid_px}px")
+        
+        if self.combo_flow.currentText() == FLOW_FIRST_LAST:
+            suffix_parts.append("FirstLast")
+        else:
+            suffix_parts.append("consecutive")
+        
+        suffix = "_" + "_".join(suffix_parts) + ".png"
+        
         path = save_dialog(
             self,
             "movitrack_vector_image",
             "Save vector field image",
-            default_name,
+            self._default_name_from_source(suffix),
             "PNG Files (*.png)"
         )[0]
 
@@ -970,8 +1004,26 @@ class MoviTrackWindow(QWidget):
             self.status_label.setText("Compute the vector field first")
             return
         
+        # Build suffix: vector_map + _masked + _Xpx + _FirstLast or _consecutive
+        suffix_parts = ["vector_map"]
+        if self.vector_masked:
+            suffix_parts.append("masked")
+        
+        # Get grid size in pixels
+        cols, rows, _ = self._grid_shape()
+        grid_px = cols * rows
+        suffix_parts.append(f"{grid_px}px")
+        
+        # Get flow type
+        if self.combo_flow.currentText() == FLOW_FIRST_LAST:
+            suffix_parts.append("FirstLast")
+        else:
+            suffix_parts.append("consecutive")
+        
+        suffix = "_" + "_".join(suffix_parts)
+        
         # Get base path for saving
-        default_base = self._default_name_from_source("_vector_field")
+        default_base = self._default_name_from_source(suffix)
         base_path = save_dialog(
             self,
             "movitrack_vector_combined",
@@ -1019,7 +1071,10 @@ class MoviTrackWindow(QWidget):
             self.status_label.setText("Compute the particle vector map first")
             return
         
-        suffix = "_particle_vectors"
+        # Build suffix: particle_vectors + _Npts where N is points per profile
+        n_points = self.spin_particle_points.value()
+        suffix = f"_particle_vectors_{n_points}pts"
+        
         source_files = self.meta.get("source_files") or []
         source = self.meta.get("source_filename") or (source_files[0] if source_files else "")
         source_base = os.path.splitext(source)[0] if source else "output"

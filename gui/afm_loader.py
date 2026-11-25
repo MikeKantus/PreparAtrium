@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QWidget, QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QListWidget,
     QFileDialog, QComboBox, QSlider, QProgressBar, QApplication,
     QSpinBox, QSizePolicy, QCheckBox, QListWidgetItem, QFrame, QGridLayout,
+    QSpinBox, QSizePolicy, QCheckBox, QListWidgetItem, QFrame, QGridLayout,
     QToolButton, QSplitter, QGroupBox, QLineEdit, QDoubleSpinBox, QListView, 
     QTableWidget, QHeaderView, QAbstractItemView, QDialog, QDialogButtonBox,
     QFormLayout, QMessageBox
@@ -341,7 +342,19 @@ class AFMLoaderWidget(QWidget):
 
         self.group_advanced_level = QGroupBox("Advanced Leveling")
         layout_advL = QVBoxLayout()
-        self.group_advanced_level.setStyleSheet("QGroupBox { margin-top: 4px; }")
+        self.group_advanced_level.setStyleSheet("""
+            QGroupBox {
+                background-color: rgba(240, 240, 250, 50);
+                border: 1px solid rgba(150, 150, 200, 200);
+                border-radius: 4px;
+                margin-top: 4px;
+            }
+            QGroupBox::title {
+                subcontrol-origin: margin;
+                left: 6px;
+                padding: 0 3px;
+            }
+        """)
         layout_advL.setContentsMargins(4, 4, 4, 4)
         layout_advL.setSpacing(4)
         
@@ -380,7 +393,19 @@ class AFMLoaderWidget(QWidget):
 
         self.group_advanced_smooth = QGroupBox("Advanced Smoothing and Denoising")
         layout_SD = QVBoxLayout()
-        self.group_advanced_smooth.setStyleSheet("QGroupBox { margin-top: 4px; }")
+        self.group_advanced_smooth.setStyleSheet("""
+            QGroupBox {
+                background-color: rgba(240, 255, 240, 50);
+                border: 1px solid rgba(150, 200, 150, 200);
+                border-radius: 4px;
+                margin-top: 4px;
+            }
+            QGroupBox::title {
+                subcontrol-origin: margin;
+                left: 6px;
+                padding: 0 3px;
+            }
+        """)
         layout_SD.setContentsMargins(4, 4, 4, 4)
         layout_SD.setSpacing(4)
         # Median + Kernel + Smooth dropdown
@@ -473,7 +498,19 @@ class AFMLoaderWidget(QWidget):
 
         self.group_advanced_flat = QGroupBox("Advanced Flattening")
         layout_advF = QVBoxLayout()
-        self.group_advanced_flat.setStyleSheet("QGroupBox { margin-top: 4px; }")
+        self.group_advanced_flat.setStyleSheet("""
+            QGroupBox {
+                background-color: rgba(255, 240, 240, 50);
+                border: 1px solid rgba(200, 150, 200, 200);
+                border-radius: 4px;
+                margin-top: 4px;
+            }
+            QGroupBox::title {
+                subcontrol-origin: margin;
+                left: 6px;
+                padding: 0 3px;
+            }
+        """)
         layout_advF.setContentsMargins(4, 4, 4, 4)
         layout_advF.setSpacing(4)
 
@@ -560,7 +597,19 @@ class AFMLoaderWidget(QWidget):
 
         self.group_advanced_actions = QGroupBox("Advanced Actions")
         layout_PB = QHBoxLayout()
-        self.group_advanced_actions.setStyleSheet("QGroupBox { margin-top: 4px; }")
+        self.group_advanced_actions.setStyleSheet("""
+            QGroupBox {
+                background-color: rgba(255, 255, 240, 50);
+                border: 1px solid rgba(200, 150, 150, 200);
+                border-radius: 4px;
+                margin-top: 4px;
+            }
+            QGroupBox::title {
+                subcontrol-origin: margin;
+                left: 6px;
+                padding: 0 3px;
+            }
+        """)
         layout_PB.setContentsMargins(4, 4, 4, 4)
         layout_PB.setSpacing(4)
 
@@ -590,7 +639,19 @@ class AFMLoaderWidget(QWidget):
 
         self.group_send_to = QGroupBox("Send To")
         layout_ST = QHBoxLayout()
-        self.group_send_to.setStyleSheet("QGroupBox { margin-top: 4px; }")
+        self.group_send_to.setStyleSheet("""
+            QGroupBox {
+                background-color: rgba(240, 255, 255, 50);
+                border: 1px solid rgba(200, 200, 150, 200);
+                border-radius: 4px;
+                margin-top: 4px;
+            }
+            QGroupBox::title {
+                subcontrol-origin: margin;
+                left: 6px;
+                padding: 0 3px;
+            }
+        """)
         layout_ST.setContentsMargins(4, 4, 4, 4)
         layout_ST.setSpacing(4)
 
@@ -607,6 +668,19 @@ class AFMLoaderWidget(QWidget):
         self.group_send_to.setLayout(layout_ST)       
 
         self.group_load_from = QGroupBox("Load from")
+        self.group_load_from.setStyleSheet("""
+            QGroupBox {
+                background-color: rgba(255, 240, 255, 50);
+                border: 1px solid rgba(200, 150, 200, 200);
+                border-radius: 4px;
+                margin-top: 4px;
+            }
+            QGroupBox::title {
+                subcontrol-origin: margin;
+                left: 6px;
+                padding: 0 3px;
+            }
+        """)
         layout_load = QHBoxLayout(self.group_load_from)
         self.btn_load_video = QPushButton("Video...")
         self.btn_video_calibration = QPushButton("Video calibration...")
@@ -646,6 +720,19 @@ class AFMLoaderWidget(QWidget):
 
         # Display box
         display_box = QGroupBox("Display")
+        display_box.setStyleSheet("""
+            QGroupBox {
+                background-color: rgba(240, 240, 255, 50);
+                border: 1px solid rgba(150, 150, 200, 200);
+                border-radius: 4px;
+                margin-top: 4px;
+            }
+            QGroupBox::title {
+                subcontrol-origin: margin;
+                left: 6px;
+                padding: 0 3px;
+            }
+        """)
         display_grid = QGridLayout(display_box)
 
         self.slider_lower = QSlider(Qt.Horizontal)
@@ -660,6 +747,7 @@ class AFMLoaderWidget(QWidget):
         self.combo_overlay_text_color = QComboBox()
         self.combo_overlay_text_color.addItems(["White", "Black", "Yellow", "Cyan", "Red"])
         self.checkbox_scale_bar = QCheckBox("Scale bar")
+        self.checkbox_display_speed = QCheckBox("Display speed")
         self.combo_scale_bar_color = QComboBox()
         self.combo_scale_bar_color.addItems(["White", "Black", "Yellow", "Cyan", "Red"])
         self.combo_color_palette = QComboBox()
@@ -675,6 +763,7 @@ class AFMLoaderWidget(QWidget):
         display_grid.addWidget(self.checkbox_overlay, 2, 0)
         display_grid.addWidget(self.checkbox_overlay_frame, 2, 1)
         display_grid.addWidget(self.checkbox_scale_bar, 3, 0)
+        display_grid.addWidget(self.checkbox_display_speed, 3, 1)
         display_grid.addWidget(QLabel("Text size"), 4, 0)
         display_grid.addWidget(self.combo_overlay_text_size, 4, 1)
         display_grid.addWidget(QLabel("Text color"), 4, 2)
@@ -2783,6 +2872,50 @@ class AFMLoaderWidget(QWidget):
     def _preview_target(self):
         return max(1, self.label_preview.width()), max(1, self.label_preview.height())
 
+    def _raw_frame(self, frame, idx, target_size=None):
+        """Return a normalized BGR frame without any overlays."""
+        arr = np.asarray(frame, dtype=float)
+        if arr.ndim != 2:
+            raise ValueError("Frame must be 2D grayscale")
+        
+        finite = np.isfinite(arr)
+        metadata = self.meta
+        display_min = metadata.get("z_display_min_nm")
+        display_max = metadata.get("z_display_max_nm")
+        try:
+            low = float(display_min)
+            high = float(display_max)
+            use_global_z_scale = np.isfinite(low) and np.isfinite(high) and high > low
+        except (TypeError, ValueError):
+            use_global_z_scale = False
+        if not use_global_z_scale and finite.any():
+            low, high = np.percentile(arr[finite], [0.5, 99.5])
+            if high <= low:
+                low, high = float(np.min(arr[finite])), float(np.max(arr[finite]))
+        elif not use_global_z_scale:
+            low, high = 0.0, 1.0
+        if high <= low:
+            high = low + 1.0
+        
+        image = np.nan_to_num(arr, nan=low, posinf=high, neginf=low)
+        image = np.clip((image - low) * 255.0 / (high - low), 0, 255).astype(np.uint8)
+        
+        native_h, native_w = image.shape
+        palette = COLOR_PALETTES.get(self.combo_color_palette.currentText())
+        bgr = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR) if palette is None else cv2.applyColorMap(image, palette)
+        
+        if target_size:
+            tw, th = target_size
+            scale = min(tw / native_w, th / native_h)
+            scale = max(scale, 0.05)
+            out_w = max(1, int(round(native_w * scale)))
+            out_h = max(1, int(round(native_h * scale)))
+            if (out_w, out_h) != (native_w, native_h):
+                interp = cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC
+                bgr = cv2.resize(bgr, (out_w, out_h), interpolation=interp)
+        
+        return bgr
+
     def _overlay_frame(self, frame, idx, target_size=None, layout_out=None):
         return annotate_frame(
             frame, idx, self.meta,
@@ -2796,6 +2929,7 @@ class AFMLoaderWidget(QWidget):
             target_size=target_size,
             layout_out=layout_out,
             speed_factor=self.speed_multiplier,
+            show_speed=self.checkbox_display_speed.isChecked(),
         )
 
     def update_preview(self):
@@ -3080,7 +3214,8 @@ class AFMLoaderWidget(QWidget):
 
         folder = os.path.dirname(path)
         meta_path = os.path.splitext(path)[0] + "_metadata.json"
-
+        
+        # Save metadata for both videos
         try:
             with open(meta_path, "w") as f:
                 json.dump(self.meta, f, indent=2, default=str)
@@ -3090,20 +3225,36 @@ class AFMLoaderWidget(QWidget):
 
         try:
             stack = np.asarray(self.current_stack)
+            
+            # Determine output size from overlays (to maintain consistency)
             H, W = self._overlay_frame(stack[0], 0, self.SAVE_TARGET).shape[:2]
             fourcc = cv2.VideoWriter_fourcc(*"XVID")
             fps = self._base_fps() * self.speed_multiplier
-            writer = cv2.VideoWriter(path, fourcc, float(fps), (W, H), True)
-            if not writer.isOpened():
-                raise OSError(f"Could not open video writer for {path}")
+            
+            # Save raw video (without overlays)
+            raw_path = os.path.splitext(path)[0] + "_raw.avi"
+            raw_writer = cv2.VideoWriter(raw_path, fourcc, float(fps), (W, H), True)
+            if not raw_writer.isOpened():
+                raise OSError(f"Could not open video writer for {raw_path}")
             for index, frame in enumerate(stack):
-                writer.write(self._overlay_frame(frame, index, self.SAVE_TARGET))
-            writer.release()
+                raw_writer.write(self._raw_frame(frame, index, self.SAVE_TARGET))
+            raw_writer.release()
+            
+            # Save video with all overlays (timestamp, frame number, display speed, scale bar)
+            overlay_path = os.path.splitext(path)[0] + "_with_overlays.avi"
+            overlay_writer = cv2.VideoWriter(overlay_path, fourcc, float(fps), (W, H), True)
+            if not overlay_writer.isOpened():
+                raise OSError(f"Could not open video writer for {overlay_path}")
+            for index, frame in enumerate(stack):
+                overlay_writer.write(self._overlay_frame(frame, index, self.SAVE_TARGET))
+            overlay_writer.release()
+            
+            self.status_label.setText(f"Saved 3 files: metadata to {meta_path}, raw video to {raw_path}, video with overlays to {overlay_path}")
+            
         except Exception as e:
             self.status_label.setText(f"Error saving video: {e}")
             return
-
-        self.status_label.setText(f"Saved metadata and video to {path}")
+        
         print(self.meta.get("frame_metadata"))
 
 

@@ -14,7 +14,8 @@ import io
 from PySide6.QtWidgets import (
     QWidget, QLabel, QPushButton, QVBoxLayout,
     QFileDialog, QHBoxLayout, QSlider, QProgressBar,
-    QGridLayout, QDialog, QSizePolicy, QSizePolicy, QCheckBox, QComboBox, QDoubleSpinBox
+    QGridLayout, QDialog, QSizePolicy, QSizePolicy, QCheckBox, 
+    QComboBox, QDoubleSpinBox, QSpinBox
 )
 from PySide6.QtGui import QPixmap, QImage
 from PySide6.QtCore import Qt, QEvent
@@ -22,7 +23,7 @@ from PySide6.QtCore import Qt, QEvent
 from scipy.ndimage import shift as nd_shift
 
 from core.ui_utils import WrappedLabel, frame_to_qimage_safe
-from core.video_annotations import annotate_frame
+from core.video_annotations import annotate_frame, COLOR_PALETTES
 from core.session_name import get_session_name, default_filename, save_dialog, open_dialog
 from gui.styles.app_theme import section_title
 from core.drift_tools import (
@@ -207,6 +208,7 @@ class DriftWindow(QWidget):
         self.combo_overlay_text_color.addItems(["White", "Black", "Yellow", "Cyan", "Red"])
         self.combo_overlay_text_color.setCurrentText("White")
         self.checkbox_scale_bar = QCheckBox("Scale bar (1/5 width)")
+        self.checkbox_display_speed = QCheckBox("Display speed")
         self.combo_scale_bar_color = QComboBox()
         self.combo_scale_bar_color.addItems(["White", "Black", "Yellow", "Cyan", "Red"])
         self.combo_scale_bar_color.setCurrentText("White")
@@ -342,7 +344,8 @@ class DriftWindow(QWidget):
         annotation_layout.addWidget(self.combo_overlay_text_size, 1, 1)
         annotation_layout.addWidget(QLabel("Text color"), 2, 0)
         annotation_layout.addWidget(self.combo_overlay_text_color, 2, 1)
-        annotation_layout.addWidget(self.checkbox_scale_bar, 3, 0, 1, 2)
+        annotation_layout.addWidget(self.checkbox_scale_bar, 3, 0)
+        annotation_layout.addWidget(self.checkbox_display_speed, 3, 1)
         annotation_layout.addWidget(QLabel("Scale bar color"), 4, 0)
         annotation_layout.addWidget(self.combo_scale_bar_color, 4, 1)
         annotation_layout.addWidget(QLabel("Video palette"), 5, 0)
@@ -679,6 +682,55 @@ class DriftWindow(QWidget):
                          Qt.KeepAspectRatio, Qt.SmoothTransformation)
         label.setPixmap(pix)
 
+    def _raw_frame(self, frame, index, target_size=None, valid_mask=None):
+        """Return a normalized BGR frame without any overlays."""
+        arr = np.asarray(frame, dtype=float)
+        if arr.ndim != 2:
+            raise ValueError("Frame must be 2D grayscale")
+        
+        finite = np.isfinite(arr)
+        metadata = self.meta or {}
+        display_min = metadata.get("z_display_min_nm")
+        display_max = metadata.get("z_display_max_nm")
+        try:
+            low = float(display_min)
+            high = float(display_max)
+            use_global_z_scale = np.isfinite(low) and np.isfinite(high) and high > low
+        except (TypeError, ValueError):
+            use_global_z_scale = False
+        if not use_global_z_scale and finite.any():
+            low, high = np.percentile(arr[finite], [0.5, 99.5])
+            if high <= low:
+                low, high = float(np.min(arr[finite])), float(np.max(arr[finite]))
+        elif not use_global_z_scale:
+            low, high = 0.0, 1.0
+        if high <= low:
+            high = low + 1.0
+        
+        image = np.nan_to_num(arr, nan=low, posinf=high, neginf=low)
+        image = np.clip((image - low) * 255.0 / (high - low), 0, 255).astype(np.uint8)
+        
+        if valid_mask is not None:
+            valid = np.asarray(valid_mask, dtype=bool)
+            if valid.shape == image.shape:
+                image[~valid] = 0
+        
+        native_h, native_w = image.shape
+        palette = COLOR_PALETTES.get(self.combo_color_palette.currentText())
+        bgr = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR) if palette is None else cv2.applyColorMap(image, palette)
+        
+        if target_size:
+            tw, th = target_size
+            scale = min(tw / native_w, th / native_h)
+            scale = max(scale, 0.05)
+            out_w = max(1, int(round(native_w * scale)))
+            out_h = max(1, int(round(native_h * scale)))
+            if (out_w, out_h) != (native_w, native_h):
+                interp = cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC
+                bgr = cv2.resize(bgr, (out_w, out_h), interpolation=interp)
+        
+        return bgr
+
     def _annotate_frame(self, frame, index, target_size=None, layout_out=None, valid_mask=None):
         # Overlays show the original frame number, also after trimming.
         index += self.frame_offset
@@ -694,6 +746,7 @@ class DriftWindow(QWidget):
             color_palette=self.combo_color_palette.currentText(),
             target_size=target_size,
             layout_out=layout_out,
+            show_speed=self.checkbox_display_speed.isChecked(),
         )
 
     def _save_alpha_frames(self, folder, frames, masks):
@@ -1412,44 +1465,70 @@ class DriftWindow(QWidget):
             or 20.0
         )
 
-        writer = cv2.VideoWriter(
-            str(video_path),
+        # --- Write raw video (without overlays) ---
+        raw_path = video_path.with_name(video_path.stem + "_raw.avi")
+        raw_writer = cv2.VideoWriter(
+            str(raw_path),
             cv2.VideoWriter_fourcc(*"XVID"),
             fps,
             (width, height),
             True  # Always write RGB frames
         )
 
-        if not writer.isOpened():
-            self.status_label.setText("Could not open video writer for XVID AVI")
+        if not raw_writer.isOpened():
+            self.status_label.setText("Could not open video writer for raw AVI")
             return
 
-        # --- Write frames ---
+        try:
+            for index, frame in enumerate(frames):
+                raw_frame = self._raw_frame(frame, index, (1024, 1024),
+                                            valid_mask=None if masks is None else masks[index])
+                raw_writer.write(raw_frame)
+        finally:
+            raw_writer.release()
+        
+        # --- Write video with all overlays ---
+        overlay_path = video_path.with_name(video_path.stem + "_with_overlays.avi")
+        overlay_writer = cv2.VideoWriter(
+            str(overlay_path),
+            cv2.VideoWriter_fourcc(*"XVID"),
+            fps,
+            (width, height),
+            True  # Always write RGB frames
+        )
+
+        if not overlay_writer.isOpened():
+            self.status_label.setText("Could not open video writer for overlay AVI")
+            return
+
+        # --- Write frames with overlays ---
         try:
             for index, frame in enumerate(frames):
                 rgb_frame = self._annotate_frame(frame, index, (1024, 1024),
                                                  valid_mask=None if masks is None else masks[index])
 
                 # annotate_frame already returns BGR, which is what OpenCV expects.
-                writer.write(rgb_frame)
+                overlay_writer.write(rgb_frame)
         finally:
-            writer.release()
+            overlay_writer.release()
 
         # --- Transparent padding: AVI has no alpha, so also write a BGRA PNG sequence ---
+        # For the overlay version, save alpha frames if masks exist
         alpha_folder = None
         if masks is not None and not masks.all():
-            alpha_folder = video_path.with_name(video_path.stem + "_alpha_png")
+            alpha_folder = overlay_path.with_name(overlay_path.stem + "_alpha_png")
             try:
                 self._save_alpha_frames(alpha_folder, frames, masks)
             except OSError as error:
-                self.status_label.setText(f"Video saved, but transparent PNG frames failed: {error}")
+                self.status_label.setText(f"Videos saved, but transparent PNG frames failed: {error}")
                 return
 
         # --- Save metadata safely ---
         export_metadata = {
             "source_metadata": self.meta or {},
             "export": {
-                "video_file": video_path.name,
+                "raw_video_file": raw_path.name,
+                "overlay_video_file": overlay_path.name,
                 "transparent_png_folder": alpha_folder.name if alpha_folder else None,
                 "codec": "XVID",
                 "fps": fps,
@@ -1467,6 +1546,7 @@ class DriftWindow(QWidget):
                     "text_color": self.combo_overlay_text_color.currentText(),
                     "scale_bar": self.checkbox_scale_bar.isChecked(),
                     "scale_bar_color": self.combo_scale_bar_color.currentText(),
+                    "display_speed": self.checkbox_display_speed.isChecked(),
                     "color_palette": self.combo_color_palette.currentText(),
                     "scale_bar_width_fraction": 0.2,
                 },
@@ -1477,11 +1557,11 @@ class DriftWindow(QWidget):
             with metadata_path.open("w", encoding="utf-8") as metadata_file:
                 json.dump(export_metadata, metadata_file, indent=2, default=self._json_default)
         except Exception as error:
-            self.status_label.setText(f"Video saved, but metadata failed: {error}")
+            self.status_label.setText(f"Videos saved, but metadata failed: {error}")
             return
 
         extra = f" + transparent PNG frames ({alpha_folder.name})" if alpha_folder else ""
-        self.status_label.setText(f"Aligned video and metadata saved: {video_path.name}{extra}")
+        self.status_label.setText(f"Saved 3 files: raw video {raw_path.name}, overlay video {overlay_path.name}, metadata {metadata_path.name}{extra}")
 
 
     @staticmethod
