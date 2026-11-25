@@ -856,6 +856,8 @@ class AFMLoaderWidget(QWidget):
         self.z_grayscale_max_input = QLineEdit()
         self.btn_set_grayscale_median = QPushButton("Set median")
         self.btn_set_grayscale_max = QPushButton("Set max")
+        self.btn_auto_scale_z = QPushButton("Auto scale")
+        self.btn_auto_scale_z.setToolTip("Set Z min to 0 and adjust Z max to maintain range")
 
         display_grid.addWidget(QLabel("Lower threshold"), 0, 0)
         display_grid.addWidget(self.slider_lower, 0, 1, 1, 3)
@@ -875,6 +877,7 @@ class AFMLoaderWidget(QWidget):
         self.label_grayscale_max = QLabel("Grayscale Z max (nm)")
         display_grid.addWidget(self.label_grayscale_max, 6, 0)
         display_grid.addWidget(self.z_grayscale_max_input, 6, 1)
+        display_grid.addWidget(self.btn_auto_scale_z, 6, 2)
         display_grid.addWidget(self.btn_set_grayscale_median, 7, 0)
         display_grid.addWidget(self.btn_set_grayscale_max, 7, 1)
 
@@ -959,6 +962,7 @@ class AFMLoaderWidget(QWidget):
         self.z_grayscale_max_input.editingFinished.connect(self._update_grayscale_z_max)
         self.btn_set_grayscale_median.clicked.connect(self._set_grayscale_to_median)
         self.btn_set_grayscale_max.clicked.connect(self._set_grayscale_to_max)
+        self.btn_auto_scale_z.clicked.connect(self._auto_scale_z_range)
 
         self.btn_prev.clicked.connect(self.prev_frame)
         self.btn_play.clicked.connect(self.start_play)
@@ -2579,6 +2583,28 @@ class AFMLoaderWidget(QWidget):
         self.z_grayscale_max_input.blockSignals(True)
         self.z_grayscale_max_input.setText(f"{float(value):.6g}" if value is not None else "")
         self.z_grayscale_max_input.blockSignals(False)
+
+    def _auto_scale_z_range(self):
+        """Set Z min to 0 and adjust Z max to maintain the range."""
+        z_min = self.meta.get("z_display_min_nm", 0.0)
+        z_max = self.meta.get("z_display_max_nm", 1.0)
+        
+        if z_min >= 0:
+            self.status_label.setText("Z min is already non-negative, no scaling needed.")
+            return
+        
+        # Calculate the adjustment needed
+        adjustment = -z_min
+        
+        # Apply adjustment
+        self.meta["z_display_min_nm"] = 0.0
+        self.meta["z_display_max_nm"] = z_max + adjustment
+        
+        # Update the display
+        self._set_grayscale_z_max_text()
+        self.update_preview()
+        self.update_metadata_panel()
+        self.status_label.setText(f"Auto-scaled: Z min set to 0, Z max adjusted to {self.meta['z_display_max_nm']:.6g}")
 
     def _update_grayscale_z_max(self):
         text = self.z_grayscale_max_input.text().strip()
