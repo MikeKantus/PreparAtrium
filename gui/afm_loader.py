@@ -200,6 +200,9 @@ def _load_and_cache_asd(path):
         metadata["real_fps"] = 1000.0 / metadata["frame_time"]
     metadata.setdefault("channel1", "TP")
 
+    # Flip ASD images vertically as they come reversed in Y axis (like JPK)
+    frames = np.flip(frames, axis=1)
+
     base = os.path.splitext(path)[0]
     with open(base + ".json", "w", encoding="utf-8") as f:
         json.dump(metadata, f, indent=2)
