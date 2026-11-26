@@ -3,57 +3,29 @@
 Each frame has its own mask (segmented per frame, then editable by hand). The editor returns
 the full (frames, H, W) mask stack, which MoviTrack uses for heatmaps and vector fields.
 """
-import csv
-import os
 
-import cv2
 import numpy as np
-from scipy import ndimage as ndi
-from scipy.optimize import curve_fit
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
 from matplotlib.colors import ListedColormap
 from matplotlib.figure import Figure
 from matplotlib.widgets import RectangleSelector
-from skimage.draw import disk as draw_disk
-from skimage.morphology import disk
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
-    QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QDialog, QDoubleSpinBox,
-    QFileDialog, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QMessageBox, QProgressDialog,
-    QPushButton, QScrollArea, QSlider, QSpinBox, QTableWidget, QTableWidgetItem,
-    QTabWidget, QVBoxLayout, QWidget,
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QDoubleSpinBox,
+    QLabel,
+    QPushButton,
+    QSlider,
+    QSpinBox,
 )
 
-from preparatrium.core.polymers.measurements import (
-    cross_section,
-    measure_diameter,
-    polyline_length,
-    sample_along,
-)
-from preparatrium.core.polymers.skeleton import (
-    cut_mask_along_centerline,
-    detect_polymers_from_skeleton,
-    draw_centerline_mask,
-    join_mask_endpoints,
-    clean_centerline,
-)
-from preparatrium.core.polymers.persistence import persistence_length, persistence_stats
-from preparatrium.core.processing.segmentation import (
-    BACKGROUNDS, DEFAULT_PARAMS, METHODS, apply_brightness_contrast, segment_frame,
-    temporal_majority, temporal_watershed,
-)
-from preparatrium.gui.movitrack.msd_panel import MsdPanel
-from preparatrium.core.session import default_filename, name_from_path
-from preparatrium.gui.widgets.file_dialogs import save_dialog
-from preparatrium.core.annotations import COLOR_PALETTES
-from preparatrium.core.movitrack.particle_vectors import SkeletonDetectionParams
+from preparatrium.core.processing.segmentation import BACKGROUNDS, DEFAULT_PARAMS, METHODS
 
 
 from preparatrium.core.movitrack.frames import display_range
-from preparatrium.core.polymers.measurements import measure_item
-from preparatrium.core.movitrack.export import write_profile_csvs
-from preparatrium.gui.movitrack.editor_constants import COLORS, MAX_UNDO, SCOPES
 from preparatrium.gui.movitrack.roi_picker import RoiPickerDialog
 from preparatrium.gui.movitrack.editor_frames import EditorFramesMixin
 from preparatrium.gui.movitrack.editor_segmentation import EditorSegmentationMixin

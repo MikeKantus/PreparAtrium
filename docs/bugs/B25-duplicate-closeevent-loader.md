@@ -4,7 +4,8 @@
 **Area:** loader
 **Labels:** bug, loader, low
 **Status:** Open, not fixed (found during reorganization, 2026-11-26)
-**Where:** `gui/afm_loader.py`, `AFMLoaderWidget.closeEvent`, lines 2559 and 3543
+**Where (original code, `main` at 12493ee):** `gui/afm_loader.py`, `AFMLoaderWidget.closeEvent`, lines 2559 and 3543
+**Now:** `preparatrium/gui/loader/loader_panel.py` `AFMLoaderWidget.closeEvent`
 
 ## What happens
 The first `closeEvent` stops a background `_thread`; the second (saving settings) replaces it, so the first never runs.

@@ -4,7 +4,8 @@
 **Area:** loader
 **Labels:** bug, loader, medium
 **Status:** Open, not fixed (found during reorganization, 2026-11-26)
-**Where:** `gui/afm_loader.py`, `_preprocess_folder_if_needed`, lines 1385–1457 (`random.choice` at 1404); `preview_folder_contents` 1242–1383 (first matching format wins)
+**Where (original code, `main` at 12493ee):** `gui/afm_loader.py`, `_preprocess_folder_if_needed`, lines 1385–1457 (`random.choice` at 1404); `preview_folder_contents` 1242–1383 (first matching format wins)
+**Now:** `preparatrium/gui/loader/file_browser.py` `FileBrowserMixin._preprocess_folder_if_needed`; `preparatrium/gui/loader/file_browser.py` `FileBrowserMixin.preview_folder_contents`
 
 ## What happens
 When a folder is entered by double-click, one supported file is chosen at random; if *it* is already converted, the whole folder is treated as converted. On single click, `preview_folder_contents` handles only the first format found (JPK > QI > ASD > STP), so the other formats in the same folder are never converted or listed. ASD files are now checked one by one (changed since the earlier review).

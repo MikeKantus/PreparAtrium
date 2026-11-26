@@ -4,7 +4,8 @@
 **Area:** kymograph
 **Labels:** bug, kymograph, medium
 **Status:** Open, not fixed (found during reorganization, 2026-11-26)
-**Where:** `gui/main_window.py`, `MainWindow.open_kymo_panel`, lines 411–436
+**Where (original code, `main` at 12493ee):** `gui/main_window.py`, `MainWindow.open_kymo_panel`, lines 411–436
+**Now:** `preparatrium/gui/panel_switching.py` `PanelSwitchingMixin.open_kymo_panel` (part of `MainWindow`)
 
 ## What happens
 `extend_meta_with_stack_info` and `KymoPanel(...)` are called *before* the `afm_stack is None` check, and `self.kymo_panel` is assigned immediately, so the branch that adds the panel to the layout (`if self.kymo_panel is None`) never runs.

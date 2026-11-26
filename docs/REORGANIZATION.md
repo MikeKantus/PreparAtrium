@@ -556,6 +556,17 @@ Most drift computation was already in core (now `core/drift/`). Moved from `gui/
 - Same automatic checks as in 3.10b: no problems.
 - Runs of more than two blank lines (left over from earlier moves) were collapsed to two in the GUI files. The AST was checked to be unchanged.
 
+### 3.10f Unused imports, bug locations
+- Unused top-level imports were removed from the GUI files (most were left in the main class files when their methods moved to mixins). This was done conservatively:
+  - only standard library, PySide6, numpy, scipy, cv2, scikit-image and `preparatrium` imports were touched;
+  - matplotlib, playnano, AFMReader, h5py, tifffile and PIL imports stay, because importing them can have side effects;
+  - names that other modules or tests import from a module stay (re-exports, for example `_particle_skeleton_figure`, `RoiPickerDialog`);
+  - doubly imported names (F811) stay, so which import wins never changes.
+  
+  flake8 reports no new undefined names.
+- Bug docs: every `docs/bugs/B*.md` keeps its original location, marked "original code, `main` at 12493ee", and has a new **Now:** line with the file and class / function after the reorganization.
+- B20 now lists *all* Spanish UI texts, including the whole polymer detection dialog. It also warns that "Percentil" is compared in `detect_polymers`, so translating that label alone would change results.
+
 ## Original questions (answered above)
 
 1. **Example data move:** OK to move the data folders into `examples/` with the names above (git

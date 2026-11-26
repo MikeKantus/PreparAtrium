@@ -4,7 +4,8 @@
 **Area:** kymograph
 **Labels:** bug, kymograph, high
 **Status:** Open, not fixed (found during reorganization, 2026-11-26)
-**Where:** `core/kymo_tools.py` `extract_kymograph` line 49 (`frame_rate` before `real_fps`); same pattern in `core/ui_utils.py` `extend_meta_with_stack_info` line 107–108 (`total_time_s`) and `gui/drift_panel.py` `save_fine_aligned_video` lines 1462–1466 (FPS fallback)
+**Where (original code, `main` at 12493ee):** `core/kymo_tools.py` `extract_kymograph` line 49 (`frame_rate` before `real_fps`); same pattern in `core/ui_utils.py` `extend_meta_with_stack_info` line 107–108 (`total_time_s`) and `gui/drift_panel.py` `save_fine_aligned_video` lines 1462–1466 (FPS fallback)
+**Now:** `preparatrium/core/kymograph/extract.py` `extract_kymograph`; `preparatrium/core/kymograph/model.py` `KymoModel.real_fps`; `preparatrium/core/io/metadata.py` `extend_meta_with_stack_info`; `preparatrium/core/kymograph/model.py` `KymoModel.total_time_s`; `preparatrium/gui/drift/drift_export.py` `DriftExportMixin.save_fine_aligned_video`
 
 ## What happens
 For JPK data `meta['frame_rate']` is the **line rate** (shown as "Line/s"; `real_fps = frame_rate / y_pixels`). `extract_kymograph` takes `frame_rate` first, so the time between kymograph rows is 1/line_rate instead of 1/fps.

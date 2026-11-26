@@ -1,14 +1,11 @@
 # gui/kymo_manager.py
 # Manager for coordinating kymograph analysis, including file handling, in-memory kymos, and user interactions.
-import os
-import csv
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.widgets import Button, Slider, TextBox, RectangleSelector, RadioButtons
 
 from preparatrium.core.kymograph.controller import KymoController
 from preparatrium.gui.kymograph.kymo_analyzer import KymoAnalyzer
-from datetime import datetime
 from preparatrium.gui.kymograph.kymo_manager_controls import KymoControlsMixin
 from preparatrium.gui.kymograph.kymo_manager_lists import KymoSlopeListsMixin
 

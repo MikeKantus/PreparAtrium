@@ -4,7 +4,8 @@
 **Area:** export
 **Labels:** bug, export, medium
 **Status:** Open, not fixed (found during reorganization, 2026-11-26)
-**Where:** `gui/afm_loader.py` `save_metadata_and_video` (3178–3259) and `load_video` sidecar lookup (~1048); `gui/drift_panel.py` `save_fine_aligned_video` (1400–1565)
+**Where (original code, `main` at 12493ee):** `gui/afm_loader.py` `save_metadata_and_video` (3178–3259) and `load_video` sidecar lookup (~1048); `gui/drift_panel.py` `save_fine_aligned_video` (1400–1565)
+**Now:** `preparatrium/gui/loader/save_panel.py` `SavePanelMixin.save_metadata_and_video`; `preparatrium/gui/loader/video_panel.py` `VideoPanelMixin.load_video`; `preparatrium/gui/drift/drift_export.py` `DriftExportMixin.save_fine_aligned_video`
 
 ## What happens
 Saving as `clip.avi` writes `clip_raw.avi`, `clip_with_overlays.avi` and `clip_metadata.json` (drift panel: `clip.json`). `clip.avi` itself is not written. Loading `clip_raw.avi` looks for `clip_raw_metadata.json` / `clip_raw.json`, finds nothing and falls back to uncalibrated video.

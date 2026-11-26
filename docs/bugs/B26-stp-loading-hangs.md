@@ -4,7 +4,8 @@
 **Area:** loader
 **Labels:** bug, loader, medium
 **Status:** Open, not fixed (found during reorganization, 2026-11-26)
-**Where:** `gui/afm_loader.py` `preview_folder_contents`, STP branch (lines 1316–1356, `load_spm(full, channel="Height")`); the loop is inside `AFMReader.spm.load_spm` (AFMReader 0.0.8)
+**Where (original code, `main` at 12493ee):** `gui/afm_loader.py` `preview_folder_contents`, STP branch (lines 1316–1356, `load_spm(full, channel="Height")`); the loop is inside `AFMReader.spm.load_spm` (AFMReader 0.0.8)
+**Now:** `preparatrium/gui/loader/file_browser.py` `FileBrowserMixin.preview_folder_contents`
 
 ## What happens
 `load_spm` is called on `.stp` files (WSxM format) although AFMReader's `load_spm` reads Bruker `.spm`. On the example file it never returns (repeated file reads at 100 % CPU), so the GUI freezes.

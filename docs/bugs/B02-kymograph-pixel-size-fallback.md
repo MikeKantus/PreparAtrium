@@ -4,7 +4,8 @@
 **Area:** kymograph
 **Labels:** bug, kymograph, high
 **Status:** Open, not fixed (found during reorganization, 2026-11-26)
-**Where:** `gui/afm_loader.py` `update_metadata_panel` (lines 2176–2182, computes the value only for display); `gui/kymo_model.py` `KymoModel.pixel_size_nm` (lines 146–156, fallback `1.0`); `core/kymo_tools.py` `extract_kymograph` (lines 39–46, fallback `1.0`)
+**Where (original code, `main` at 12493ee):** `gui/afm_loader.py` `update_metadata_panel` (lines 2176–2182, computes the value only for display); `gui/kymo_model.py` `KymoModel.pixel_size_nm` (lines 146–156, fallback `1.0`); `core/kymo_tools.py` `extract_kymograph` (lines 39–46, fallback `1.0`)
+**Now:** `preparatrium/gui/loader/metadata_panel.py` `MetadataPanelMixin.update_metadata_panel`; `preparatrium/core/kymograph/model.py` `KymoModel.pixel_size_nm`; `preparatrium/core/kymograph/extract.py` `extract_kymograph`
 
 ## What happens
 JPK sidecar JSON files contain `x_range_nm` and `x_pixels` but no `pixel_size_nm`. The loader shows the pixel size in the metadata panel (`x_range / x_pixels`) but never writes it to `meta`. The kymograph model then falls back to 1.0 nm/pixel and only prints a warning.

@@ -4,7 +4,8 @@
 **Area:** loader
 **Labels:** bug, loader, medium
 **Status:** Open, not fixed (found during reorganization, 2026-11-26)
-**Where:** `gui/afm_loader.py`, `_apply_template`, lines 3362–3378
+**Where (original code, `main` at 12493ee):** `gui/afm_loader.py`, `_apply_template`, lines 3362–3378
+**Now:** `preparatrium/gui/loader/templates_panel.py` `TemplatesPanelMixin._apply_template`
 
 ## What happens
 The `despike` and `smooth` branches read the current widget values (`spin_despike_*`, `combo_smooth`, `spin_smooth_*`) instead of the `params` stored in the template.

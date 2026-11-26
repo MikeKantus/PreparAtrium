@@ -4,7 +4,8 @@
 **Area:** drift
 **Labels:** bug, drift, low
 **Status:** Open, not fixed (found during reorganization, 2026-11-26)
-**Where:** `gui/drift_panel.py`, `DriftWindow.finish_optical_flow`, lines 1107–1179 (normalization at 1136–1148)
+**Where (original code, `main` at 12493ee):** `gui/drift_panel.py`, `DriftWindow.finish_optical_flow`, lines 1107–1179 (normalization at 1136–1148)
+**Now:** `preparatrium/gui/drift/drift_optical_flow.py` `OpticalFlowMixin.finish_optical_flow`
 
 ## What happens
 After the optical-flow drift worker finishes, `finish_optical_flow` converts the aligned frames to `uint8` by min/max scaling over the whole stack. The physical height values (nm) are replaced by display intensities 0–255.

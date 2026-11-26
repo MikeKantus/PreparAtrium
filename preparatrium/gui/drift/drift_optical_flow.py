@@ -3,8 +3,7 @@
 Part of DriftWindow: methods split from gui/drift_panel.py during the reorganization (code unchanged).
 """
 import numpy as np
-import cv2
-from PySide6.QtGui import QPixmap, QImage
+from PySide6.QtGui import QPixmap
 from PySide6.QtCore import Qt
 from preparatrium.gui.widgets.qimage import frame_to_qimage_safe
 from preparatrium.core.drift.optical_flow import crop_to_mask_union, rescale_to_uint8

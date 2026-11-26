@@ -4,7 +4,8 @@
 **Area:** setup
 **Labels:** bug, setup, low
 **Status:** Fixed in reorganization step 3.1 (commit "Clean up: archive unused code, tidy requirements, no pip install on launch")
-**Where:** `Requirements.txt` (`opencv-python`, `opencv-contrib-python`); playNano depends on `opencv-python-headless`
+**Where (original code, `main` at 12493ee):** `Requirements.txt` (`opencv-python`, `opencv-contrib-python`); playNano depends on `opencv-python-headless`
+**Now:** fixed in step 3.1: `requirements.txt` has only `opencv-python-headless`
 
 ## What happens
 All three wheels write the same `cv2` package; which one is active depends on install order.

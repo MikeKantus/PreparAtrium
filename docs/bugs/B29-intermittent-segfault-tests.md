@@ -5,6 +5,7 @@
 **Labels:** bug, setup, low
 **Status:** Open, not fixed (found during reorganization, 2026-11-26)
 **Where:** whole test session (`pytest tests`); most likely Qt widgets/threads destroyed in the wrong order when the interpreter exits
+**Now:** test harness; mitigation in `tests/conftest.py` `_release_gui_objects`
 
 ## What happens
 Every so often, a full test run prints `Fatal Python error: Segmentation fault`, sometimes after all the tests

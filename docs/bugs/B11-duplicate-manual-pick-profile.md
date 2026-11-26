@@ -4,7 +4,8 @@
 **Area:** kymograph
 **Labels:** bug, kymograph, low
 **Status:** Open, not fixed (found during reorganization, 2026-11-26)
-**Where:** `gui/kymo_controller.py`, `KymoController.manual_pick_profile`, lines 364 and 402
+**Where (original code, `main` at 12493ee):** `gui/kymo_controller.py`, `KymoController.manual_pick_profile`, lines 364 and 402
+**Now:** `preparatrium/core/kymograph/controller.py` `KymoController.manual_pick_profile`
 
 ## What happens
 The second definition silently replaces the first; the first is dead code.

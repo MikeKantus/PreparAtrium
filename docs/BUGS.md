@@ -33,7 +33,7 @@ Tests that demonstrate a bug are marked `xfail` in `tests/` with the bug ID in t
 | B13 | Old tests reference functions and file names that no longer exist | Low | setup | Open | [B13-stale-tests.md](bugs/B13-stale-tests.md) |
 | B14 | Requirements install three OpenCV packages into the same cv2 folder | Low | setup | Fixed (step 3.1) | [B14-three-opencv-packages.md](bugs/B14-three-opencv-packages.md) |
 | B15 | pip install runs on every launch | Low | setup | Fixed (step 3.1) | [B15-pip-install-on-launch.md](bugs/B15-pip-install-on-launch.md) |
-| B20 | Translate UI text: some status messages are in Spanish | Low | loader | Open | [B20-translate-ui-text.md](bugs/B20-translate-ui-text.md) |
+| B20 | Translate UI text: status messages and the polymer detection dialog are in Spanish | Low | loader, kymograph | Open | [B20-translate-ui-text.md](bugs/B20-translate-ui-text.md) |
 | B22 | Loader saves its whole metadata dict to movitrack_settings.json in the current working directory | Low | loader | Open | [B22-settings-file-in-cwd.md](bugs/B22-settings-file-in-cwd.md) |
 | B23 | Files with the .tiff extension are not listed or read by the loader | Low | loader | Open | [B23-tiff-extension-ignored.md](bugs/B23-tiff-extension-ignored.md) |
 | B25 | AFMLoaderWidget defines closeEvent twice; the thread-stopping version is never used | Low | loader | Open | [B25-duplicate-closeevent-loader.md](bugs/B25-duplicate-closeevent-loader.md) |

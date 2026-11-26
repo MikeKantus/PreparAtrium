@@ -1,47 +1,27 @@
 # gui/drift_panel.py
 # Panel for visualizing and correcting drift in image stacks.
-import json
-import os
-import sys
-import time
-from pathlib import Path
 from PIL import Image
-import numpy as np
-import cv2
 import matplotlib.pyplot as plt
-import io
 
 from PySide6.QtWidgets import (
-    QWidget, QLabel, QPushButton, QVBoxLayout,
-    QFileDialog, QHBoxLayout, QSlider, QProgressBar,
-    QGridLayout, QDialog, QSizePolicy, QSizePolicy, QCheckBox, 
-    QComboBox, QDoubleSpinBox, QSpinBox
+    QWidget,
+    QLabel,
+    QPushButton,
+    QVBoxLayout,
+    QSlider,
+    QProgressBar,
+    QGridLayout,
+    QSizePolicy,
+    QSizePolicy,
+    QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
+    QSpinBox,
 )
-from PySide6.QtGui import QPixmap, QImage
 from PySide6.QtCore import Qt, QEvent
 
-from scipy.ndimage import shift as nd_shift
 
 from preparatrium.gui.widgets.wrapped_label import WrappedLabel
-from preparatrium.gui.widgets.qimage import frame_to_qimage_safe
-from preparatrium.core.annotations import annotate_frame, COLOR_PALETTES
-from preparatrium.core.session import get_session_name, default_filename
-from preparatrium.gui.widgets.file_dialogs import save_dialog, open_dialog
-from preparatrium.gui.styles.app_theme import section_title
-from preparatrium.core.drift.masks import sample_mask_otsu, clean_mask
-from preparatrium.core.drift.canvas import (
-    propagate_mask,
-    align_with_auto_canvas,
-    crop_to_union_area,
-)
-from preparatrium.core.drift.ecc import ecc_align_first_global
-from preparatrium.core.drift.pipeline import DriftPipeline, initial_ecc_global
-from preparatrium.core.drift.optical_flow import crop_to_mask_union, rescale_to_uint8
-from preparatrium.core.export.render import display_uint8
-from preparatrium.core.export.video import open_xvid_writer, write_export_metadata, write_alpha_png, json_default
-from preparatrium.core.io.video import read_avi_frames
-from preparatrium.gui.widgets.qimage import numpy_to_qimage_copy
-from preparatrium.gui.drift.plot_window import PlotWindow
 from preparatrium.gui.drift.drift_loading import DriftLoadingMixin
 from preparatrium.gui.drift.drift_preview import DriftPreviewMixin
 from preparatrium.gui.drift.drift_trim import DriftTrimMixin

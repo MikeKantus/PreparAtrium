@@ -4,7 +4,8 @@
 **Area:** setup
 **Labels:** bug, setup, high
 **Status:** Open; mitigated by pinning AFMReader==0.0.7 in the requirements (found during reorganization, 2026-11-26)
-**Where:** `Requirements.txt` (`AFMReader` without version); `gui/afm_loader.py` `_load_and_cache_asd` (lines 171–174) and `_read_file_to_frames` (lines 1983–1987) use `result[0]`, `result[2]`
+**Where (original code, `main` at 12493ee):** `Requirements.txt` (`AFMReader` without version); `gui/afm_loader.py` `_load_and_cache_asd` (lines 171–174) and `_read_file_to_frames` (lines 1983–1987) use `result[0]`, `result[2]`
+**Now:** `requirements.txt` (`AFMReader==0.0.7`, pinned in step 3.1); `preparatrium/core/io/asd.py` `load_and_cache_asd` (was `_load_and_cache_asd`); `preparatrium/gui/loader/metadata_panel.py` `MetadataPanelMixin._read_file_to_frames`
 
 ## What happens
 AFMReader 0.0.8 changed `load_asd` to return an `AFMScan` object instead of the tuple `(frames, pixel_size, header)`. A fresh `pip install` gets 0.0.8, so every raw `.asd` conversion fails. Folders work only if their TIFF cache was created earlier with AFMReader 0.0.7.

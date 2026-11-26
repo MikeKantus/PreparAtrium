@@ -4,15 +4,10 @@ from PySide6.QtWidgets import (
     QWidget, QMainWindow, QVBoxLayout, QHBoxLayout, QFrame,
     QSplitter, QLabel, QPushButton, QSizePolicy, 
 )
-from PySide6.QtCore import Qt, QPropertyAnimation, QEasingCurve
+from PySide6.QtCore import Qt
 
 from preparatrium.gui.loader.loader_panel import AFMLoaderWidget
-from preparatrium.gui.drift.drift_panel import DriftWindow
-from preparatrium.core.kymograph.model import KymoModel
-from preparatrium.gui.kymograph.kymo_canvas import KymoCanvas
-from preparatrium.gui.kymograph.kymo_panel import KymoPanel# asegúrate de tener este archivo
 from PySide6.QtGui import QPainter
-from preparatrium.gui.widgets.vertical_button import VerticalButton
 from preparatrium.gui.panel_switching import PanelSwitchingMixin
 
 class MainWindow(PanelSwitchingMixin, QMainWindow):

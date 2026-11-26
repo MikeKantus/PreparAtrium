@@ -2,95 +2,18 @@
 # (This file is the corrected version: histogram in a separate panel and without "Open Drift Panel")
 
 import os
-import io
 import copy
 import json
-import time
-import re
-import numpy as np
-import cv2
 import matplotlib.pyplot as plt
 import h5py
 import tifffile
-from PySide6.QtWidgets import (
-    QTableWidgetItem, QWidget, QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QListWidget,
-    QFileDialog, QComboBox, QSlider, QProgressBar, QApplication,
-    QSpinBox, QSizePolicy, QCheckBox, QListWidgetItem, QFrame, QGridLayout,
-    QSpinBox, QSizePolicy, QCheckBox, QListWidgetItem, QFrame, QGridLayout,
-    QToolButton, QSplitter, QGroupBox, QLineEdit, QDoubleSpinBox, QListView, 
-    QTableWidget, QHeaderView, QAbstractItemView, QDialog, QDialogButtonBox,
-    QFormLayout, QMessageBox
-)
-import warnings
-from scipy.interpolate import Rbf, RBFInterpolator
-from scipy.ndimage import (
-            gaussian_filter,
-            median_filter,
-            binary_opening,
-            binary_closing,
-            binary_dilation,
-            binary_erosion
-        )
-from scipy.interpolate import UnivariateSpline
-from PySide6.QtGui import QPixmap, QImage, QIcon, QFont
+from PySide6.QtWidgets import QWidget, QLabel, QVBoxLayout, QHBoxLayout, QGridLayout, QGridLayout
+from scipy.ndimage import gaussian_filter, median_filter
+from PySide6.QtGui import QFont
 from AFMReader.asd import load_asd
-from preparatrium.gui.movitrack.movitrack_window import MoviTrackWindow
 from AFMReader.spm import load_spm
-from PySide6.QtCore import Qt, QTimer, QSize, QEvent
-from preparatrium.gui.widgets.wrapped_label import WrappedLabel
-from preparatrium.gui.widgets.qimage import frame_to_qimage_safe
-from preparatrium.paths import TEMPLATES_DIR
-from preparatrium.core.io.metadata import META_ALIASES, resolve_meta_value
-from preparatrium.core.io.jpk import read_metadata_jpk
-from preparatrium.core.io.tiff import load_tiff_with_metadata, natural_path_key
-from preparatrium.core.io.asd import find_asd_cache
-from preparatrium.core.io.jpk_qi import convert_qi_folder
-from preparatrium.core.io.asd import convert_asd_folder
-from preparatrium.core.io.spm_stp import convert_stp_folder
-from preparatrium.core.io.stack_loading import (
-    read_file_to_frames, prepare_file_frames, combine_frames, derive_real_fps, normalize_z,
-    z_range_metadata,
-)
-from preparatrium.core.io.folder_cache import preprocess_folder_if_needed
-from preparatrium.core.io.video import (
-    find_video_sidecar, read_video_sidecar, read_video_frames, parse_video_calibration, build_video_meta,
-)
-from preparatrium.gui.widgets.qimage import numpy_to_qimage
-from preparatrium.core.processing.basic_filters import apply_basic_filters
-from preparatrium.core.processing.advanced_pipeline import LINE_OPTIONS, apply_advanced_pipeline
-from preparatrium.core.processing.histogram import histogram_clip_stack
-from preparatrium.core.processing.remove_lines import remove_lines_in_frames
-from preparatrium.core.processing.templates import TEMPLATE_OPERATIONS, apply_template, read_template, write_template
-from preparatrium.core.processing.grayscale import grayscale_metadata
-from preparatrium.core.export.video import write_avi, write_metadata_json
-from preparatrium.core.export.frames import frame_metadata, write_frame_image, write_frame_metadata
-from preparatrium.gui.styles.app_theme import section_title
-from preparatrium.core.io.jpk_folder import preload_hsafm_folder
-from preparatrium.core.processing.smoothing import smooth_filter, smooth_filter
-from preparatrium.core.processing.despike import despike_outliers
-from preparatrium.core.processing.line_level import line_level
-from preparatrium.core.processing.median import median_filter
-from preparatrium.core.processing.plane_level import plane_fit_subtract
-from preparatrium.core.annotations import annotate_frame, get_display_range, COLOR_PALETTES
-from preparatrium.core.processing.remove_lines import remove_lines
-from preparatrium.core.processing.advanced_flatten import masked_flatten, ROW_METHODS
-from preparatrium.core.processing.fft_clean import masked_fft_clean
-from preparatrium.core.processing.segmentation import (
-    METHODS as SEG_METHODS, BACKGROUNDS as SEG_BACKGROUNDS,
-    DEFAULT_PARAMS as SEG_DEFAULTS, segment_frame,
-)
-from preparatrium.core.session import (
-    get_session_name,
-    set_session_name,
-    default_filename,
-    name_from_path,
-)
-from preparatrium.gui.widgets.file_dialogs import (
-    save_dialog,
-    open_dialog,
-    open_files_dialog,
-    folder_dialog,
-)
+from PySide6.QtCore import Qt, QTimer, QEvent
+from preparatrium.core.io.metadata import META_ALIASES
 
 from playnano.processing.filters import (
     remove_plane,

@@ -4,7 +4,8 @@
 **Area:** movitrack
 **Labels:** bug, movitrack, low
 **Status:** Open, not fixed (found during reorganization, 2026-11-26)
-**Where:** `preparatrium/gui/movitrack/editor_drawing.py`, `MaskEditorDialog._finish_path` (mixin `EditorDrawingMixin`) (end of the method, `curve_fit(exp_decay, s, C, p0=[50])`; before the reorganization `gui/movitrack_mask_editor.py` line 846)
+**Where (original code, `main` at 12493ee):** `preparatrium/gui/movitrack/editor_drawing.py`, `MaskEditorDialog._finish_path` (mixin `EditorDrawingMixin`) (end of the method, `curve_fit(exp_decay, s, C, p0=[50])`; before the reorganization `gui/movitrack_mask_editor.py` line 846)
+**Now:** `preparatrium/gui/movitrack/editor_drawing.py` `EditorDrawingMixin._finish_path`
 
 ## What happens
 After a drawn path (manual polymer or cross section) is finished, `_finish_path` continues with a block that

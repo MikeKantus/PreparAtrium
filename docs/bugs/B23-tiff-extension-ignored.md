@@ -4,7 +4,8 @@
 **Area:** loader
 **Labels:** bug, loader, low
 **Status:** Open, not fixed (found during reorganization, 2026-11-26)
-**Where:** `gui/afm_loader.py`: list filters `endswith((".tif", ".avi"))` in `preview_folder_contents` (1361), `enter_folder` (1484), `_populate_from_folder` (1574); `_read_file_to_frames` (`ext in (".tif", ".jpk")`, 2075)
+**Where (original code, `main` at 12493ee):** `gui/afm_loader.py`: list filters `endswith((".tif", ".avi"))` in `preview_folder_contents` (1361), `enter_folder` (1484), `_populate_from_folder` (1574); `_read_file_to_frames` (`ext in (".tif", ".jpk")`, 2075)
+**Now:** `preparatrium/gui/loader/file_browser.py` `FileBrowserMixin.preview_folder_contents`; `preparatrium/gui/loader/file_browser.py` `FileBrowserMixin.enter_folder`; `preparatrium/gui/loader/file_selection.py` `FileSelectionMixin._populate_from_folder`; `preparatrium/gui/loader/metadata_panel.py` `MetadataPanelMixin._read_file_to_frames`
 
 ## What happens
 `.tiff` does not end with `.tif`, so such files are never shown, and reading one raises "Unsupported file format".

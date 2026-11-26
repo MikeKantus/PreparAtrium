@@ -4,10 +4,9 @@ Part of DriftWindow: methods split from gui/drift_panel.py during the reorganiza
 """
 import numpy as np
 import cv2
-from PySide6.QtWidgets import QLabel, QSlider, QSizePolicy, QSizePolicy
+from PySide6.QtWidgets import QLabel, QSlider
 from PySide6.QtGui import QPixmap, QImage
 from PySide6.QtCore import Qt
-from preparatrium.gui.widgets.qimage import frame_to_qimage_safe
 from preparatrium.core.annotations import annotate_frame, COLOR_PALETTES
 from preparatrium.core.export.render import display_uint8
 

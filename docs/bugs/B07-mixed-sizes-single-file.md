@@ -4,7 +4,8 @@
 **Area:** loader
 **Labels:** bug, loader, low
 **Status:** Open, not fixed (found during reorganization, 2026-11-26)
-**Where:** `gui/afm_loader.py`: `_on_toggle_mixed_sizes` (2462–2476), `on_list_selection_changed` (2328–2335)
+**Where (original code, `main` at 12493ee):** `gui/afm_loader.py`: `_on_toggle_mixed_sizes` (2462–2476), `on_list_selection_changed` (2328–2335)
+**Now:** `preparatrium/gui/loader/file_selection.py` `FileSelectionMixin._on_toggle_mixed_sizes`; `preparatrium/gui/loader/file_selection.py` `FileSelectionMixin.on_list_selection_changed`
 
 ## What happens
 Enabling *Allow mixed sizes* switches the file list to single selection and refuses to combine files.

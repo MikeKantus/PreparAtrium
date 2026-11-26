@@ -4,7 +4,8 @@
 **Area:** loader
 **Labels:** bug, loader, low
 **Status:** Open, not fixed (found during reorganization, 2026-11-26)
-**Where:** `gui/afm_loader.py`, `on_list_selection_changed`, lines 2381–2393
+**Where (original code, `main` at 12493ee):** `gui/afm_loader.py`, `on_list_selection_changed`, lines 2381–2393
+**Now:** `preparatrium/gui/loader/file_selection.py` `FileSelectionMixin.on_list_selection_changed`
 
 ## What happens
 When `real_fps` is missing and `frame_rate`/`y_pixels` are not usable, the code reads `frame_time`, which is never defined. The `NameError` is swallowed by `except Exception: pass`.

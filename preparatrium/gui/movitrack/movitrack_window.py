@@ -3,12 +3,7 @@
 
 Works on an already drift-corrected stack, so no alignment is done here.
 """
-import json
-import warnings
-import os
-from dataclasses import asdict
 
-import cv2
 import numpy as np
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
@@ -16,30 +11,29 @@ from matplotlib.colors import hsv_to_rgb
 from matplotlib.figure import Figure
 
 from PySide6.QtCore import Qt, QTimer, QEvent
-from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QPushButton,
-    QSizePolicy, QSlider, QSpinBox, QSplitter, QVBoxLayout, QWidget, QProgressDialog,
+    QCheckBox,
+    QComboBox,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QSizePolicy,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
 )
 
-from preparatrium.gui.styles.app_theme import section_title
-from preparatrium.core.session import get_session_name, default_filename
-from preparatrium.gui.widgets.file_dialogs import save_dialog, open_dialog
-from preparatrium.core.annotations import COLOR_PALETTES
-from preparatrium.core.movitrack.particle_vectors import SkeletonDetectionParams, particle_vector_map_with_tracks
 
 
 from preparatrium.core.movitrack.frames import to_uint8, meta_z_range, skeleton_params_from_meta, pixel_size_nm
-from preparatrium.core.movitrack.masks import sample_mask_otsu, clean_mask
-from preparatrium.core.movitrack.vector_field import (
-    motion_vector_grid, farneback, mean_step_vectors, vector_table, mask_labels_at,
+from preparatrium.gui.movitrack.constants import (
+    GRID_PRESETS,
+    FLOW_FIRST_LAST,
+    FLOW_CONSECUTIVE,
+    ANGLE_PALETTES,
 )
-from preparatrium.core.movitrack.heatmap import residence_map, panorama
-from preparatrium.core.movitrack.export import (
-    write_heatmap_csv, write_vector_csv, save_masked_video, load_masked_video,
-)
-from preparatrium.gui.movitrack.constants import VECTOR_STEP, GRID_PRESETS, FLOW_FIRST_LAST, FLOW_CONSECUTIVE, ANGLE_PALETTES
-from preparatrium.gui.movitrack.figures import _new_figure, _particle_skeleton_figure
+from preparatrium.gui.movitrack.figures import _particle_skeleton_figure
 from preparatrium.gui.movitrack.masks_panel import MoviTrackMasksMixin
 from preparatrium.gui.movitrack.video_area import MoviTrackVideoMixin
 from preparatrium.gui.movitrack.heatmap_panel import MoviTrackHeatmapMixin

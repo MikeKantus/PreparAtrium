@@ -2,8 +2,15 @@
 from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtGui import QColor, QFont, QPalette
 from PySide6.QtWidgets import (
-    QApplication, QBoxLayout, QComboBox, QGridLayout, QLabel, QLayout, QPushButton,
-    QSizePolicy, QToolButton, QWidget,
+    QApplication,
+    QBoxLayout,
+    QComboBox,
+    QGridLayout,
+    QLabel,
+    QPushButton,
+    QSizePolicy,
+    QToolButton,
+    QWidget,
 )
 
 GOLD = "#bfa76f"

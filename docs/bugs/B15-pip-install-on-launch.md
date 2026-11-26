@@ -4,7 +4,8 @@
 **Area:** setup
 **Labels:** bug, setup, low
 **Status:** Fixed in reorganization step 3.1 (commit "Clean up: archive unused code, tidy requirements, no pip install on launch")
-**Where:** `run_preparatrium.py`, `run_analyticum.py` (`ensure_dependencies`)
+**Where (original code, `main` at 12493ee):** `run_preparatrium.py`, `run_analyticum.py` (`ensure_dependencies`)
+**Now:** fixed in step 3.1: no `ensure_dependencies` any more
 
 ## What happens
 Each start runs `pip install -r Requirements.txt` (and clears the terminal).

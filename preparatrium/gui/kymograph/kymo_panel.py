@@ -6,7 +6,6 @@ from preparatrium.gui.widgets.file_dialogs import folder_dialog
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
-    QFileDialog,
     QFormLayout,
     QGroupBox,
     QHBoxLayout,

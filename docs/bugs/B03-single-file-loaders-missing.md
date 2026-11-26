@@ -4,7 +4,8 @@
 **Area:** loader
 **Labels:** bug, loader, medium
 **Status:** Open, not fixed (found during reorganization, 2026-11-26)
-**Where:** `gui/afm_loader.py`, `AFMLoaderWidget._read_file_to_frames`, lines 1991–1998
+**Where (original code, `main` at 12493ee):** `gui/afm_loader.py`, `AFMLoaderWidget._read_file_to_frames`, lines 1991–1998
+**Now:** `preparatrium/gui/loader/metadata_panel.py` `MetadataPanelMixin._read_file_to_frames`
 
 ## What happens
 `_read_file_to_frames` calls `self._load_stp_spm`, `self._load_hdf5` and `self._load_avi`, which do not exist anywhere in the code.

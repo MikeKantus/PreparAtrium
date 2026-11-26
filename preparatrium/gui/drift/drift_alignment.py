@@ -7,7 +7,7 @@ from PySide6.QtGui import QPixmap
 from PySide6.QtCore import Qt
 from preparatrium.gui.widgets.qimage import frame_to_qimage_safe
 from preparatrium.core.drift.canvas import crop_to_union_area
-from preparatrium.core.drift.pipeline import DriftPipeline, initial_ecc_global
+from preparatrium.core.drift.pipeline import initial_ecc_global
 from preparatrium.gui.widgets.qimage import numpy_to_qimage_copy
 from preparatrium.gui.drift.plot_window import PlotWindow
 

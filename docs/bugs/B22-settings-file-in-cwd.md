@@ -4,7 +4,8 @@
 **Area:** loader
 **Labels:** bug, loader, low
 **Status:** Open, not fixed (found during reorganization, 2026-11-26)
-**Where:** `gui/afm_loader.py`: `_load_settings` (3537–3541), `closeEvent` (3543–3550)
+**Where (original code, `main` at 12493ee):** `gui/afm_loader.py`: `_load_settings` (3537–3541), `closeEvent` (3543–3550)
+**Now:** `preparatrium/gui/loader/loader_panel.py` `AFMLoaderWidget._load_settings`; `preparatrium/gui/loader/loader_panel.py` `AFMLoaderWidget.closeEvent`
 
 ## What happens
 On close, the loader writes all of `self.meta` (including the last session's scan metadata) to `movitrack_settings.json` in whatever directory the app was started from, and reads it back into `meta` at the next start.

@@ -4,22 +4,25 @@ segments through the whole stack: per-segment vector map, motion decomposition
 (translation / rotation / deformation) and MSD. Core logic lives in core/polymer_track.
 """
 import numpy as np
-import cv2
 from matplotlib.figure import Figure
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QCheckBox, QDialog, QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel, QPushButton,
-    QSlider, QSpinBox, QVBoxLayout, QWidget, QGroupBox,
+    QCheckBox,
+    QDialog,
+    QDoubleSpinBox,
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QSlider,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
 )
 
-from preparatrium.core.polymers.segment_motion import (
-    analyze_selected_polymer,
-    segment_displacements,
-    split_centerline,
-)
+from preparatrium.core.polymers.segment_motion import analyze_selected_polymer, split_centerline
 from preparatrium.core.polymers.object_tracking import select_component, centerline_of
 from preparatrium.core.session import get_session_name, default_filename
 from preparatrium.gui.widgets.file_dialogs import save_dialog
@@ -30,7 +33,6 @@ from preparatrium.core.polymers.object_tracking import get_component_by_label
 from preparatrium.core.polymers.segment_motion import mean_translation_step
 from preparatrium.core.movitrack.export import write_polymer_track_csvs
 from preparatrium.gui.polymers.candidate_picker import _ClickLabel, _CandidatePickerDialog
-from preparatrium.gui.polymers.plot_colors import plt_colors
 from preparatrium.gui.polymers.tracker_view import TrackerViewMixin
 
 
