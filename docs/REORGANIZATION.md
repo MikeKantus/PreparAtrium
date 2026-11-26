@@ -19,7 +19,8 @@ tests (`tests/test_baseline.py`, bit-identical outputs).
 | 3.3 | Package skeleton: `core/`, `gui/` → `preparatrium/core/`, `preparatrium/gui/` | `de91627` |
 | 3.4 | Existing `core/` modules split into `io/`, `processing/`, `drift/`, `kymograph/`, `movitrack/`, `polymers/` | `2aa64c3` |
 | 3.5a | Loader back end, part 1: file reading, metadata, folder conversion → `core/io/` | `33bf7ec` |
-| 3.5b | Loader back end, part 2: stack assembly on file selection → `core/io/stack_loading.py` | see git log |
+| 3.5b | Loader back end, part 2: stack assembly on file selection → `core/io/stack_loading.py` | `cccd442` |
+| 3.5c | Loader back end, part 3: filters, templates, grayscale → `core/processing/` | see git log |
 
 ---
 
@@ -369,6 +370,21 @@ From `AFMLoaderWidget.on_list_selection_changed` to `core/io/stack_loading.py` (
 - `normalize_z(new_stack, file_metas)`, `z_range_metadata(stack, zmax_list, is_asd_stack)`: Z shift and the Z range keys (same keys, same order).
 - The widget keeps the file loop, error message, widget updates and their order.
 - New baseline test (recorded before this step): two selected files of different sizes, strict and mixed mode.
+
+### 3.5c Loader back end: filters, templates, grayscale (`core/processing/`)
+| Old (`AFMLoaderWidget`) | New |
+|---|---|
+| frame loop of `apply_filters` | `basic_filters.py` `apply_basic_filters(stack, level_method, flat_method, low, high)` |
+| `line_options` + frame loop of `apply_advanced_pipeline` | `advanced_pipeline.py` `LINE_OPTIONS`, `apply_advanced_pipeline(stack, line_setting, ...)` |
+| percentile clip in `on_histogram_slider_changed` | `histogram.py` `histogram_clip_stack` |
+| frame loop of `_apply_remove_lines` | `remove_lines.py` `remove_lines_in_frames` |
+| `template_operations` table (in `__init__`), loop of `_apply_template`, JSON in `_save_current_template` / `_load_template` | `templates.py` `TEMPLATE_OPERATIONS`, `apply_template(...)`, `write_template`, `read_template` |
+| statistics of `_recompute_grayscale_max` | `grayscale.py` `grayscale_metadata` |
+
+- The panel values are read in the widget and passed in. `apply_template` gets the current panel values as a dict (they were read inside the loop before; nothing changes them during the loop) and keeps B18/B19 as they were.
+- Name bindings checked: `median_filter` is the PreparAtrium one (the loader's later import had overridden SciPy's), `polynomial_flatten`/`remove_plane`/`row_median_align` are playNano's — same as before.
+- `tests/test_afm_history.py` patches the filter functions in their new modules.
+- New baseline tests (recorded before this step): histogram slider preview (valid and invalid range), template save + load + apply.
 
 ## Original questions (answered above)
 

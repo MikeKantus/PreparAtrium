@@ -1,0 +1,24 @@
+{
+ "kind": "json",
+ "value": {
+  "pending": [
+   "Histogram clipping: 5% - 95%"
+  ],
+  "processed": {
+   "__array_summary__": {
+    "dtype": "<f4",
+    "max": 16.572040557861328,
+    "mean": 10.123835354173448,
+    "min": 3.49658203125,
+    "n_nonfinite": 0,
+    "sha256": "0c3d327cafe4062f804f74364a9a9c7c763c82613f819f455156002585e1a902",
+    "shape": [
+     5,
+     150,
+     150
+    ]
+   }
+  },
+  "status": "Preview clipping: 5% -​ 95%"
+ }
+}

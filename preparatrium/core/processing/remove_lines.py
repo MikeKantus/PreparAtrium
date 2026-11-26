@@ -39,3 +39,11 @@ def remove_lines(frame, y_a, y_b, x_a=None, x_b=None):
         row = np.where(np.isnan(row), np.where(np.isnan(above), below, above), row)
         out[y, sl] = row
     return out
+
+
+def remove_lines_in_frames(base, y_a, y_b, frames):
+    """Copy of `base` (float32) with lines y_a..y_b removed in the given frame indices (was in AFMLoaderWidget._apply_remove_lines)."""
+    stack = np.array(base, dtype=np.float32, copy=True)
+    for i in frames:
+        stack[i] = remove_lines(stack[i], y_a, y_b)
+    return stack

@@ -762,3 +762,36 @@ def test_selection_of_different_sizes(qapp, monkeypatch, allow_mixed):
     loader.chk_allow_mixed_sizes.blockSignals(False)
     select(loader)
     check(f"selection_different_sizes_mixed{allow_mixed}", loader_state(loader))
+
+
+@pytest.mark.parametrize("lo,hi", [(5, 95), (60, 40)])
+def test_histogram_slider_preview(jpk_loader, lo, hi):
+    """Histogram sliders preview (step 3.5c)."""
+    jpk_loader.slider_lower.blockSignals(True)
+    jpk_loader.slider_upper.blockSignals(True)
+    jpk_loader.slider_lower.setValue(lo)
+    jpk_loader.slider_upper.setValue(hi)
+    jpk_loader.slider_lower.blockSignals(False)
+    jpk_loader.slider_upper.blockSignals(False)
+    jpk_loader.on_histogram_slider_changed()
+    check(f"histogram_slider_{lo}_{hi}", {"processed": jpk_loader.processed_stack,
+                                         "status": jpk_loader.status_label.text(),
+                                         "pending": list(getattr(jpk_loader, "_pending_history", []))})
+
+
+def test_template_save_and_load(jpk_loader, tmp_path, monkeypatch):
+    """Template builder save + load round trip (step 3.5c)."""
+    for label in ("Plane leveling", "Smooth filter", "Set grayscale Z max"):
+        jpk_loader.cb_template_op.setCurrentText(label)
+        jpk_loader._add_template_operation()
+    path = tmp_path / "tpl.json"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(path), ""))
+    jpk_loader._save_current_template()
+    saved = json.loads(path.read_text())
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: (str(path), ""))
+    jpk_loader.current_template = []
+    jpk_loader._load_template()
+    jpk_loader._apply_current_template()
+    check("template_save_load", {"saved": saved, "loaded": jpk_loader.current_template,
+                                 "processed": jpk_loader.processed_stack,
+                                 "pending": list(jpk_loader._pending_history)})

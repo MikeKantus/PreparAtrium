@@ -56,6 +56,12 @@ from preparatrium.core.io.video import (
     find_video_sidecar, read_video_sidecar, read_video_frames, parse_video_calibration, build_video_meta,
 )
 from preparatrium.gui.widgets.qimage import numpy_to_qimage
+from preparatrium.core.processing.basic_filters import apply_basic_filters
+from preparatrium.core.processing.advanced_pipeline import LINE_OPTIONS, apply_advanced_pipeline
+from preparatrium.core.processing.histogram import histogram_clip_stack
+from preparatrium.core.processing.remove_lines import remove_lines_in_frames
+from preparatrium.core.processing.templates import TEMPLATE_OPERATIONS, apply_template, read_template, write_template
+from preparatrium.core.processing.grayscale import grayscale_metadata
 from preparatrium.gui.styles.app_theme import section_title
 from preparatrium.core.io.jpk_folder import preload_hsafm_folder
 from preparatrium.core.processing.smoothing import smooth_filter, smooth_filter
@@ -819,29 +825,7 @@ class AFMLoaderWidget(QWidget):
         # Template Builder Panel
         # -------------------------------
 
-        self.template_operations = {
-            "Plane leveling": ("plane", {"order": 1, "robust": True, "iters": 2}),
-            "Line leveling": ("line", {"method": "median", "fit": "offset"}),
-            "Histogram flatten": ("histogram", {"low": 1, "high": 99}),
-            "Polynomial flatten": ("polynomial", {"order": 2}),
-            "Advanced flatten": ("advanced_flatten", {}),
-            "Median filter": ("median", {"size": 3}),
-            "Despike outliers": ("despike", {"k_sigma": 3.0, "neigh": 3}),
-            "Smooth filter": ("smooth", {
-                "method": "Gaussian smooth",
-                "sigma": 1.0,
-                "size": 3, 
-                "polyorder": 2
-            }),
-            "FFT clean": ("fft_clean", {}),
-        }
-        self.template_operations.update({
-            "Set grayscale Z max": ("zmax", {}),
-            "Robust plane leveling (current settings)": ("plane_current", {}),
-            "Despike (current settings)": ("despike_current", {}),
-            "Smooth (current settings)": ("smooth_current", {}),
-            "Detect objects (MaskEditor)": ("detect_objects", {}),
-        })
+        self.template_operations = copy.deepcopy(TEMPLATE_OPERATIONS)
 
         self.current_template = []
 
@@ -1731,9 +1715,7 @@ class AFMLoaderWidget(QWidget):
             self.status_label.setText("Histogram upper must be > lower")
             return
         try:
-            lo = np.percentile(base, lo_pct)
-            hi = np.percentile(base, hi_pct)
-            preview_stack = np.clip(base, lo, hi).astype(np.float32)
+            preview_stack = histogram_clip_stack(base, lo_pct, hi_pct)
             self.processed_stack = preview_stack
             self._pending_history = [f"Histogram clipping: {lo_pct}% - {hi_pct}%"]
             idx = max(0, min(self.current_frame, len(preview_stack) - 1))
@@ -1795,28 +1777,11 @@ class AFMLoaderWidget(QWidget):
         flat_method = self.combo_flatten.currentText()
 
         # Apply filters frame‑by‑frame
-        for i in range(stack.shape[0]):
-            frame = stack[i]
-
-            # LEVELING
-            if level_method == "Plane":
-                frame = remove_plane(frame)
-            elif level_method == "Line":
-                frame = row_median_align(frame)
-
-            # FLATTEN
-            flat_method = self.combo_flatten.currentText()
-            if flat_method == "Histogram":
-                low = self.slider_lower.value()
-                high = self.slider_upper.value()
-                if high <= low:
-                    self.status_label.setText("Histogram upper must be > lower")
-                    return
-                low_value, high_value = np.percentile(frame, [low, high])
-                frame = np.clip(frame, low_value, high_value)
-            elif flat_method == "Polynomial":
-                frame = polynomial_flatten(frame, order=2)
-            stack[i] = frame
+        stack, message = apply_basic_filters(stack, level_method, flat_method,
+                                             self.slider_lower.value(), self.slider_upper.value())
+        if message is not None:
+            self.status_label.setText(message)
+            return
 
         self.processed_stack = stack.astype(np.float32)
         self._pending_history = [
@@ -1880,38 +1845,23 @@ class AFMLoaderWidget(QWidget):
 
         stack = base_stack.copy().astype(np.float64)
 
-        line_options = {
-            "Median offset": ("median", "offset"),
-            "Median slope": ("median", "slope"),
-            "Mean offset": ("mean", "offset"),
-            "Mean slope": ("mean", "slope"),
-        }
-        line_setting = line_options.get(self.combo_line_level.currentText())
+        line_setting = LINE_OPTIONS.get(self.combo_line_level.currentText())
 
-        for index, frame in enumerate(stack):
-            if self.chk_plane_level.isChecked():
-                frame = plane_fit_subtract(
-                    frame,
-                    order=self.spin_plane_order.value(),
-                    robust=True,
-                    iters=self.spin_plane_iterations.value(),
-                )
-            if line_setting is not None:
-                frame = line_level(frame, method=line_setting[0], fit=line_setting[1])
-            if self.chk_median_filter.isChecked():
-                frame = median_filter(frame, size=self.spin_median_size.value())
-            if self.chk_despike.isChecked():
-                frame, mask_pix, mask_line = despike_outliers(
-                    frame,
-                    k_sigma=float(self.spin_despike_sigma.value()),
-                    neigh=self.spin_despike_neighborhood.value(),
-            )
-
-            frame = smooth_filter(
-                frame, self.combo_smooth.currentText(), sigma=self.spin_smooth_sigma.value(),
-                size=self.spin_smooth_size.value(), polyorder=self.spin_smooth_order.value(),
-            )
-            stack[index] = frame
+        stack = apply_advanced_pipeline(
+            stack, line_setting,
+            plane=self.chk_plane_level.isChecked(),
+            plane_order=self.spin_plane_order.value(),
+            plane_iterations=self.spin_plane_iterations.value(),
+            median=self.chk_median_filter.isChecked(),
+            median_size=self.spin_median_size.value(),
+            despike=self.chk_despike.isChecked(),
+            despike_sigma=self.spin_despike_sigma.value(),
+            despike_neighborhood=self.spin_despike_neighborhood.value(),
+            smooth_method=self.combo_smooth.currentText(),
+            smooth_sigma=self.spin_smooth_sigma.value(),
+            smooth_size=self.spin_smooth_size.value(),
+            smooth_order=self.spin_smooth_order.value(),
+        )
 
         self.processed_stack = stack.astype(np.float32)
         self._pending_history = [
@@ -2010,38 +1960,11 @@ class AFMLoaderWidget(QWidget):
         if stack is None or not isinstance(stack, np.ndarray):
             return
 
-        # Zmax per frame
-        zmax_list = []
-        for frame in stack:
-            finite = np.isfinite(frame)
-            if finite.any():
-                zmax_list.append(np.max(frame[finite]))
-
-        if not zmax_list:
+        z_meta = grayscale_metadata(stack)
+        if z_meta is None:
             return
-
-        # Current value used as auto-grayscale
-        grayscale_auto = float(np.median(zmax_list))
-
-        # New: global median of the stack
-        finite_all = np.isfinite(stack)
-        if finite_all.any():
-            median_height = float(np.median(stack[finite_all]))
-        else:
-            median_height = 0.0
-
-        # New: global maximum of the stack
-        max_height = float(np.max(stack[finite_all])) if finite_all.any() else 0.0
-
-        # Save in metadata
-        self.meta["z_auto_display_max_nm"] = grayscale_auto
-        self.meta["z_median_height_nm"] = median_height
-        self.meta["z_max_height_nm"] = max_height
-
-        # The displayed range must always match what the field shows
-        stack_min = float(np.min(stack[finite_all])) if finite_all.any() else 0.0
-        self.meta["z_display_min_nm"] = stack_min
-        self.meta["z_display_max_nm"] = max_height
+        self.meta.update(z_meta)
+        max_height = z_meta["z_max_height_nm"]
 
         # Update the menu field with the applied value
         self.z_grayscale_max_input.blockSignals(True)
@@ -2244,11 +2167,9 @@ class AFMLoaderWidget(QWidget):
             return
         y_a = self._line_points[0]
         y_b = self._line_points[-1]
-        stack = np.array(base, dtype=np.float32, copy=True)
-        frames = range(stack.shape[0]) if self.chk_lines_all_frames.isChecked() \
-            else [max(0, min(self.current_frame, stack.shape[0] - 1))]
-        for i in frames:
-            stack[i] = remove_lines(stack[i], y_a, y_b)
+        frames = range(base.shape[0]) if self.chk_lines_all_frames.isChecked() \
+            else [max(0, min(self.current_frame, base.shape[0] - 1))]
+        stack = remove_lines_in_frames(base, y_a, y_b, frames)
         a, b = sorted((y_a, y_b))
         msg = f"Remove lines {a}-{b} ({'all frames' if len(frames) > 1 else 'frame ' + str(frames[0])})"
         previous_history = list(self._pending_history)
@@ -2532,78 +2453,19 @@ class AFMLoaderWidget(QWidget):
             self.template_table.setItem(i, 0, QTableWidgetItem(op))
             self.template_table.setItem(i, 1, QTableWidgetItem(str(params)))
     def _apply_template(self, template):
-        stack = self.current_stack.copy()
-
-        for op, params in template:
-            if op == "plane":
-                stack = np.array([plane_fit_subtract(f, **params) for f in stack])
-            elif op == "line":
-                stack = np.array([line_level(f, **params) for f in stack])
-            elif op == "advanced_flatten":
-                stack = np.array([self.advanced_flatten(frame, self._segment_frame(frame)) for frame in stack])
-                self.status_label.setText("Advanced flatten applied.")
-
-            elif op == "median":
-                stack = np.array([median_filter(f, **params) for f in stack])
-            elif op == "despike":
-                sigma = float(self.spin_despike_sigma.value())
-                neigh = int(self.spin_despike_neighborhood.value())
-
-                stack = np.array([
-                    despike_outliers(f, k_sigma=sigma, neigh=neigh)[0]
-                    for f in stack
-                ])
-            elif op == "smooth":
-                method = self.combo_smooth.currentText()
-                sigma = self.spin_smooth_sigma.value()
-                size = self.spin_smooth_size.value()
-                order = self.spin_smooth_order.value()
-
-                stack = np.array([
-                    smooth_filter(f, method, sigma=sigma, size=size, polyorder=order)
-                    for f in stack
-                ])
-            elif op == "histogram":
-                low = params["low"]
-                high = params["high"]
-                stack = np.array([
-                    np.clip(f, np.percentile(f, low), np.percentile(f, high))
-                    for f in stack
-                ])
-
-            elif op == "polynomial":
-                order = params.get("order", 2)
-                stack = np.array([polynomial_flatten(f, order=order) for f in stack])
-            elif op == "zmax":
-                # Apply current grayscale Z max to all frames
-                try:
-                    zmax = float(self.z_grayscale_max_input.text())
-                except ValueError:
-                    self.status_label.setText("Invalid Z max value.")
-                    continue
-
-                stack = np.array([
-                    np.clip(f, np.nanmin(f), zmax)
-                    for f in stack
-                ])
-            elif op == "plane_current":
-                order = self.spin_plane_order.value()
-                iters = self.spin_plane_iterations.value()
-
-                stack = np.array([
-                    plane_fit_subtract(f, order=order, robust=True, iters=iters)
-                    for f in stack
-                ])
-                
-            elif op == "detect_objects":
-                # Masks are computed per frame from the detection settings when needed
-                self.status_label.setText("Object detection uses the current detection settings.")
-
-            elif op == "fft_clean":
-                stack = np.array([self.fft_clean(frame, self._segment_frame(frame)) for frame in stack])
-                self.status_label.setText("FFT artifact removal applied.")
-                
-            
+        current = {
+            "despike_sigma": self.spin_despike_sigma.value(),
+            "despike_neighborhood": self.spin_despike_neighborhood.value(),
+            "smooth_method": self.combo_smooth.currentText(),
+            "smooth_sigma": self.spin_smooth_sigma.value(),
+            "smooth_size": self.spin_smooth_size.value(),
+            "smooth_order": self.spin_smooth_order.value(),
+            "plane_order": self.spin_plane_order.value(),
+            "plane_iterations": self.spin_plane_iterations.value(),
+            "zmax_text": self.z_grayscale_max_input.text(),
+        }
+        stack = apply_template(self.current_stack.copy(), template, current, self.advanced_flatten,
+                               self._segment_frame, self.fft_clean, self.status_label.setText)
 
         self.processed_stack = stack.astype(np.float32)
         name = getattr(self, "current_template_name", None) or "unnamed"
@@ -2653,8 +2515,7 @@ class AFMLoaderWidget(QWidget):
         if not path:
             return
 
-        with open(path, "w") as fh:
-            json.dump(self.current_template, fh, indent=2)
+        write_template(path, self.current_template)
 
         self.status_label.setText(f"Template saved to {path}")
 
@@ -2669,8 +2530,7 @@ class AFMLoaderWidget(QWidget):
             return
 
         try:
-            with open(path, "r") as fh:
-                template = json.load(fh)
+            template = read_template(path)
         except Exception as e:
             QMessageBox.warning(self, "MoviTrack", f"Could not load template:\n{e}")
             return

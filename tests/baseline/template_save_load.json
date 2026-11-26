@@ -1,0 +1,73 @@
+{
+ "kind": "json",
+ "value": {
+  "loaded": [
+   [
+    "plane",
+    {
+     "iters": 2,
+     "order": 1,
+     "robust": true
+    }
+   ],
+   [
+    "smooth",
+    {
+     "method": "None",
+     "polyorder": 1,
+     "sigma": 0.1,
+     "size": 3
+    }
+   ],
+   [
+    "zmax",
+    {
+     "zmax": "19.6544"
+    }
+   ]
+  ],
+  "pending": [
+   "Template 'tpl.json' applied"
+  ],
+  "processed": {
+   "__array_summary__": {
+    "dtype": "<f4",
+    "max": 1.1535450220108032,
+    "mean": -0.0012469052529156368,
+    "min": -1.1003355979919434,
+    "n_nonfinite": 0,
+    "sha256": "f63e323393ce505d417631ba3d988a3ebaed0c37600d661afdd0009f77c67c4d",
+    "shape": [
+     5,
+     150,
+     150
+    ]
+   }
+  },
+  "saved": [
+   [
+    "plane",
+    {
+     "iters": 2,
+     "order": 1,
+     "robust": true
+    }
+   ],
+   [
+    "smooth",
+    {
+     "method": "None",
+     "polyorder": 1,
+     "sigma": 0.1,
+     "size": 3
+    }
+   ],
+   [
+    "zmax",
+    {
+     "zmax": "19.6544"
+    }
+   ]
+  ]
+ }
+}
