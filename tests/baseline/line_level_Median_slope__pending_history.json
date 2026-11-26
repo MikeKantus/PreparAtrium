@@ -1,0 +1,6 @@
+{
+ "kind": "json",
+ "value": [
+  "Advanced filters: plane=False (order 1, passes 1), line=Median slope, median=False (kernel 1), despike=False (sigma 1, radius 1), smooth=None"
+ ]
+}

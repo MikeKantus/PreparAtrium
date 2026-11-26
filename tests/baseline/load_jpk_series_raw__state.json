@@ -1,0 +1,36 @@
+{
+ "kind": "json",
+ "value": {
+  "files": [
+   "Exp 005 Z-SP5 1-25 10pc EtOH-H2O HOPG USC 1.2 UV OFF -2026.07.16-12.13.29.006.tif",
+   "Exp 005 Z-SP5 1-25 10pc EtOH-H2O HOPG USC 1.2 UV OFF -2026.07.16-12.13.29.527.tif",
+   "Exp 005 Z-SP5 1-25 10pc EtOH-H2O HOPG USC 1.2 UV OFF -2026.07.16-12.13.30.048.tif",
+   "Exp 005 Z-SP5 1-25 10pc EtOH-H2O HOPG USC 1.2 UV OFF -2026.07.16-12.13.30.569.tif",
+   "Exp 005 Z-SP5 1-25 10pc EtOH-H2O HOPG USC 1.2 UV OFF -2026.07.16-12.13.31.090.tif"
+  ],
+  "history": [],
+  "meta": {
+   "frame_rate": 150.0,
+   "processing_history": [],
+   "real_fps": 1.0,
+   "source_files": [
+    "<TMP>/data/jpk_series_raw/Exp 005 Z-SP5 1-25 10pc EtOH-H2O HOPG USC 1.2 UV OFF -2026.07.16-12.13.29.006.tif",
+    "<TMP>/data/jpk_series_raw/Exp 005 Z-SP5 1-25 10pc EtOH-H2O HOPG USC 1.2 UV OFF -2026.07.16-12.13.29.527.tif",
+    "<TMP>/data/jpk_series_raw/Exp 005 Z-SP5 1-25 10pc EtOH-H2O HOPG USC 1.2 UV OFF -2026.07.16-12.13.30.048.tif",
+    "<TMP>/data/jpk_series_raw/Exp 005 Z-SP5 1-25 10pc EtOH-H2O HOPG USC 1.2 UV OFF -2026.07.16-12.13.30.569.tif",
+    "<TMP>/data/jpk_series_raw/Exp 005 Z-SP5 1-25 10pc EtOH-H2O HOPG USC 1.2 UV OFF -2026.07.16-12.13.31.090.tif"
+   ],
+   "source_name": "Exp 005 Z-SP5 1-25 10pc EtOH-H2O HOPG USC 1.2 UV OFF -2026.07.16-12.13.29.006",
+   "total_frames": 5,
+   "x_pixels": 150,
+   "x_range_nm": 149.99999999999997,
+   "y_pixels": 150,
+   "y_range_nm": 149.99999999999997,
+   "z_auto_display_max_nm": 19.49652099609375,
+   "z_display_max_nm": 19.65435791015625,
+   "z_display_min_nm": 0.0,
+   "z_max_height_nm": 19.65435791015625
+  },
+  "status": "Loaded 5 frames from 5 selected files"
+ }
+}

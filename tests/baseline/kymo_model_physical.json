@@ -1,0 +1,8 @@
+{
+ "kind": "json",
+ "value": {
+  "pixel_size_nm": 1.0,
+  "real_fps": 1.0,
+  "time_per_frame": 1.0
+ }
+}

@@ -1,0 +1,114 @@
+{
+ "kind": "json",
+ "value": {
+  "files": [
+   "2026-03-110132_frame0000_frame_0000",
+   "2026-03-110132_frame0000_frame_0001",
+   "2026-03-110132_frame0000_frame_0002",
+   "2026-03-110132_frame0000_frame_0003",
+   "2026-03-110132_frame0000_frame_0004",
+   "2026-03-110132_frame0000_frame_0005"
+  ],
+  "history": [],
+  "meta": {
+   "_source_format": "video",
+   "last_save_video_dir": "C:/Users/P319676/Documents/GitHub/PreparAtrium/save test",
+   "num_imgs": 6,
+   "pixel_size_nm": 0.14946236559139786,
+   "processing_history": [],
+   "real_fps": 5.0,
+   "source_filename": "<TMP>/data/avi_sidecar_cached/2026-03-110132_frame0000.avi",
+   "source_files": [
+    "<TMP>/data/avi_sidecar_cached/2026-03-110132_frame0000.avi"
+   ],
+   "source_name": "2026-03-110132_frame0000",
+   "total_frames": 6,
+   "video_intensity_only": true,
+   "video_source_metadata": {
+    "last_save_video_dir": "C:/Users/P319676/Documents/GitHub/PreparAtrium/save test",
+    "pixel_size_nm": 1.7375,
+    "processing_history": [
+     "Basic filters applied: level=Plane, flatten=Polynomial",
+     "Basic filters applied: level=Line, flatten=Polynomial",
+     "Basic filters applied: level=Plane, flatten=Polynomial",
+     "Preview accepted",
+     "Basic filters applied: level=Line, flatten=Polynomial",
+     "Preview accepted",
+     "Advanced leveling: plane order 1, robust passes 1, line leveling No line leveling, median kernel 1, despike sigma 1, radius 1",
+     "Advanced leveling: plane order 2, robust passes 1, line leveling No line leveling, median kernel 1, despike sigma 1, radius 1",
+     "Advanced leveling: plane order 2, robust passes 1, line leveling No line leveling, median kernel 1, despike sigma 1, radius 1",
+     "Advanced leveling: plane order 3, robust passes 1, line leveling No line leveling, median kernel 1, despike sigma 1, radius 1",
+     "Advanced leveling: plane order 1, robust passes 1, line leveling No line leveling, median kernel 1, despike sigma 1, radius 1"
+    ],
+    "processing_templates": {
+     "HS-AFM standard": [
+      [
+       "plane",
+       {
+        "iters": 3,
+        "order": 1,
+        "robust": true
+       }
+      ],
+      [
+       "line",
+       {
+        "fit": "offset",
+        "method": "median"
+       }
+      ],
+      [
+       "median",
+       {
+        "size": 3
+       }
+      ],
+      [
+       "despike",
+       {
+        "k_sigma": 3,
+        "neigh": 3
+       }
+      ],
+      [
+       "smooth",
+       {
+        "method": "Gaussian smooth",
+        "sigma": 1.0
+       }
+      ]
+     ]
+    },
+    "real_fps": 5.0,
+    "source_files": [
+     "C:\\Users\\P319676\\Documents\\GitHub\\PreparAtrium\\.asd files\\2026-03-110132_frame0000.tif",
+     "C:\\Users\\P319676\\Documents\\GitHub\\PreparAtrium\\.asd files\\2026-03-110132_frame0001.tif",
+     "C:\\Users\\P319676\\Documents\\GitHub\\PreparAtrium\\.asd files\\2026-03-110132_frame0002.tif",
+     "C:\\Users\\P319676\\Documents\\GitHub\\PreparAtrium\\.asd files\\2026-03-110132_frame0003.tif",
+     "C:\\Users\\P319676\\Documents\\GitHub\\PreparAtrium\\.asd files\\2026-03-110132_frame0004.tif",
+     "C:\\Users\\P319676\\Documents\\GitHub\\PreparAtrium\\.asd files\\2026-03-110132_frame0005.tif"
+    ],
+    "source_name": "2026-03-110132_frame0000",
+    "total_frames": 6,
+    "x_pixels": 80,
+    "x_range_nm": 139.0,
+    "y_pixels": 80,
+    "y_range_nm": 139.0,
+    "z_auto_display_max_nm": 2.373873233795166,
+    "z_display_max_nm": 2.591761350631714,
+    "z_display_min_nm": -2.179128885269165,
+    "z_max_height_nm": 2.591761350631714,
+    "z_median_height_nm": -0.0032866201363503933
+   },
+   "x_pixels": 930,
+   "x_range_nm": 139.0,
+   "y_pixels": 1024,
+   "y_range_nm": 139.0,
+   "z_auto_display_max_nm": 255.0,
+   "z_display_max_nm": 255.0,
+   "z_display_min_nm": 0.0
+  },
+  "status": "Loaded 6 video frames.​ Intensities are not calibrated heights.​",
+  "warnings": []
+ }
+}

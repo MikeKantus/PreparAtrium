@@ -1,0 +1,40 @@
+{
+ "kind": "json",
+ "value": [
+  {
+   "branches": [],
+   "centerline": {
+    "__array_summary__": {
+     "dtype": "<f8",
+     "max": 77.0,
+     "mean": 32.20707070707071,
+     "min": 12.0,
+     "n_nonfinite": 0,
+     "sha256": "4d4eafe17f0653ae7ece93aa4b479993728939bf5a02ee2975a88fb5afa54efa",
+     "shape": [
+      66,
+      2
+     ]
+    }
+   },
+   "label": 1,
+   "length": 66.06733127938601,
+   "mask": {
+    "__array_summary__": {
+     "dtype": "|b1",
+     "max": 1.0,
+     "mean": 0.033203125,
+     "min": 0.0,
+     "n_nonfinite": 0,
+     "sha256": "d4a706a83558ad87636622e11f0b4fae2907675f27d3e8cc67b03c0daa684fec",
+     "shape": [
+      96,
+      96
+     ]
+    }
+   },
+   "mean_width": 7.067958808700585,
+   "n_branches": 0
+  }
+ ]
+}

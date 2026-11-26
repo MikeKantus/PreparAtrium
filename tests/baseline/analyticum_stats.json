@@ -1,0 +1,25 @@
+{
+ "kind": "json",
+ "value": {
+  "errors": [],
+  "rows": [
+   {
+    "angle_R": 0.27008562572603834,
+    "angle_mean_deg": 113.24440925918678,
+    "dx_mean_px": -0.38219191439688716,
+    "dy_mean_px": 0.2786729338521401,
+    "kind": "vectors",
+    "mag_nm_mean": 2.398287054474708,
+    "mag_px_max": 4.860492,
+    "mag_px_mean": 1.5988580389105058,
+    "mag_px_median": 1.290395,
+    "mag_px_min": 0.301447,
+    "mag_px_std": 1.028976813101542,
+    "n": 257,
+    "name": "Exp003 DNA train FT8 10nM TAM 1X Mica-Ni 20mM-2026.09.18-16.03",
+    "net_mag_px": 0.473000278532811,
+    "path": "<TMP>/data/analyticum_csv_cached/Exp003 DNA train FT8 10nM TAM 1X Mica-Ni 20mM-2026.09.18-16.03.csv"
+   }
+  ]
+ }
+}

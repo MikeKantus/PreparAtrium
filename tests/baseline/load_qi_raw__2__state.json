@@ -1,0 +1,28 @@
+{
+ "kind": "json",
+ "value": {
+  "files": [
+   "qi_C_10mM(NiCl2)_15nM_incu-fit-2026.10.08-17.13.32.898.tif",
+   "qi_A_25mM(NiCl2)_15nM_Noincu-fit-2026.10.08-13.15.21.891.tif",
+   "qi_C_10mM(NiCl2)_15nM_incu-fit-2026.10.08-16.57.33.396.tif"
+  ],
+  "history": [],
+  "meta": {
+   "processing_history": [],
+   "source_files": [
+    "<TMP>/data/qi_raw/qi_C_10mM(NiCl2)_15nM_incu-fit-2026.10.08-16.57.33.396.tif"
+   ],
+   "source_name": "qi_C_10mM(NiCl2)_15nM_incu-fit-2026.10.08-17.13.32.898",
+   "total_frames": 1,
+   "x_pixels": 128,
+   "x_range_nm": 1000.0000000000001,
+   "y_pixels": 128,
+   "y_range_nm": 1000.0000000000001,
+   "z_auto_display_max_nm": 207.007568359375,
+   "z_display_max_nm": 207.007568359375,
+   "z_display_min_nm": 0.0,
+   "z_max_height_nm": 207.007568359375
+  },
+  "status": "Loaded 1 frames from 1 selected files"
+ }
+}

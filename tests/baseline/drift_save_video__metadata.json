@@ -1,0 +1,111 @@
+{
+ "kind": "json",
+ "value": {
+  "export": {
+   "annotations": {
+    "color_palette": "Grayscale",
+    "display_speed": false,
+    "frame_number": false,
+    "scale_bar": false,
+    "scale_bar_color": "White",
+    "scale_bar_width_fraction": 0.2,
+    "text_color": "White",
+    "text_size": "Medium",
+    "timestamp": false
+   },
+   "codec": "XVID",
+   "fps": 5.0,
+   "frame_count": 20,
+   "frame_height": 1024,
+   "frame_width": 1024,
+   "overlay_video_file": "aligned_with_overlays.avi",
+   "raw_video_file": "aligned_raw.avi",
+   "source_dtype": "float32",
+   "source_intensity_max": 5.577726364135742,
+   "source_intensity_min": 0.0,
+   "stack_frame_shape_px": [
+    81,
+    81
+   ],
+   "transparent_png_folder": "aligned_with_overlays_alpha_png"
+  },
+  "source_metadata": {
+   "pixel_size_nm": 1.7375,
+   "processing_history": [],
+   "processing_templates": {
+    "HS-AFM standard": [
+     [
+      "plane",
+      {
+       "iters": 3,
+       "order": 1,
+       "robust": true
+      }
+     ],
+     [
+      "line",
+      {
+       "fit": "offset",
+       "method": "median"
+      }
+     ],
+     [
+      "median",
+      {
+       "size": 3
+      }
+     ],
+     [
+      "despike",
+      {
+       "k_sigma": 3,
+       "neigh": 3
+      }
+     ],
+     [
+      "smooth",
+      {
+       "method": "Gaussian smooth",
+       "sigma": 1.0
+      }
+     ]
+    ]
+   },
+   "real_fps": 5.0,
+   "source_files": [
+    "<TMP>/data/asd_cached/2026-03-110132_frame0000.tif",
+    "<TMP>/data/asd_cached/2026-03-110132_frame0001.tif",
+    "<TMP>/data/asd_cached/2026-03-110132_frame0002.tif",
+    "<TMP>/data/asd_cached/2026-03-110132_frame0003.tif",
+    "<TMP>/data/asd_cached/2026-03-110132_frame0004.tif",
+    "<TMP>/data/asd_cached/2026-03-110132_frame0005.tif",
+    "<TMP>/data/asd_cached/2026-03-110132_frame0006.tif",
+    "<TMP>/data/asd_cached/2026-03-110132_frame0007.tif",
+    "<TMP>/data/asd_cached/2026-03-110132_frame0008.tif",
+    "<TMP>/data/asd_cached/2026-03-110132_frame0009.tif",
+    "<TMP>/data/asd_cached/2026-03-110132_frame0010.tif",
+    "<TMP>/data/asd_cached/2026-03-110132_frame0011.tif",
+    "<TMP>/data/asd_cached/2026-03-110132_frame0012.tif",
+    "<TMP>/data/asd_cached/2026-03-110132_frame0013.tif",
+    "<TMP>/data/asd_cached/2026-03-110132_frame0014.tif",
+    "<TMP>/data/asd_cached/2026-03-110132_frame0015.tif",
+    "<TMP>/data/asd_cached/2026-03-110132_frame0016.tif",
+    "<TMP>/data/asd_cached/2026-03-110132_frame0017.tif",
+    "<TMP>/data/asd_cached/2026-03-110132_frame0018.tif",
+    "<TMP>/data/asd_cached/2026-03-110132_frame0019.tif"
+   ],
+   "source_name": "2026-03-110132_frame0000",
+   "total_frames": 20,
+   "x_pixels": 80,
+   "x_range_nm": 139.0,
+   "y_pixels": 80,
+   "y_range_nm": 139.0,
+   "z_auto_display_max_nm": 5.1492156982421875,
+   "z_display_max_nm": 6.007419586181641,
+   "z_display_min_nm": 0.0,
+   "z_max_height_nm": 6.007419586181641,
+   "z_scale_max_nm": 6.007419586181641,
+   "z_scale_min_nm": 0.0
+  }
+ }
+}

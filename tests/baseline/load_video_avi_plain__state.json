@@ -1,0 +1,72 @@
+{
+ "kind": "json",
+ "value": {
+  "files": [
+   "X_frame_0000",
+   "X_frame_0001",
+   "X_frame_0002",
+   "X_frame_0003",
+   "X_frame_0004",
+   "X_frame_0005",
+   "X_frame_0006",
+   "X_frame_0007",
+   "X_frame_0008",
+   "X_frame_0009",
+   "X_frame_0010",
+   "X_frame_0011",
+   "X_frame_0012",
+   "X_frame_0013",
+   "X_frame_0014",
+   "X_frame_0015",
+   "X_frame_0016",
+   "X_frame_0017",
+   "X_frame_0018",
+   "X_frame_0019",
+   "X_frame_0020",
+   "X_frame_0021",
+   "X_frame_0022",
+   "X_frame_0023",
+   "X_frame_0024",
+   "X_frame_0025",
+   "X_frame_0026",
+   "X_frame_0027",
+   "X_frame_0028",
+   "X_frame_0029",
+   "X_frame_0030",
+   "X_frame_0031",
+   "X_frame_0032",
+   "X_frame_0033",
+   "X_frame_0034",
+   "X_frame_0035",
+   "X_frame_0036",
+   "X_frame_0037",
+   "X_frame_0038",
+   "X_frame_0039",
+   "X_frame_0040",
+   "X_frame_0041"
+  ],
+  "history": [],
+  "meta": {
+   "_source_format": "video",
+   "num_imgs": 42,
+   "processing_history": [],
+   "real_fps": 20.0,
+   "source_filename": "<TMP>/data/avi_plain_cached/X.avi",
+   "source_files": [
+    "<TMP>/data/avi_plain_cached/X.avi"
+   ],
+   "total_frames": 42,
+   "video_intensity_only": true,
+   "video_source_metadata": {},
+   "x_pixels": 364,
+   "y_pixels": 368,
+   "z_auto_display_max_nm": 255.0,
+   "z_display_max_nm": 255.0,
+   "z_display_min_nm": 0.0
+  },
+  "status": "Metadata not found, calibration will not be accurate",
+  "warnings": [
+   "Metadata not found, calibration will not be accurate"
+  ]
+ }
+}
