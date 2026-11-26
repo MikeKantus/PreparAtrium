@@ -25,35 +25,9 @@ from preparatrium.core.session import get_session_name, default_filename
 from preparatrium.gui.widgets.file_dialogs import save_dialog
 from preparatrium.gui.styles.app_theme import section_title
 from scipy.ndimage import label as nd_label
-
-
-def _get_component_by_label(mask, label_value):
-    """Extract a single connected component from a boolean mask by its label."""
-    if not mask.any():
-        return None
-    labeled, num_features = nd_label(mask)
-    if label_value < 1 or label_value > num_features:
-        return None
-    return labeled == label_value
-
-
-def _pixel_size_nm(meta, shape):
-    meta = meta or {}
-    H, W = shape
-    base = meta.get("pixel_size_nm") or meta.get("pixel_size") or meta.get("pixel_size_x")
-    px_x = float(base) if base else None
-    px_y = float(base) if base else None
-    if meta.get("x_range_nm") and meta.get("x_pixels"):
-        px_x = float(meta["x_range_nm"]) / float(meta["x_pixels"])
-    if meta.get("y_range_nm") and meta.get("y_pixels"):
-        px_y = float(meta["y_range_nm"]) / float(meta["y_pixels"])
-    if px_x is None and meta.get("x_range_nm"):
-        px_x = float(meta["x_range_nm"]) / W
-    if px_y is None and meta.get("y_range_nm"):
-        px_y = float(meta["y_range_nm"]) / H
-    if px_x is None or px_y is None:
-        return None
-    return px_x, px_y
+from preparatrium.core.movitrack.frames import pixel_size_nm
+from preparatrium.core.polymers.object_tracking import get_component_by_label
+from preparatrium.core.movitrack.export import write_polymer_track_csvs
 
 
 class _ClickLabel(QLabel):
@@ -175,7 +149,7 @@ class PolymerTrackerDialog(QDialog):
         self.merge_mode = False
         self.selected_masks = []  # For merge mode - store selected mask indices
 
-        calib = _pixel_size_nm(self.meta, (self.H, self.W))
+        calib = pixel_size_nm(self.meta, (self.H, self.W))
         self.px_x, self.px_y = calib if calib else (1.0, 1.0)
         fps = self.meta.get("real_fps") or self.meta.get("fps") or self.meta.get("frame_rate_fps") or 10
         self.dt = 1.0 / float(fps)
@@ -312,7 +286,7 @@ class PolymerTrackerDialog(QDialog):
         """Open mask editor for the current frame."""
         f = self.frame_slider.value()
         from preparatrium.gui.movitrack_mask_editor import MaskEditorDialog
-        calib = _pixel_size_nm(self.meta, (self.H, self.W))
+        calib = pixel_size_nm(self.meta, (self.H, self.W))
         fps = self.meta.get("real_fps") or self.meta.get("fps") or self.meta.get("frame_rate_fps") or 10
         
         dlg = MaskEditorDialog(
@@ -354,7 +328,7 @@ class PolymerTrackerDialog(QDialog):
                 merged = np.zeros((self.H, self.W), dtype=bool)
                 num_merged = len(self.selected_masks)
                 for label_val in self.selected_masks:
-                    comp = _get_component_by_label(self.masks[f], label_val)
+                    comp = get_component_by_label(self.masks[f], label_val)
                     if comp is not None:
                         merged = merged | comp
                 # Clear the frame and add the merged mask
@@ -439,7 +413,7 @@ class PolymerTrackerDialog(QDialog):
         if self.merge_mode and self.selected_masks:
             overlay_merge = np.zeros((self.H, self.W, 3), dtype=np.uint8)
             for label_val in self.selected_masks:
-                comp = _get_component_by_label(self.masks[f], label_val)
+                comp = get_component_by_label(self.masks[f], label_val)
                 if comp is not None:
                     # Draw selected mask with semi-transparent blue
                     mask_pts = np.where(comp)
@@ -564,30 +538,7 @@ class PolymerTrackerDialog(QDialog):
             return
         if base.lower().endswith(".csv"):
             base = base[:-4]
-        res = self.result
-        pos, disp, scores = res["seg_pos"], res["seg_disp"], res["seg_scores"]
-        K, T, _ = pos.shape
-        rows = []
-        for k in range(K):
-            for f in range(T - 1):
-                rows.append((f, k, pos[k, f, 0], pos[k, f, 1],
-                             disp[k, f, 0] if np.isfinite(disp[k, f]).all() else np.nan,
-                             disp[k, f, 1] if np.isfinite(disp[k, f]).all() else np.nan,
-                             scores[k, f + 1]))
-        np.savetxt(base + "_segment_tracks.csv", np.asarray(rows), delimiter=",", comments="",
-                   fmt="%.6f",
-                   header="frame,segment,y_px,x_px,dy_px,dx_px,match_score")
-        dec = res["decomposition"]
-        drows = [(f, dec["trans"][f, 0], dec["trans"][f, 1], dec["rot_deg"][f],
-                  dec["scale"][f], dec["resid_rms"][f], dec["n_seg"][f])
-                 for f in range(T - 1)]
-        np.savetxt(base + "_motion_decomposition.csv", np.asarray(drows), delimiter=",",
-                   comments="", fmt="%.6f",
-                   header="step,trans_y_px,trans_x_px,rot_deg,scale,resid_rms_px,n_segments")
-        sm, mw = res["msd_segments"], res["msd_whole"]
-        msd_mat = np.column_stack([sm["tau"], mw["msd"][: len(sm["tau"])], sm["msd"].T])
-        np.savetxt(base + "_msd.csv", msd_mat, delimiter=",", comments="", fmt="%.6f",
-                   header="tau_s,msd_whole," + ",".join(f"msd_seg{k}" for k in range(K)))
+        write_polymer_track_csvs(base, self.result)
         self.status.setText(f"CSVs saved: {base}_segment_tracks.csv, "
                             f"{base}_motion_decomposition.csv, {base}_msd.csv")
 

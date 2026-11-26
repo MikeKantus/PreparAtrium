@@ -426,6 +426,25 @@ Most drift computation was already in core (now `core/drift/`). Moved from `gui/
 - Both definitions of `manual_pick_profile` stay (B11).
 - `gui/kymo_analyzer.py` and `gui/kymo_manager.py` (matplotlib drawing / window) stay in the GUI.
 
+### 3.8 MoviTrack
+- Back-end helpers of the MoviTrack window, mask editor, MSD panel and polymer tracker became module functions (code unchanged; the methods call them with the same values):
+
+| Old | New |
+|---|---|
+| uint8 conversion, Z range, skeleton parameters and pixel size from metadata; `MaskEditorDialog._display_range` | `core/movitrack/frames.py` `to_uint8`, `meta_z_range`, `skeleton_params_from_meta`, `pixel_size_nm`, `display_range` |
+| MoviTrack `sample_mask_otsu`, `clean_mask` (differ from the drift versions) | `core/movitrack/masks.py` |
+| Farneback flow, grid averaging, per-step mean, vector table, mask labels | `core/movitrack/vector_field.py` |
+| residence heatmap, panoramic mean image | `core/movitrack/heatmap.py` `residence_map`, `panorama` |
+| heatmap/vector CSVs, masked video `.npz` + preview AVI, profile CSVs, MSD CSVs, polymer tracking CSVs | `core/movitrack/export.py` |
+| item measurement in the mask editor | `core/polymers/measurements.py` `measure_item` |
+| `_get_component_by_label` (polymer tracker) | `core/polymers/object_tracking.py` `get_component_by_label` |
+
+- `polymer_tracker_dialog._pixel_size_nm` was an exact copy of the MoviTrack function. Both now use `core/movitrack/frames.pixel_size_nm`.
+- Missing imports in the GUI files that the moved code needed (`persistence_stats`, `nd_label`) were added.
+- The leftover fit with undefined names at the end of `_finish_path` stays where it is (new bug B28).
+- New baseline test, recorded before this step: MoviTrack exports (CSVs, `.npz`, preview AVI, and loading the masked video).
+- The full suite sometimes ends with a segmentation fault. The same happens on the code before this step (new bug B29), so it is not caused by the reorganization.
+
 ## Original questions (answered above)
 
 1. **Example data move:** OK to move the data folders into `examples/` with the names above (git

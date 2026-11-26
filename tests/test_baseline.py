@@ -853,3 +853,68 @@ def test_drift_load_video_and_alpha_export(qapp, data, drift_input, tmp_path, mo
     check("drift_alpha_png", {"names": [p.name for p in pngs],
                               "frames": np.asarray([cv2.imread(str(p), cv2.IMREAD_UNCHANGED) for p in pngs])})
     check("drift_ecc_export_overlay_decoded", _decode_avi(out.with_name("ecc_with_overlays.avi")))
+
+
+def _csv_texts(folder):
+    return {p.name: p.read_text() for p in sorted(Path(folder).glob("*.csv"))}
+
+
+def test_movitrack_exports_files(qapp, tmp_path, monkeypatch):
+    """MoviTrack exports: masked video, heatmap/vector CSVs, profiles, MSD, polymer track (step 3.8)."""
+    from preparatrium.gui.movitrack_mask_editor import MaskEditorDialog
+    from preparatrium.gui.polymer_tracker_dialog import PolymerTrackerDialog
+    from preparatrium.core.polymers.segment_motion import analyze_selected_polymer
+    out = tmp_path / "exp"
+    out.mkdir()
+    saves = iter([])
+
+    def save_name(*a, **k):
+        return (str(out / next(saves)), "")
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", save_name)
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: None)
+
+    frames, masks = polymer_stack()
+    meta = {"x_range_nm": 192.0, "y_range_nm": 192.0, "x_pixels": 96, "y_pixels": 96, "real_fps": 2.0,
+            "source_filename": "synthetic.tif"}
+    win = make_movitrack(frames, meta)
+    win._set_custom_mask(masks)
+    saves = iter(["masked.npz"])
+    win.save_masked_video()
+    with np.load(out / "masked.npz", allow_pickle=False) as d:
+        check("mt_export_npz", {"frames": d["frames"], "masks": d["masks"], "meta": str(d["meta"])})
+    check("mt_export_preview_avi", _decode_avi(out / "masked_preview.avi"))
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: (str(out / "masked.npz"), ""))
+    win2 = make_movitrack(np.zeros((2, 8, 8), np.float32), {})
+    win2.load_masked_video()
+    check("mt_load_masked", {"stack": win2.stack, "raw": win2.raw_stack, "meta": win2.meta,
+                             "mask": np.asarray(win2.custom_mask), "status": win2.status_label.text()})
+
+    win.compute_heatmap(True)
+    saves = iter(["heat"])
+    win.export_heatmap_combined()
+    win.compute_vectors(False)
+    saves = iter(["vec"])
+    win.export_vectors_combined()
+    saves = iter(["heat_only.csv"])
+    win.export_heatmap_csv()
+
+    dlg = MaskEditorDialog(frames, px_x_nm=2.0, px_y_nm=2.0, dt_s=0.5, source_filename="synthetic.tif")
+    dlg._segment_all()
+    dlg._set_frame(0)
+    dlg._detect()
+    dlg._save_all_items()
+    saves = iter(["profiles.csv"])
+    dlg._export_csv()
+    p = dlg.msd_panel
+    p._run_tracking()
+    saves = iter(["msd.csv"])
+    p._export()
+
+    tr = PolymerTrackerDialog(win.stack, win.raw_stack, masks, meta=meta)
+    tr.result = analyze_selected_polymer(win.raw_stack, masks, masks[0], seed_frame=0, n_segments=4,
+                                         px_x=2.0, px_y=2.0, dt=0.5)
+    saves = iter(["track.csv"])
+    tr.export_csvs()
+    check("mt_export_csvs", _csv_texts(out))
+    check("mt_export_status", {"win": win.status_label.text(), "editor": dlg.status_label.text(),
+                               "msd": p.summary.text(), "tracker": tr.status.text()})

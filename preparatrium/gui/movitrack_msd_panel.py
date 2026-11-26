@@ -24,6 +24,8 @@ from preparatrium.core.movitrack.tracking import (
 
 COLORS = ["#e41a1c", "#377eb8", "#4daf4a", "#984ea3", "#ff7f00", "#a65628", "#f781bf"]
 
+from preparatrium.core.movitrack.export import write_msd_csvs
+
 
 class MsdPanel(QWidget):
     """Track objects of the per-frame masks (centroid and influence area) and fit D and alpha."""
@@ -341,31 +343,6 @@ class MsdPanel(QWidget):
         stem = os.path.splitext(path)[0]
         u, tl, _ = self._units()
         key = self._key()
-        with open(stem + "_tracks.csv", "w", newline="") as fh:
-            w = csv.writer(fh)
-            w.writerow(["id", "points", f"D_{u}2_per_{tl}", "alpha", f"sigma_{u}", "type"])
-            for t, p in zip(self.tracks, self.res_obj["tracks"] if self.res_obj else []):
-                w.writerow([t["id"], len(t["frames"]), p["D"], p["alpha"], p["sigma"], motion_type(p["alpha"])])
-        with open(stem + "_trajectories.csv", "w", newline="") as fh:
-            w = csv.writer(fh)
-            w.writerow(["id", "frame", "y_px", "x_px", f"y_{u}", f"x_{u}", f"area_{u}2", f"perimeter_{u}",
-                        f"influence_area_{u}2", f"influence_perimeter_{u}", "centroid_source"])
-            for t in self.tracks:
-                for k, f in enumerate(t["frames"]):
-                    y, x = t[key][k]
-                    w.writerow([t["id"], f, y, x, y * ed.px_y, x * ed.px_x,
-                                t["area"][k] * ed.px_x * ed.px_y, t["perim"][k] * ed.px_mean,
-                                t["iarea"][k] * ed.px_x * ed.px_y, t["iperim"][k] * ed.px_mean,
-                                self.cb_source.currentText()])
-        with open(path, "w", newline="") as fh:
-            w = csv.writer(fh)
-            w.writerow(["series", "lag_frames", f"tau_{tl}", f"msd_{u}2", f"sem_{u}2", "n_pairs"])
-            for name, res in (("ensemble_objects", self.res_obj), ("ensemble_tracers", self.res_tr)):
-                if res:
-                    for i, lag in enumerate(res["lags"]):
-                        w.writerow([name, lag, res["tau"][i], res["ens"][i], res["sem"][i], res["cnt"][i]])
-            if self.res_obj:
-                for t, p in zip(self.tracks, self.res_obj["tracks"]):
-                    for i, lag in enumerate(self.res_obj["lags"]):
-                        w.writerow([f"track_{t['id']}", lag, self.res_obj["tau"][i], p["msd"][i], "", p["cnt"][i]])
+        write_msd_csvs(path, stem, u, tl, key, self.tracks, self.res_obj, self.res_tr,
+                       ed.px_x, ed.px_y, ed.px_mean, self.cb_source.currentText())
         self.summary.setText(self.summary.text() + f"\nSaved {os.path.basename(path)}, _tracks.csv, _trajectories.csv")

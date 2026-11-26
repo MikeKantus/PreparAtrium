@@ -4,6 +4,7 @@ Moved unchanged from preparatrium.core.polymer_track during the reorganization.
 """
 import numpy as np
 from skimage.measure import label
+from scipy.ndimage import label as nd_label
 from preparatrium.core.movitrack.tracking import extract_objects
 from preparatrium.core.polymers.skeleton import detect_polymers_from_skeleton
 
@@ -140,3 +141,14 @@ def centerline_of(mask, min_length_px=10):
     if not polys:
         return None
     return polys[0]["centerline"]
+
+
+# Was gui/polymer_tracker_dialog.py _get_component_by_label
+def get_component_by_label(mask, label_value):
+    """Extract a single connected component from a boolean mask by its label."""
+    if not mask.any():
+        return None
+    labeled, num_features = nd_label(mask)
+    if label_value < 1 or label_value > num_features:
+        return None
+    return labeled == label_value

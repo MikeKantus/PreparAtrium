@@ -54,9 +54,10 @@ MAX_UNDO = 8
 SCOPES = ["This frame", "This frame onwards", "All frames"]
 
 
-def _display_range(img):
-    lo, hi = np.nanpercentile(img, (1, 99))
-    return lo, (hi if hi > lo else lo + 1.0)
+
+from preparatrium.core.movitrack.frames import display_range
+from preparatrium.core.polymers.measurements import measure_item
+from preparatrium.core.movitrack.export import write_profile_csvs
 
 
 class MaskEditorDialog(QDialog):
@@ -91,7 +92,7 @@ class MaskEditorDialog(QDialog):
         else:
             self.height_stack = raw
             self.z_unit = "a.u."
-        self._vrange = _display_range(self.height_stack[::max(1, self.n_frames // 10)])
+        self._vrange = display_range(self.height_stack[::max(1, self.n_frames // 10)])
 
         self.masks = np.zeros(raw.shape, dtype=bool)
         have_mask = mask is not None
@@ -713,41 +714,7 @@ class MaskEditorDialog(QDialog):
         return self._new_item(kind, centerline=np.asarray(centerline, dtype=float))
 
     def _measure(self, it):
-        img = self.height_stack[it["frame"]]
-        if it["kind"] == "section":
-            p0, p1 = it["p0"], it["p1"]
-            dist_px, vals, fwhm_px, rel_h = cross_section(img, p0, p1)
-            len_px = float(np.hypot(*(np.asarray(p1) - np.asarray(p0)))) or 1.0
-            len_nm = float(np.hypot((p1[0] - p0[0]) * self.px_y, (p1[1] - p0[1]) * self.px_x))
-            k = len_nm / len_px
-            it.update(arc=dist_px * k, heights=vals, widths=np.array([fwhm_px * k]),
-                      length=len_nm, width=fwhm_px * k, height=rel_h,
-                      height_max=float(np.nanmax(vals)))
-            return
-        cl = it["centerline"]
-        diam_px = measure_diameter(img, cl, max_width=self.sp_maxw.value())
-        heights = sample_along(img, cl)
-        step = np.diff(cl, axis=0)
-        arc = np.concatenate([[0.0], np.cumsum(np.hypot(step[:, 0] * self.px_y, step[:, 1] * self.px_x))])
-        widths = diam_px * self.px_mean
-        stats = persistence_stats(cl, self.px_x, self.px_y)
-        Lp = stats["Lp"]
-
-        it.update(
-            arc=arc,
-            heights=heights,
-            widths=widths,
-            length=polyline_length(cl, self.px_x, self.px_y),
-            width=float(np.nanmean(widths)) if np.any(np.isfinite(widths)) else np.nan,
-            height=float(np.nanmean(heights)),
-            height_max=float(np.nanmax(heights)),
-            persistence_length=Lp,
-            lp_min=stats["Lp_min"],
-            lp_max=stats["Lp_max"],
-            circularity=stats["circularity"],
-            tortuosity=stats["tortuosity"],
-            n_pixels=len(cl)
-        )
+        measure_item(it, self.height_stack[it["frame"]], self.px_x, self.px_y, self.px_mean, self.sp_maxw.value())
 
     def _remeasure_all(self):
         for it in self.items:
@@ -1068,45 +1035,8 @@ class MaskEditorDialog(QDialog):
         stem = os.path.splitext(path)[0]
         points_path = stem + "_points.csv"
 
-        def num(v, nd=4):
-            return "" if v is None or not np.isfinite(v) else f"{float(v):.{nd}f}"
-
-        summary_hdr = ["id", "frame", "type",
-                f"length_{self.xy_unit}",
-                f"width_mean_{self.xy_unit}",
-                f"width_std_{self.xy_unit}",
-                f"height_mean_{self.z_unit}",
-                f"height_max_{self.z_unit}",
-                "n_pixels",
-                f"persistence_length_{self.xy_unit}",
-                f"persistence_length_min_{self.xy_unit}",
-                f"persistence_length_max_{self.xy_unit}",
-                "circularity", "tortuosity", "n_branches"]
-        points_hdr = ["id", "frame", "type", f"distance_{self.xy_unit}",
-                      f"height_{self.z_unit}", f"width_{self.xy_unit}"]
-        nan = float("nan")
-
         try:
-            with open(path, "w", newline="") as fs, open(points_path, "w", newline="") as fp:
-                ws, wp = csv.writer(fs), csv.writer(fp)
-                ws.writerow(summary_hdr)
-                wp.writerow(points_hdr)
-                for i, it in enumerate(self.saved):
-                    finite = np.any(np.isfinite(it["widths"]))
-                    ws.writerow([
-                        i, it["frame"], it["kind"],
-                        num(it["length"]), num(it["width"]),
-                        num(np.nanstd(it["widths"])) if finite else "",
-                        num(it["height"]), num(it["height_max"]),
-                        it.get("n_pixels", ""),
-                        num(it.get("persistence_length", nan)),
-                        num(it.get("lp_min", nan)), num(it.get("lp_max", nan)),
-                        num(it.get("circularity", nan)), num(it.get("tortuosity", nan)),
-                        len(it.get("branches", [])) if it["kind"] != "section" else "",
-                    ])
-                    widths = it["widths"] if it["kind"] != "section" else [None] * len(it["arc"])
-                    for a, h, wd in zip(it["arc"], it["heights"], widths):
-                        wp.writerow([i, it["frame"], it["kind"], num(a), num(h), num(wd)])
+            write_profile_csvs(path, points_path, self.saved, self.xy_unit, self.z_unit)
         except OSError as exc:
             QMessageBox.warning(self, "MoviTrack", f"Could not save {path}:\n{exc}")
             return
@@ -1142,7 +1072,7 @@ class RoiPickerDialog(QDialog):
         fig = Figure(figsize=(6, 6))
         self.canvas = FigureCanvasQTAgg(fig)
         ax = fig.add_subplot(111)
-        lo, hi = _display_range(image)
+        lo, hi = display_range(image)
         ax.imshow(image, cmap="gray", vmin=lo, vmax=hi)
         self._selector = RectangleSelector(ax, self._on_select, useblit=False, interactive=True, button=[1])
 

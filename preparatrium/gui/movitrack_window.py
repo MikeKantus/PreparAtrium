@@ -54,39 +54,10 @@ def _new_figure(pano=None, below=False):
     return fig, ax
 
 
-def _to_uint8(stack, lo=None, hi=None):
-    arr = np.asarray(stack)
-    if lo is None or hi is None or not (np.isfinite(lo) and np.isfinite(hi) and hi > lo):
-        if arr.dtype == np.uint8:
-            return arr
-        lo, hi = np.nanmin(arr), np.nanmax(arr)
-    arr = np.nan_to_num(arr.astype(np.float32), nan=lo)
-    return (np.clip((arr - lo) / ((hi - lo) or 1.0), 0, 1) * 255.0).astype(np.uint8)
 
 
-def _meta_z_range(meta):
-    """Z display range (nm) chosen in AFM Loader, or (None, None)."""
-    try:
-        return float(meta.get("z_display_min_nm")), float(meta.get("z_display_max_nm"))
-    except (TypeError, ValueError, AttributeError):
-        return None, None
 
 
-def _skeleton_params_from_meta(meta):
-    if not isinstance(meta, dict):
-        raise ValueError("metadata must be an object")
-    value = meta.get("particle_skeleton_params")
-    if value is None:
-        return SkeletonDetectionParams()
-    if not isinstance(value, dict):
-        raise ValueError("skeleton parameters must be an object")
-    length = value.get("min_length_px")
-    width = value.get("min_width_px")
-    branching = value.get("allow_branching")
-    if (type(length) is not int or not 1 <= length <= 5000 or
-            type(width) is not int or not 1 <= width <= 200 or type(branching) is not bool):
-        raise ValueError("invalid skeleton detection parameters")
-    return SkeletonDetectionParams(length, width, branching)
 
 
 def _particle_skeleton_figure(tracks, background):
@@ -113,75 +84,22 @@ def _particle_skeleton_figure(tracks, background):
     return fig
 
 
-def sample_mask_otsu(frame):
-    blur = cv2.GaussianBlur(frame, (5, 5), 0)
-    _, mask = cv2.threshold(blur, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-    return mask // 255
 
 
-def clean_mask(mask):
-    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
-    return cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
 
 
-def motion_vector_grid(flow, n_cols, n_rows, roi=None, mask=None, keep_empty=False):
-    """Average the flow in an n_cols x n_rows grid over roi=(x0, y0, x1, y1).
-
-    Returns rows of (x, y, dx, dy) in pixels. Cells without valid pixels are skipped, or kept
-    at the cell centre with NaN flow when keep_empty is set (fixed layout across calls).
-    """
-    H, W = flow.shape[:2]
-    x0, y0, x1, y1 = roi if roi else (0, 0, W, H)
-    x0, x1 = max(0, x0), min(W, x1)
-    y0, y1 = max(0, y0), min(H, y1)
-    xe = np.round(np.linspace(x0, x1, n_cols + 1)).astype(int)
-    ye = np.round(np.linspace(y0, y1, n_rows + 1)).astype(int)
-    vectors = []
-    for j in range(n_rows):
-        for i in range(n_cols):
-            ya, yb, xa, xb = ye[j], ye[j + 1], xe[i], xe[i + 1]
-            if yb <= ya or xb <= xa:
-                continue
-            block = flow[ya:yb, xa:xb]
-            if mask is None:
-                valid = np.ones(block.shape[:2], dtype=bool)
-            else:
-                valid = mask[ya:yb, xa:xb] > 0
-                if not np.any(valid):
-                    if keep_empty:
-                        vectors.append(((xa + xb) / 2, (ya + yb) / 2, np.nan, np.nan))
-                    continue
-            dx = block[..., 0][valid].mean()
-            dy = block[..., 1][valid].mean()
-            if mask is None or keep_empty:
-                cx, cy = (xa + xb) / 2, (ya + yb) / 2
-            else:
-                my, mx = np.nonzero(valid)
-                cx, cy = xa + mx.mean() + 0.5, ya + my.mean() + 0.5
-            vectors.append((cx, cy, dx, dy))
-    return np.asarray(vectors, dtype=np.float32).reshape(-1, 4)
 
 
-def _pixel_size_nm(meta, shape):
-    """Return (px_x_nm, px_y_nm) from metadata, or None if not calibrated."""
-    meta = meta or {}
-    H, W = shape
-    base = meta.get("pixel_size_nm") or meta.get("pixel_size") or meta.get("pixel_size_x")
-    px_x = float(base) if base else None
-    px_y = float(base) if base else None
-    # Scan range / original pixel count; the current stack may have been cropped by drift correction.
-    if meta.get("x_range_nm") and meta.get("x_pixels"):
-        px_x = float(meta["x_range_nm"]) / float(meta["x_pixels"])
-    if meta.get("y_range_nm") and meta.get("y_pixels"):
-        px_y = float(meta["y_range_nm"]) / float(meta["y_pixels"])
-    if px_x is None and meta.get("x_range_nm"):
-        px_x = float(meta["x_range_nm"]) / W
-    if px_y is None and meta.get("y_range_nm"):
-        px_y = float(meta["y_range_nm"]) / H
-    if px_x is None or px_y is None:
-        return None
-    return px_x, px_y
+
+from preparatrium.core.movitrack.frames import to_uint8, meta_z_range, skeleton_params_from_meta, pixel_size_nm
+from preparatrium.core.movitrack.masks import sample_mask_otsu, clean_mask
+from preparatrium.core.movitrack.vector_field import (
+    motion_vector_grid, farneback, mean_step_vectors, vector_table, mask_labels_at,
+)
+from preparatrium.core.movitrack.heatmap import residence_map, panorama
+from preparatrium.core.movitrack.export import (
+    write_heatmap_csv, write_vector_csv, save_masked_video, load_masked_video,
+)
 
 
 class MoviTrackWindow(QWidget):
@@ -191,8 +109,8 @@ class MoviTrackWindow(QWidget):
         self.resize(1500, 800)
 
         self.meta = dict(meta) if meta else {}
-        self._skeleton_params = _skeleton_params_from_meta(self.meta)
-        self.stack = _to_uint8(stack, *_meta_z_range(self.meta))
+        self._skeleton_params = skeleton_params_from_meta(self.meta)
+        self.stack = to_uint8(stack, *meta_z_range(self.meta))
         self.raw_stack = np.asarray(stack, dtype=np.float32)
         self.custom_mask = None
         self._static_cache = None
@@ -342,7 +260,7 @@ class MoviTrackWindow(QWidget):
         self.btn_roi.clicked.connect(self.select_roi)
         self.btn_track_polymer.clicked.connect(self.track_polymer)
 
-        calib = _pixel_size_nm(self.meta, self.stack.shape[1:])
+        calib = pixel_size_nm(self.meta, self.stack.shape[1:])
         if calib:
             self.status_label.setText(f"Calibration: {calib[0]:.3f} x {calib[1]:.3f} nm/px")
         else:
@@ -371,18 +289,8 @@ class MoviTrackWindow(QWidget):
             return
         if not path.lower().endswith(".npz"):
             path += ".npz"
-        masked = np.where(self.custom_mask, self.raw_stack, self.raw_stack.min()).astype(np.float32)
         try:
-            np.savez_compressed(path, frames=masked, masks=self.custom_mask,
-                                meta=json.dumps(self.meta, default=str))
-            # Lossy AVI preview only; analysis must use the .npz.
-            fps = float(self.meta.get("real_fps") or self.meta.get("fps") or 20.0)
-            h, w = self.stack.shape[1:]
-            out = cv2.VideoWriter(path[:-4] + "_preview.avi", cv2.VideoWriter_fourcc(*"XVID"),
-                                  fps, (w, h), False)
-            for f, m in zip(self.stack, self.custom_mask):
-                out.write(np.where(m, f, 0).astype(np.uint8))
-            out.release()
+            save_masked_video(path, self.raw_stack, self.stack, self.custom_mask, self.meta)
         except OSError as exc:
             self.status_label.setText(f"Could not save masked video: {exc}")
             return
@@ -394,17 +302,15 @@ class MoviTrackWindow(QWidget):
         if not path:
             return
         try:
-            with np.load(path, allow_pickle=False) as data:
-                frames, masks = data["frames"], data["masks"]
-                meta = json.loads(str(data["meta"]))
-            params = _skeleton_params_from_meta(meta)
+            frames, masks, meta = load_masked_video(path)
+            params = skeleton_params_from_meta(meta)
         except (OSError, KeyError, ValueError) as exc:
             self.status_label.setText(f"Not a valid masked video: {exc}")
             return
         self.raw_stack = np.asarray(frames, dtype=np.float32)
         self.meta = meta
         self._skeleton_params = params
-        self.stack = _to_uint8(self.raw_stack, *_meta_z_range(meta))
+        self.stack = to_uint8(self.raw_stack, *meta_z_range(meta))
         self._static_cache = None
         self.roi = None
         self.residence_last = None
@@ -419,7 +325,7 @@ class MoviTrackWindow(QWidget):
         self.status_label.setText(f"Loaded masked video: {len(frames)} frames. " + self._calibration_text() + note)
 
     def _calibration_text(self):
-        calib = _pixel_size_nm(self.meta, self.stack.shape[1:])
+        calib = pixel_size_nm(self.meta, self.stack.shape[1:])
         if calib:
             return f"Calibration: {calib[0]:.3f} x {calib[1]:.3f} nm/px"
         return "No XY calibration in metadata: magnitude_nm will be empty"
@@ -528,7 +434,7 @@ class MoviTrackWindow(QWidget):
 
     def edit_mask(self):
         from preparatrium.gui.movitrack_mask_editor import MaskEditorDialog
-        calib = _pixel_size_nm(self.meta, self.stack.shape[1:])
+        calib = pixel_size_nm(self.meta, self.stack.shape[1:])
         z_amp = None if self.meta.get("video_intensity_only") else (
             self.meta.get("z_display_max_nm") or self.meta.get("z_scale_max_nm"))
         fps = self.meta.get("real_fps") or self.meta.get("fps") or self.meta.get("frame_rate_fps")
@@ -642,12 +548,7 @@ class MoviTrackWindow(QWidget):
 
     # ------------------------------------------------------------
     def _panorama(self, masked):
-        pano = np.mean(self.stack, axis=0).astype(np.uint8)
-        if masked:
-            region = (self.custom_mask.any(axis=0) if self.custom_mask is not None
-                      else self._static_mask() > 0)
-            pano = np.where(region, pano, 0)
-        return pano
+        return panorama(self.stack, self.custom_mask, self._static_mask, masked)
 
     def _heatmap_figure(self, residence, masked):
         fig, ax = _new_figure(self._panorama(masked), self.check_pano_below.isChecked())
@@ -657,19 +558,7 @@ class MoviTrackWindow(QWidget):
         return fig
 
     def compute_heatmap(self, masked):
-        if masked and self.custom_mask is not None:
-            # The per-frame masks are the segmentation: residence = fraction of frames covered.
-            residence = self.custom_mask.mean(axis=0).astype(np.float32)
-        else:
-            mask = self._static_mask() if masked else None
-            segs = []
-            for f in self.stack:
-                src = f * mask if masked else f
-                seg = (sample_mask_otsu(src) > 0).astype(np.float32)
-                if masked:
-                    seg[mask == 0] = 0
-                segs.append(seg)
-            residence = np.mean(segs, axis=0)
+        residence = residence_map(self.stack, self.custom_mask, self._static_mask, masked)
         self.residence_last = residence
         self.residence_masked = masked
         self._show_figure(self._heatmap_figure(residence, masked))
@@ -692,7 +581,7 @@ class MoviTrackWindow(QWidget):
         if not path.lower().endswith(".csv"):
             path += ".csv"
         try:
-            np.savetxt(path, self.residence_last, delimiter=",", fmt="%.6f")
+            write_heatmap_csv(path, self.residence_last)
         except OSError as exc:
             self.status_label.setText(f"Could not save heatmap matrix: {exc}")
             return
@@ -750,7 +639,7 @@ class MoviTrackWindow(QWidget):
         # Export CSV
         csv_path = base_path + ".csv"
         try:
-            np.savetxt(csv_path, self.residence_last, delimiter=",", fmt="%.6f")
+            write_heatmap_csv(csv_path, self.residence_last)
         except OSError as exc:
             self.status_label.setText(f"Could not save heatmap CSV: {exc}")
             return
@@ -760,9 +649,7 @@ class MoviTrackWindow(QWidget):
     # ------------------------------------------------------------
     @staticmethod
     def _farneback(a, b):
-        return cv2.calcOpticalFlowFarneback(
-            np.ascontiguousarray(a), np.ascontiguousarray(b), None, pyr_scale=0.5, levels=3,
-            winsize=21, iterations=5, poly_n=7, poly_sigma=1.5, flags=0)
+        return farneback(a, b)
 
     def compute_vectors(self, masked):
         if len(self.stack) < 2:
@@ -777,16 +664,10 @@ class MoviTrackWindow(QWidget):
                 flow = self._farneback(self._analysis_frame(f, masked), self._analysis_frame(f + 1, masked))
                 per_step.append(motion_vector_grid(
                     flow, cols, rows, roi, self._mask_for(f) if masked else None, keep_empty=True))
-            stacked = np.stack(per_step)
-            if not np.isfinite(stacked[..., 2:]).any():
+            vectors = mean_step_vectors(per_step)
+            if vectors is None:
                 self.status_label.setText("No vectors inside the mask")
                 return
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", RuntimeWarning)
-                with np.errstate(all="ignore"):
-                    vectors = np.nanmean(stacked, axis=0)
-            vectors[:, :2] = stacked[0, :, :2]
-            vectors = vectors[np.isfinite(vectors[:, 2])]
         else:
             mask = self._mask_for(0) if masked else None
             vectors = motion_vector_grid(
@@ -861,14 +742,8 @@ class MoviTrackWindow(QWidget):
         xs, ys, dx, dy = vectors.T
         if ids is None:
             ids = self._mask_labels_at(xs, ys) if masked else np.zeros(len(xs))
-        mag_px = np.hypot(dx, dy)
-        angle = np.degrees(np.arctan2(dy, dx)) % 360.0
-        calib = _pixel_size_nm(self.meta, self.stack.shape[1:])
-        if calib:
-            mag_nm = np.hypot(dx * calib[0], dy * calib[1])
-        else:
-            mag_nm = np.full_like(mag_px, np.nan)
-        self.vector_data = np.column_stack((ids, xs, ys, dx, dy, mag_px, mag_nm, angle))
+        calib = pixel_size_nm(self.meta, self.stack.shape[1:])
+        self.vector_data, mag_px, mag_nm, angle = vector_table(ids, xs, ys, dx, dy, calib)
         self.vector_filename = filename
         
         # Store vector type metadata for export suffix
@@ -900,11 +775,7 @@ class MoviTrackWindow(QWidget):
 
     def _mask_labels_at(self, xs, ys):
         """Connected-component label (first frame mask) under each vector origin; 0 = none."""
-        mask = self._mask_for(0)
-        _, labels = cv2.connectedComponents((np.asarray(mask) > 0).astype(np.uint8))
-        xi = np.clip(np.rint(xs).astype(int), 0, labels.shape[1] - 1)
-        yi = np.clip(np.rint(ys).astype(int), 0, labels.shape[0] - 1)
-        return labels[yi, xi].astype(np.float32)
+        return mask_labels_at(self._mask_for(0), xs, ys)
 
     def _default_name_from_source(self, suffix):
         """Generate default filename based on the original source filename."""
@@ -950,9 +821,7 @@ class MoviTrackWindow(QWidget):
         if not path.lower().endswith(".csv"):
             path += ".csv"
         try:
-            np.savetxt(
-                path, self.vector_data, delimiter=",", comments="", fmt=["%d"] + ["%.6f"] * 7,
-                header="particle_id,x_px,y_px,dx_px,dy_px,magnitude_px,magnitude_nm,angle_deg_clockwise_from_right")
+            write_vector_csv(path, self.vector_data)
         except OSError as exc:
             self.status_label.setText(f"Could not save vector output: {exc}")
             return
@@ -1057,9 +926,7 @@ class MoviTrackWindow(QWidget):
         # Export CSV
         csv_path = base_path + ".csv"
         try:
-            np.savetxt(
-                csv_path, self.vector_data, delimiter=",", comments="", fmt=["%d"] + ["%.6f"] * 7,
-                header="particle_id,x_px,y_px,dx_px,dy_px,magnitude_px,magnitude_nm,angle_deg_clockwise_from_right")
+            write_vector_csv(csv_path, self.vector_data)
         except OSError as exc:
             self.status_label.setText(f"Could not save vector field CSV: {exc}")
             return
@@ -1109,9 +976,7 @@ class MoviTrackWindow(QWidget):
         # Export CSV
         csv_path = base_path + ".csv"
         try:
-            np.savetxt(
-                csv_path, self.vector_data, delimiter=",", comments="", fmt=["%d"] + ["%.6f"] * 7,
-                header="particle_id,x_px,y_px,dx_px,dy_px,magnitude_px,magnitude_nm,angle_deg_clockwise_from_right")
+            write_vector_csv(csv_path, self.vector_data)
         except OSError as exc:
             self.status_label.setText(f"Could not save particle vectors CSV: {exc}")
             return
