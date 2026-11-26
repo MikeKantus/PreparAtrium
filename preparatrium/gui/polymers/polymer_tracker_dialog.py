@@ -286,7 +286,7 @@ class PolymerTrackerDialog(QDialog):
     def _edit_masks(self):
         """Open mask editor for the current frame."""
         f = self.frame_slider.value()
-        from preparatrium.gui.movitrack_mask_editor import MaskEditorDialog
+        from preparatrium.gui.movitrack.mask_editor import MaskEditorDialog
         calib = pixel_size_nm(self.meta, (self.H, self.W))
         fps = self.meta.get("real_fps") or self.meta.get("fps") or self.meta.get("frame_rate_fps") or 10
         

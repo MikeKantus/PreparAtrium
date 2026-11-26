@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from PySide6.QtWidgets import QApplication
 
-from preparatrium.gui.afm_loader import AFMLoaderWidget
+from preparatrium.gui.loader.loader_panel import AFMLoaderWidget
 
 
 @pytest.fixture

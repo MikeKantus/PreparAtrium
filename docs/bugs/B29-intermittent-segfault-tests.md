@@ -29,3 +29,10 @@ the same cause could make the program crash when windows are closed (not observe
 Possible causes: QThreads still running at exit (compare B25, where the thread-stopping `closeEvent` is never
 used), matplotlib Qt windows, or widgets that have no parent. It happens on the original code too, so the
 reorganization did not cause it.
+
+Observed crash locations:
+- At interpreter exit, after all tests had passed (steps 3.8 and 3.7 code).
+- During garbage collection, inside matplotlib `Figure.tight_layout` called from `MaskEditorDialog._update_bottom`
+  (fixture `editor` in `tests/test_movitrack_exports.py`; step 3.10a, which only moved files). The faulthandler
+  output says "Garbage-collecting". This suggests that a Qt or matplotlib object from an earlier test is
+  collected after its C++ side is gone.

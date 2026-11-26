@@ -433,7 +433,7 @@ class MoviTrackWindow(QWidget):
         self.video_frame_label.setText(f"Frame {f} / {len(self.stack) - 1}")
 
     def edit_mask(self):
-        from preparatrium.gui.movitrack_mask_editor import MaskEditorDialog
+        from preparatrium.gui.movitrack.mask_editor import MaskEditorDialog
         calib = pixel_size_nm(self.meta, self.stack.shape[1:])
         z_amp = None if self.meta.get("video_intensity_only") else (
             self.meta.get("z_display_max_nm") or self.meta.get("z_scale_max_nm"))
@@ -476,7 +476,7 @@ class MoviTrackWindow(QWidget):
         self._refresh_video()
 
     def select_roi(self):
-        from preparatrium.gui.movitrack_mask_editor import RoiPickerDialog
+        from preparatrium.gui.movitrack.mask_editor import RoiPickerDialog
         dlg = RoiPickerDialog(self.raw_stack.mean(axis=0), parent=self)
         if dlg.exec() and dlg.roi:
             self.roi = dlg.roi
@@ -491,7 +491,7 @@ class MoviTrackWindow(QWidget):
     def track_polymer(self):
         """Open the selected-polymer tracker: click a polymer, split it into segments,
         follow each segment and decompose the motion (see core/polymer_track.py)."""
-        from preparatrium.gui.polymer_tracker_dialog import PolymerTrackerDialog
+        from preparatrium.gui.polymers.polymer_tracker_dialog import PolymerTrackerDialog
         dlg = PolymerTrackerDialog(self.stack, self.raw_stack, self._analysis_masks(),
                                    meta=self.meta, parent=self)
         dlg.exec()

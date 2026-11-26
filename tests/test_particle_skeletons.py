@@ -7,8 +7,8 @@ import pytest
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog
 
 from preparatrium.core.movitrack import particle_vectors
-from preparatrium.gui.movitrack_mask_editor import MaskEditorDialog
-from preparatrium.gui.movitrack_window import MoviTrackWindow, _particle_skeleton_figure
+from preparatrium.gui.movitrack.mask_editor import MaskEditorDialog
+from preparatrium.gui.movitrack.movitrack_window import MoviTrackWindow, _particle_skeleton_figure
 
 
 def test_track_snapshots_match_vector_data_and_include_per_track_frame_numbers(monkeypatch):
@@ -135,7 +135,7 @@ def test_editor_applied_settings_are_used_restored_and_saved(monkeypatch, tmp_pa
     window.edit_mask()
     assert seen[-1] == expected
     path = tmp_path / "masked.npz"
-    monkeypatch.setattr("preparatrium.gui.movitrack_window.save_dialog", lambda *args: (str(path), ""))
+    monkeypatch.setattr("preparatrium.gui.movitrack.movitrack_window.save_dialog", lambda *args: (str(path), ""))
     window.save_masked_video()
     loaded = MoviTrackWindow(np.zeros_like(masks, dtype=np.uint8))
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(path), ""))

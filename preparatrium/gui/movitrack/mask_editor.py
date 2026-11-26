@@ -43,7 +43,7 @@ from preparatrium.core.processing.segmentation import (
     BACKGROUNDS, DEFAULT_PARAMS, METHODS, apply_brightness_contrast, segment_frame,
     temporal_majority, temporal_watershed,
 )
-from preparatrium.gui.movitrack_msd_panel import MsdPanel
+from preparatrium.gui.movitrack.msd_panel import MsdPanel
 from preparatrium.core.session import default_filename, name_from_path
 from preparatrium.gui.widgets.file_dialogs import save_dialog
 from preparatrium.core.annotations import COLOR_PALETTES

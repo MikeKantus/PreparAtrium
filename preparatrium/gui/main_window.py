@@ -6,12 +6,13 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, QPropertyAnimation, QEasingCurve
 
-from preparatrium.gui.afm_loader import AFMLoaderWidget
-from preparatrium.gui.drift_panel import DriftWindow
+from preparatrium.gui.loader.loader_panel import AFMLoaderWidget
+from preparatrium.gui.drift.drift_panel import DriftWindow
 from preparatrium.core.kymograph.model import KymoModel
-from preparatrium.gui.kymo_canvas import KymoCanvas
-from preparatrium.gui.kymo_panel import KymoPanel# asegúrate de tener este archivo
+from preparatrium.gui.kymograph.kymo_canvas import KymoCanvas
+from preparatrium.gui.kymograph.kymo_panel import KymoPanel# asegúrate de tener este archivo
 from PySide6.QtGui import QPainter
+from preparatrium.gui.widgets.vertical_button import VerticalButton
 
 class MainWindow(QMainWindow):
     def __init__(self):
@@ -444,34 +445,4 @@ class MainWindow(QMainWindow):
         animation.setEndValue([350, 800, 350])
         animation.setEasingCurve(Qt.EasingCurve.OutCubic)
         animation.start()
-class VerticalButton(QLabel):
-    def __init__(self, text, parent=None):
-        super().__init__(parent)
-        self.setText(text)
-        self.setAlignment(Qt.AlignCenter)
-        self.setFixedWidth(40)
-        self.setFixedHeight(200)
-        self.setStyleSheet("""
-            QLabel {
-                background-color: rgba(40,40,40,180);
-                border: 1px solid rgba(255,255,255,120);
-                border-radius: 6px;
-                color: white;
-                font-weight: bold;
-                padding: 6px;
-            }
-        """)
-
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.translate(self.width()/2, self.height()/2)
-        painter.rotate(90)
-        painter.translate(-self.height()/2, -self.width()/2)
-        super().paintEvent(event)
-
-    def mousePressEvent(self, event):
-        self.clicked()
-
-    def clicked(self):
-        print("Vertical button clicked")
 

@@ -247,7 +247,7 @@ modules.)
 | `gui/movitrack_window.py` residence computation in `compute_heatmap`, `_panorama`, `_static_mask` math | `core/movitrack/heatmap.py` |
 | `gui/movitrack_window.py` CSV writing in `export_*` | `core/movitrack/export.py` |
 | `gui/movitrack_mask_editor.py` `_display_range`, measurement in `_measure`, CSV in `_export_csv` | `core/polymers/measurements.py`, `core/movitrack/export.py` |
-| `gui/polymer_tracker_dialog.py` `_get_component_by_label`, `_pixel_size_nm` (duplicate), CSV in `export_csvs` | `core/polymers/object_tracking.py`, `core/movitrack/frames.py` (kept as separate function, not merged), `core/movitrack/export.py` |
+| `gui/polymer_tracker_dialog.py` `_get_component_by_label`, `_pixel_size_nm` (duplicate), CSV in `export_csvs` | `core/polymers/object_tracking.py`, `core/movitrack/frames.py` (identical code, merged in step 3.8), `core/movitrack/export.py` |
 
 ### GUI files
 
@@ -453,6 +453,23 @@ Most drift computation was already in core (now `core/drift/`). Moved from `gui/
   - `PolymerDetectionDialog`, which already calls `KymoModel.detect_polymers` → `core/kymograph/polymer_detection.py`;
   - the mask editor's `_segment_all`, `_apply_watershed` and `_detect`, which loop over frames with a progress dialog and already call `core` functions.
 - New baseline test, recorded before this step: the tracker's *Run* (tracking result + status line).
+
+### 3.10a GUI files into sub-packages
+- `git mv` only, plus import rewriting (also in tests and `run_analyticum.py`):
+
+| Old | New |
+|---|---|
+| `gui/afm_loader.py` | `gui/loader/loader_panel.py` |
+| `gui/drift_panel.py` | `gui/drift/drift_panel.py` |
+| `gui/kymo_panel.py`, `kymo_canvas.py`, `kymo_analyzer.py`, `kymo_manager.py` | `gui/kymograph/` (same names) |
+| `gui/movitrack_window.py` | `gui/movitrack/movitrack_window.py` |
+| `gui/movitrack_mask_editor.py` | `gui/movitrack/mask_editor.py` |
+| `gui/movitrack_msd_panel.py` | `gui/movitrack/msd_panel.py` |
+| `gui/polymer_dialog.py`, `polymer_tracker_dialog.py` | `gui/polymers/` (same names) |
+| `gui/analyticum_window.py` | `gui/analyticum/analyticum_window.py` |
+
+- `VerticalButton` moved from `gui/main_window.py` to `gui/widgets/vertical_button.py`, and `PlotWindow` moved from the drift panel to `gui/drift/plot_window.py` (code unchanged).
+- One full-suite run crashed during garbage collection (B29, notes updated); the rerun passed.
 
 ## Original questions (answered above)
 

@@ -34,7 +34,7 @@ from scipy.ndimage import (
 from scipy.interpolate import UnivariateSpline
 from PySide6.QtGui import QPixmap, QImage, QIcon, QFont
 from AFMReader.asd import load_asd
-from preparatrium.gui.movitrack_window import MoviTrackWindow
+from preparatrium.gui.movitrack.movitrack_window import MoviTrackWindow
 from AFMReader.spm import load_spm
 from PySide6.QtCore import Qt, QTimer, QSize, QEvent
 from preparatrium.gui.widgets.wrapped_label import WrappedLabel

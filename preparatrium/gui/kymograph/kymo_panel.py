@@ -22,12 +22,12 @@ from PySide6.QtWidgets import (
     QCheckBox,
 )
 
-from preparatrium.gui.kymo_analyzer import KymoAnalyzer
-from preparatrium.gui.kymo_canvas import KymoCanvas
+from preparatrium.gui.kymograph.kymo_analyzer import KymoAnalyzer
+from preparatrium.gui.kymograph.kymo_canvas import KymoCanvas
 from preparatrium.core.kymograph.controller import KymoController
 from preparatrium.core.kymograph.model import KymoModel
-from preparatrium.gui.kymo_manager import KymoManager
-from preparatrium.gui.polymer_dialog import PolymerDetectionDialog
+from preparatrium.gui.kymograph.kymo_manager import KymoManager
+from preparatrium.gui.polymers.polymer_dialog import PolymerDetectionDialog
 from preparatrium.gui.styles.app_theme import section_title
 
 

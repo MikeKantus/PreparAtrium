@@ -17,8 +17,8 @@ from PySide6.QtWidgets import QApplication, QFileDialog
 
 from preparatrium.core import session as session_name
 from preparatrium.gui.widgets import file_dialogs
-from preparatrium.gui.movitrack_mask_editor import MaskEditorDialog
-from preparatrium.gui.movitrack_window import MoviTrackWindow
+from preparatrium.gui.movitrack.mask_editor import MaskEditorDialog
+from preparatrium.gui.movitrack.movitrack_window import MoviTrackWindow
 
 
 @pytest.fixture
@@ -108,7 +108,7 @@ def test_movitrack_passes_source_filename_to_mask_editor(monkeypatch):
         def exec(self):
             pass
 
-    monkeypatch.setattr("preparatrium.gui.movitrack_mask_editor.MaskEditorDialog", FakeDialog)
+    monkeypatch.setattr("preparatrium.gui.movitrack.mask_editor.MaskEditorDialog", FakeDialog)
     window = SimpleNamespace(
         stack=np.zeros((2, 8, 8)), raw_stack=np.zeros((2, 8, 8)),
         meta={"source_files": [os.path.join("folder", "experiment.tif")]},

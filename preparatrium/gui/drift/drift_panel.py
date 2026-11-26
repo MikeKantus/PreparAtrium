@@ -41,6 +41,7 @@ from preparatrium.core.export.render import display_uint8
 from preparatrium.core.export.video import open_xvid_writer, write_export_metadata, write_alpha_png, json_default
 from preparatrium.core.io.video import read_avi_frames
 from preparatrium.gui.widgets.qimage import numpy_to_qimage_copy
+from preparatrium.gui.drift.plot_window import PlotWindow
 
 
 # ============================================================
@@ -54,37 +55,6 @@ from preparatrium.gui.widgets.qimage import numpy_to_qimage_copy
 #                   DRIFT PLOT WINDOW
 # ============================================================
 
-class PlotWindow(QDialog):
-    def __init__(self, drifts, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle("Drift plot")
-        self.resize(600, 400)
-
-        # Create a Matplotlib figure and render it into a PNG buffer.
-        fig, ax = plt.subplots()
-        ax.plot(drifts[:, 1], label="dx")
-        ax.plot(drifts[:, 0], label="dy")
-        ax.set_xlabel("Frame")
-        ax.set_ylabel("Drift (pixels)")
-        ax.legend()
-        fig.tight_layout()
-
-        buf = io.BytesIO()
-        fig.canvas.print_png(buf)
-        buf.seek(0)
-        img = QImage.fromData(buf.getvalue())
-        pix = QPixmap.fromImage(img)
-
-        # Show the plot in a QLabel inside a QDialog (without plt.show()).
-        label = QLabel(self)
-        label.setPixmap(pix.scaled(self.width(), self.height(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
-
-        layout = QVBoxLayout(self)
-        layout.addWidget(label)
-        self.setLayout(layout)
-
-        # Close the Matplotlib figure to release memory.
-        plt.close(fig)
 
 # ============================================================
 #                   DRIFT WINDOW (FULLY FIXED)
@@ -510,7 +480,7 @@ class DriftWindow(QWidget):
             self.status_label.setText("No current stack available")
             return
 
-        from preparatrium.gui.kymo_panel import KymoPanel
+        from preparatrium.gui.kymograph.kymo_panel import KymoPanel
         self.kymo_window = KymoPanel(stack=self.current_stack, meta=self.meta)
         self.kymo_window.show()
 
@@ -520,7 +490,7 @@ class DriftWindow(QWidget):
             self.status_label.setText("No current stack available")
             return
 
-        from preparatrium.gui.movitrack_window import MoviTrackWindow
+        from preparatrium.gui.movitrack.movitrack_window import MoviTrackWindow
         self.movitrack_window = MoviTrackWindow(stack=self.current_stack, meta=self.meta)
         self.movitrack_window.show()
 

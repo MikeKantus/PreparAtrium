@@ -28,7 +28,7 @@ pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning",
 #                   Helpers driving the AFM Loader
 # ==================================================================
 def make_loader(qapp):
-    from preparatrium.gui.afm_loader import AFMLoaderWidget
+    from preparatrium.gui.loader.loader_panel import AFMLoaderWidget
     return AFMLoaderWidget()
 
 
@@ -390,7 +390,7 @@ def drift_input(qapp, data):
 
 
 def make_drift(stack, meta):
-    from preparatrium.gui.drift_panel import DriftWindow
+    from preparatrium.gui.drift.drift_panel import DriftWindow
     return DriftWindow(stack, meta)
 
 
@@ -530,7 +530,7 @@ def test_kymograph_panorama_and_polymers(kymo_model):
 
 @pytest.fixture
 def kymo_controller(kymo_model):
-    from preparatrium.gui.kymo_analyzer import KymoAnalyzer
+    from preparatrium.gui.kymograph.kymo_analyzer import KymoAnalyzer
     from preparatrium.core.kymograph.controller import KymoController
     ctrl = KymoController(KymoAnalyzer(None, None))
     kymo = kymo_model.generate_kymograph(LINE, radius_px=1)["kymo"]
@@ -598,7 +598,7 @@ def movitrack_input(drift_input):
 
 
 def make_movitrack(stack, meta):
-    from preparatrium.gui.movitrack_window import MoviTrackWindow
+    from preparatrium.gui.movitrack.movitrack_window import MoviTrackWindow
     return MoviTrackWindow(stack=stack, meta=meta)
 
 
@@ -634,7 +634,7 @@ def test_movitrack_particle_vectors(qapp):
 
 
 def test_mask_editor_segmentation_and_polymers(qapp):
-    from preparatrium.gui.movitrack_mask_editor import MaskEditorDialog
+    from preparatrium.gui.movitrack.mask_editor import MaskEditorDialog
     frames, _ = polymer_stack()
     dlg = MaskEditorDialog(frames, px_x_nm=2.0, px_y_nm=2.0, dt_s=0.5)
     dlg._segment_all()
@@ -648,7 +648,7 @@ def test_mask_editor_segmentation_and_polymers(qapp):
 
 
 def test_msd_tracking_and_tracers(qapp):
-    from preparatrium.gui.movitrack_mask_editor import MaskEditorDialog
+    from preparatrium.gui.movitrack.mask_editor import MaskEditorDialog
     img = blob_stack()
     dlg = MaskEditorDialog(img, px_x_nm=2, px_y_nm=2, dt_s=0.5)
     p = dlg.msd_panel
@@ -703,8 +703,8 @@ def test_polymer_track_end_to_end():
 
 
 def test_kymo_polymer_dialog_preview(qapp, kymo_model):
-    from preparatrium.gui.polymer_dialog import PolymerDetectionDialog
-    from preparatrium.gui.kymo_panel import KymoPanel
+    from preparatrium.gui.polymers.polymer_dialog import PolymerDetectionDialog
+    from preparatrium.gui.kymograph.kymo_panel import KymoPanel
     panel = KymoPanel(kymo_model.stack, kymo_model.meta)
     dlg = PolymerDetectionDialog(panel)
     dlg.run_preview()
@@ -861,8 +861,8 @@ def _csv_texts(folder):
 
 def test_movitrack_exports_files(qapp, tmp_path, monkeypatch):
     """MoviTrack exports: masked video, heatmap/vector CSVs, profiles, MSD, polymer track (step 3.8)."""
-    from preparatrium.gui.movitrack_mask_editor import MaskEditorDialog
-    from preparatrium.gui.polymer_tracker_dialog import PolymerTrackerDialog
+    from preparatrium.gui.movitrack.mask_editor import MaskEditorDialog
+    from preparatrium.gui.polymers.polymer_tracker_dialog import PolymerTrackerDialog
     from preparatrium.core.polymers.segment_motion import analyze_selected_polymer
     out = tmp_path / "exp"
     out.mkdir()
@@ -922,7 +922,7 @@ def test_movitrack_exports_files(qapp, tmp_path, monkeypatch):
 
 def test_polymer_tracker_run(qapp):
     """Polymer tracker *Run*: tracking result and the summary in the status line (step 3.9)."""
-    from preparatrium.gui.polymer_tracker_dialog import PolymerTrackerDialog
+    from preparatrium.gui.polymers.polymer_tracker_dialog import PolymerTrackerDialog
     frames, masks = polymer_stack()
     meta = {"x_range_nm": 192.0, "y_range_nm": 192.0, "x_pixels": 96, "y_pixels": 96, "real_fps": 2.0}
     u8 = np.clip(frames / max(float(frames.max()), 1e-9) * 255, 0, 255).astype(np.uint8)

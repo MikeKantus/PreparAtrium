@@ -92,8 +92,8 @@ def test_full_workflow(main_window, data, qapp):
 
 
 def test_movitrack_subdialogs_open(qapp, data):
-    from preparatrium.gui.movitrack_mask_editor import MaskEditorDialog
-    from preparatrium.gui.movitrack_window import MoviTrackWindow
+    from preparatrium.gui.movitrack.mask_editor import MaskEditorDialog
+    from preparatrium.gui.movitrack.movitrack_window import MoviTrackWindow
     stack = np.random.default_rng(0).random((5, 40, 40)).astype(np.float32)
     win = MoviTrackWindow(stack=stack, meta={})
     win.show()
@@ -120,7 +120,7 @@ def test_main_window_kymo_with_stack(main_window, data, qapp):
 
 
 def test_analyticum_window_starts(qapp, data):
-    from preparatrium.gui.analyticum_window import AnalyticumWindow
+    from preparatrium.gui.analyticum.analyticum_window import AnalyticumWindow
     win = AnalyticumWindow()
     win.show()
     qapp.processEvents()
