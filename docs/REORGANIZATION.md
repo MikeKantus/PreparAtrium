@@ -471,6 +471,31 @@ Most drift computation was already in core (now `core/drift/`). Moved from `gui/
 - `VerticalButton` moved from `gui/main_window.py` to `gui/widgets/vertical_button.py`, and `PlotWindow` moved from the drift panel to `gui/drift/plot_window.py` (code unchanged).
 - One full-suite run crashed during garbage collection (B29, notes updated); the rerun passed.
 
+### 3.10b Loader split into mixins
+- `AFMLoaderWidget` (`gui/loader/loader_panel.py`) now inherits from ten mixin classes, one file each, plus `QWidget`. Every method moved verbatim (decision 3):
+
+| File | Mixin | Methods |
+|---|---|---|
+| `file_browser.py` | `FileBrowserMixin` | folder preview, enter / up / open folder or files, explorer, parent combo, file preview |
+| `file_selection.py` | `FileSelectionMixin` | `_populate_from_folder`, `_populate_from_file_list`, `on_list_selection_changed`, `_on_toggle_mixed_sizes` |
+| `metadata_panel.py` | `MetadataPanelMixin` | `resolve_meta_value`, `_read_metadata_jpk`, `load_tiff_with_metadata`, `_read_file_to_frames`, `update_metadata_panel` |
+| `video_panel.py` | `VideoPanelMixin` | `load_video`, `edit_video_calibration` |
+| `filters_panel.py` | `FiltersPanelMixin` | basic and advanced filters, histogram / grayscale range, accept / restart, history |
+| `advanced_tools.py` | `AdvancedToolsMixin` | object mask, masked flatten, FFT clean, remove lines |
+| `preview.py` | `PreviewMixin` | `_preview_target`, `_raw_frame`, `_overlay_frame`, `update_preview`, `_update_colorbar` |
+| `playback.py` | `PlaybackMixin` | play / stop / speed / frame stepping |
+| `save_panel.py` | `SavePanelMixin` | `send_to_drift`, `open_movitrack`, `save_metadata_and_video`, `save_frame_and_metadata` |
+| `templates_panel.py` | `TemplatesPanelMixin` | template builder methods |
+
+- Some methods stay in `loader_panel.py`: the `processed_stack` property, both `closeEvent` definitions (B25: the later one still wins), `resizeEvent`, `eventFilter`, `_load_settings`, and the `AFMLoaderWindow` alias.
+- `__init__` (783 lines) was cut at its section comments into `_build_<section>()` methods. They are called in the same order. Local layouts that one section creates and a later one uses are passed as arguments and return values (for example `top_bar`, `level_grid`, `explorer_col`). The *Window / state / fonts* part and *Timer + initial load* stay in `__init__`. Each `_build_*` lives in the file of its topic; the layout and connection sections stay in `loader_panel.py`.
+- Automatic checks:
+  - every old method has an identical AST in the new class;
+  - every global name a method uses is bound to the same object as in the old module (this matters for the doubly imported `median_filter` / `gaussian_filter`);
+  - no closure captures a local that is assigned again later in `__init__`;
+  - flake8 finds no undefined names.
+- Test harness: `tests/conftest.py` now closes leftover windows and collects garbage after each test (B29). Before, full runs crashed now and then; with it, 3 out of 3 runs passed and the suite runs in 55 s instead of 207 s.
+
 ## Original questions (answered above)
 
 1. **Example data move:** OK to move the data folders into `examples/` with the names above (git

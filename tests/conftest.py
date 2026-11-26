@@ -84,6 +84,29 @@ def isolated_env(tmp_path, monkeypatch):
     baseline_store.register_path(ROOT, "<REPO>")
     yield tmp_path
     session_name.set_session_name("")
+    _release_gui_objects()
+
+
+def _release_gui_objects():
+    """Close the windows a test left open and collect garbage now, not at a random later point (B29).
+
+    Test harness only: the app is not changed. Without this, Python sometimes collected Qt / matplotlib
+    objects of an earlier test in the middle of a later one and the process crashed (see docs/bugs/B29).
+    """
+    import gc
+    if "matplotlib.pyplot" in sys.modules:
+        sys.modules["matplotlib.pyplot"].close("all")
+    if "PySide6.QtWidgets" in sys.modules:
+        from PySide6.QtWidgets import QApplication
+        app = QApplication.instance()
+        if app is not None:
+            for w in app.topLevelWidgets():
+                w.close()
+                w.deleteLater()
+            app.processEvents()
+            from PySide6.QtCore import QCoreApplication, QEvent
+            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    gc.collect()
 
 
 @pytest.fixture

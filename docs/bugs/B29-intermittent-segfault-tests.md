@@ -36,3 +36,10 @@ Observed crash locations:
   (fixture `editor` in `tests/test_movitrack_exports.py`; step 3.10a, which only moved files). The faulthandler
   output says "Garbage-collecting". This suggests that a Qt or matplotlib object from an earlier test is
   collected after its C++ side is gone.
+- During garbage collection inside matplotlib in `test_polymer_tracker_run` (step 3.10b).
+
+Test-side mitigation (step 3.10b, `tests/conftest.py` `_release_gui_objects`): after each test, all open
+top-level windows are closed and deleted, matplotlib figures are closed and `gc.collect()` runs. With this,
+3 out of 3 full runs passed, and the suite also became about 4× faster (55 s instead of 207 s), because windows
+left over from earlier tests no longer keep running. The app itself is unchanged, so the underlying problem
+(Qt/matplotlib objects collected in the wrong order) is still open for the app.

@@ -100,6 +100,16 @@ from playnano.processing.filters import (
     gaussian_filter,
     vertical_flip,
 )
+from preparatrium.gui.loader.file_browser import FileBrowserMixin
+from preparatrium.gui.loader.file_selection import FileSelectionMixin
+from preparatrium.gui.loader.metadata_panel import MetadataPanelMixin
+from preparatrium.gui.loader.video_panel import VideoPanelMixin
+from preparatrium.gui.loader.filters_panel import FiltersPanelMixin
+from preparatrium.gui.loader.advanced_tools import AdvancedToolsMixin
+from preparatrium.gui.loader.preview import PreviewMixin
+from preparatrium.gui.loader.playback import PlaybackMixin
+from preparatrium.gui.loader.save_panel import SavePanelMixin
+from preparatrium.gui.loader.templates_panel import TemplatesPanelMixin
 
 try:
     from playnano.io.loader import load_afm_stack
@@ -123,7 +133,19 @@ except Exception as e:
 
     
 
-class AFMLoaderWidget(QWidget):
+class AFMLoaderWidget(
+    FileBrowserMixin,
+    FileSelectionMixin,
+    MetadataPanelMixin,
+    VideoPanelMixin,
+    FiltersPanelMixin,
+    AdvancedToolsMixin,
+    PreviewMixin,
+    PlaybackMixin,
+    SavePanelMixin,
+    TemplatesPanelMixin,
+    QWidget,
+):
     # Any new preview (filters, accept, reload...) drops the live object mask
     @property
     def processed_stack(self):
@@ -163,583 +185,204 @@ class AFMLoaderWidget(QWidget):
         self.btn_font = QFont()
         self.btn_font.setPointSize(10)
 
-        # ============================================================
-        #  A1 + A2 — FOLDERS AND FILES EXPLORER
-        # ============================================================
-
-        # Top bar
-        self.combo_parent_files = QComboBox()
-        font_small = QFont()
-        font_small.setPointSize(8)
-        self.combo_parent_files.setFont(font_small)
-        self.combo_parent_files.setSizeAdjustPolicy(QComboBox.AdjustToContents)
-        self.combo_parent_files.setMinimumContentsLength(20)
-        self.combo_parent_files.setMaximumWidth(300)
-
-        self.btn_refresh_files = QToolButton()
-        self.btn_refresh_files.setText("Refresh")
-        self.btn_up = QPushButton("Up")
-        self.btn_open_in_explorer = QToolButton()
-        self.btn_open_in_explorer.setText("Open folder")
-
-        top_bar = QHBoxLayout()
-        top_buttonsOpen = QHBoxLayout()
-        top_buttonsOpen.addWidget(self.combo_parent_files)
-        
-        top_folders = QHBoxLayout() 
-        top_folders.addWidget(self.btn_open_in_explorer)
-        top_folders.addWidget(self.btn_refresh_files)
-        top_folders.addWidget(self.btn_up)
-        
-
-        # Session name (default prefix for every saved file)
-        self.edit_session_name = QLineEdit()
-        self.edit_session_name.setPlaceholderText("Name used as prefix when saving files")
-        self.edit_session_name.textEdited.connect(set_session_name)
-
-        # Folder preview (A1)
-        self.list_file_preview = QListWidget()
-        self.list_file_preview.setViewMode(QListWidget.IconMode)
-        self.list_file_preview.setIconSize(QSize(64, 48))
-        self.list_file_preview.setMaximumHeight(350)
-        self.list_file_preview.setSizePolicy(QSizePolicy.MinimumExpanding, QSizePolicy.Expanding)
-        self.list_file_preview.setMinimumWidth(150)
-
-        self.list_file_preview.setWrapping(True)
-        self.list_file_preview.setFlow(QListView.LeftToRight)
-        self.list_file_preview.setResizeMode(QListWidget.Adjust)
-        self.list_file_preview.setMovement(QListWidget.Static)
-        self.list_file_preview.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.list_file_preview.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        self.list_file_preview.setGridSize(QSize(75,75))  # ← Controls how many items fit per row
-        self.list_file_preview.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        
-        # File list (A2)
-        self.list_files = QListWidget()
-        self.list_files.setIconSize(QSize(48, 48))
-        self.list_files.setSelectionMode(QListWidget.ExtendedSelection)
-        self.list_files.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        # Allow mixed sizes (A2)
-        self.chk_allow_mixed_sizes = QCheckBox("Allow mixed images")
-        self.chk_allow_mixed_sizes.setChecked(False)
+        top_bar, top_buttonsOpen, top_folders = self._build_file_browser()
 
 
-        # ============================================================
-        #  B1 — SIMPLE + ADVANCED FILTERS
-        # ============================================================
+        level_grid = self._build_filters()
 
-        # Simple filters
-        self.combo_level = QComboBox()
-        self.combo_level.addItems(["None", "Plane", "Line"])
-        self.combo_flatten = QComboBox()
-        self.combo_flatten.addItems(["None", "Histogram", "Polynomial"])
-        self.btn_apply = QPushButton("Apply filters")
-
-        level_grid = QGridLayout()
-        level_grid.addWidget(QLabel("Leveling"), 0, 0)
-        level_grid.addWidget(self.combo_level, 0, 1)
-        level_grid.addWidget(QLabel("Flatten"), 0, 2)
-        level_grid.addWidget(self.combo_flatten, 0, 3)
-        level_grid.addWidget(self.btn_apply, 0, 4)
-        level_grid.setColumnStretch(1, 1)
-        level_grid.setColumnStretch(3, 1)
-
-        # ============================================================
-        #  ADVANCED LEVELING (GROUP 1)
-        # ============================================================
-
-        self.group_advanced_level = QGroupBox("Advanced Leveling")
-        layout_advL = QVBoxLayout()
-        self.group_advanced_level.setStyleSheet("""
-            QGroupBox {
-                background-color: rgba(240, 240, 250, 50);
-                border: 1px solid rgba(150, 150, 200, 200);
-                border-radius: 4px;
-                margin-top: 4px;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 6px;
-                padding: 0 3px;
-            }
-        """)
-        layout_advL.setContentsMargins(4, 4, 4, 4)
-        layout_advL.setSpacing(4)
-        
-        plane_line_row = QHBoxLayout()
-
-        self.chk_plane_level = QCheckBox("Robust leveling")
-        plane_line_row.addWidget(self.chk_plane_level)
-
-        plane_line_row.addWidget(QLabel("Order"))
-        self.spin_plane_order = QSpinBox()
-        self.spin_plane_order.setRange(1, 3)
-        self.spin_plane_order.setFixedWidth(55)
-        plane_line_row.addWidget(self.spin_plane_order)
-
-        plane_line_row.addWidget(QLabel("Passes"))
-        self.spin_plane_iterations = QSpinBox()
-        self.spin_plane_iterations.setRange(1, 10)
-        self.spin_plane_iterations.setFixedWidth(55)
-        plane_line_row.addWidget(self.spin_plane_iterations)
-
-        plane_line_row.addWidget(QLabel("Line leveling"))
-        self.combo_line_level = QComboBox()
-        self.combo_line_level.addItems([
-            "No line leveling", "Median offset", "Median slope",
-            "Mean offset", "Mean slope"
-        ])
-        plane_line_row.addWidget(self.combo_line_level)
-
-        layout_advL.addLayout(plane_line_row)
-        self.group_advanced_level.setLayout(layout_advL)
+        self._build_leveling()
 
 
-        # ============================================================
-        #  ADVANCED SMOOTHING AND DENOISING (GROUP 2)
-        # ============================================================
-
-        self.group_advanced_smooth = QGroupBox("Advanced Smoothing and Denoising")
-        layout_SD = QVBoxLayout()
-        self.group_advanced_smooth.setStyleSheet("""
-            QGroupBox {
-                background-color: rgba(240, 255, 240, 50);
-                border: 1px solid rgba(150, 200, 150, 200);
-                border-radius: 4px;
-                margin-top: 4px;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 6px;
-                padding: 0 3px;
-            }
-        """)
-        layout_SD.setContentsMargins(4, 4, 4, 4)
-        layout_SD.setSpacing(4)
-        # Median + Kernel + Smooth dropdown
-        median_smooth_row = QHBoxLayout()
-
-        self.chk_median_filter = QCheckBox("Median filter")
-        median_smooth_row.addWidget(self.chk_median_filter)
-
-        median_smooth_row.addWidget(QLabel("Kernel"))
-        self.spin_median_size = QSpinBox()
-        self.spin_median_size.setRange(1, 15)
-        self.spin_median_size.setFixedWidth(55)
-        median_smooth_row.addWidget(self.spin_median_size)
-
-        median_smooth_row.addWidget(QLabel("Smooth"))
-        self.combo_smooth = QComboBox()
-        self.combo_smooth.addItems([
-            "None", "Gaussian smooth", "Kernel (mean) smooth", "Savitzky-Golay smooth"
-        ])
-        median_smooth_row.addWidget(self.combo_smooth)
-
-        layout_SD.addLayout(median_smooth_row)
-
-        # Smooth parameters
-        smooth_row = QHBoxLayout()
-
-        smooth_row.addWidget(QLabel("Sigma"))
-        self.spin_smooth_sigma = QDoubleSpinBox()
-        self.spin_smooth_sigma.setRange(0.1, 10.0)
-        self.spin_smooth_sigma.setFixedWidth(65)
-        smooth_row.addWidget(self.spin_smooth_sigma)
-
-        smooth_row.addWidget(QLabel("Window"))
-        self.spin_smooth_size = QSpinBox()
-        self.spin_smooth_size.setRange(3, 51)
-        self.spin_smooth_size.setFixedWidth(55)
-        smooth_row.addWidget(self.spin_smooth_size)
-
-        smooth_row.addWidget(QLabel("Order"))
-        self.spin_smooth_order = QSpinBox()
-        self.spin_smooth_order.setRange(1, 6)
-        self.spin_smooth_order.setFixedWidth(55)
-        smooth_row.addWidget(self.spin_smooth_order)
-
-        layout_SD.addLayout(smooth_row)
-
-        # Despike
-        despike_row = QHBoxLayout()
-
-        self.chk_despike = QCheckBox("Remove spikes")
-        despike_row.addWidget(self.chk_despike)
-
-        despike_row.addWidget(QLabel("Sigma"))
-        self.spin_despike_sigma = QSpinBox()
-        self.spin_despike_sigma.setRange(1, 10)
-        self.spin_despike_sigma.setFixedWidth(55)
-        despike_row.addWidget(self.spin_despike_sigma)
-
-        despike_row.addWidget(QLabel("Radius"))
-        self.spin_despike_neighborhood = QSpinBox()
-        self.spin_despike_neighborhood.setRange(1, 7)
-        self.spin_despike_neighborhood.setFixedWidth(55)
-        despike_row.addWidget(self.spin_despike_neighborhood)
-
-        layout_SD.addLayout(despike_row)
-
-        # Remove lines: pick two points on the preview, bad scan lines between
-        # them are replaced by the interpolation of the neighbouring lines.
-        self._line_points = []
-        self._preview_layout = {}
-        lines_row = QHBoxLayout()
-        self.btn_pick_lines = QPushButton("Remove lines: pick 2 points")
-        self.btn_pick_lines.setCheckable(True)
-        self.btn_pick_lines.toggled.connect(self._on_pick_lines_toggled)
-        lines_row.addWidget(self.btn_pick_lines)
-        self.chk_lines_all_frames = QCheckBox("All frames")
-        lines_row.addWidget(self.chk_lines_all_frames)
-        self.btn_apply_lines = QPushButton("Undo")
-        self.btn_apply_lines.setToolTip("Undo the last Remove lines (right-click on the preview to pick/remove)")
-        self.btn_apply_lines.clicked.connect(self._undo_remove_lines)
-        self._lines_undo = []
-        lines_row.addWidget(self.btn_apply_lines)
-        layout_SD.addLayout(lines_row)
-
-        self.group_advanced_smooth.setLayout(layout_SD)
+        self._build_smoothing()
        
-        # ============================================================
-        #  ADVANCED FLATTENING PANEL
-        # ============================================================
+        self._build_flattening()
 
-        self.group_advanced_flat = QGroupBox("Advanced Flattening")
-        layout_advF = QVBoxLayout()
-        self.group_advanced_flat.setStyleSheet("""
-            QGroupBox {
-                background-color: rgba(255, 240, 240, 50);
-                border: 1px solid rgba(200, 150, 200, 200);
-                border-radius: 4px;
-                margin-top: 4px;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 6px;
-                padding: 0 3px;
-            }
-        """)
-        layout_advF.setContentsMargins(4, 4, 4, 4)
-        layout_advF.setSpacing(4)
+        self._build_advanced_actions()
 
-        # --- Object detection (live mask drawn over the preview) ---
-        self.btn_detect_objects = QPushButton("Detect objects (live mask)")
-        self.btn_detect_objects.setCheckable(True)
-        self.btn_detect_objects.toggled.connect(self._on_detect_toggled)
+        self._build_video_display()
 
-        self.combo_detect_method = QComboBox()
-        self.combo_detect_method.addItems(SEG_METHODS)
-        self.combo_detect_background = QComboBox()
-        self.combo_detect_background.addItems(SEG_BACKGROUNDS)
-        self.combo_detect_background.setCurrentText("Plane")
-        self.combo_detect_polarity = QComboBox()
-        self.combo_detect_polarity.addItems(["Bright objects", "Dark objects"])
-        self.combo_detect_polarity.setCurrentIndex(1)
+        self._build_save()
 
-        # Threshold offset in % of the data range; smoothing sigma in px
-        self.slider_detect_threshold = QSlider(Qt.Horizontal)
-        self.slider_detect_threshold.setRange(-50, 50)
-        self.slider_detect_threshold.setValue(0)
+        self._build_history()
 
-        self.slider_detect_smoothing = QSlider(Qt.Horizontal)
-        self.slider_detect_smoothing.setRange(0, 10)
-        self.slider_detect_smoothing.setValue(1)
+        display_box, play_row, speed_row = self._build_display_playback()
 
-        detect_layout = QGridLayout()
-        detect_layout.addWidget(QLabel("Method"), 0, 0)
-        detect_layout.addWidget(self.combo_detect_method, 0, 1)
-        detect_layout.addWidget(QLabel("Background"), 0, 2)
-        detect_layout.addWidget(self.combo_detect_background, 0, 3)
-        detect_layout.addWidget(QLabel("Objects"), 1, 0)
-        detect_layout.addWidget(self.combo_detect_polarity, 1, 1, 1, 3)
-        detect_layout.addWidget(QLabel("Threshold offset (%)"), 2, 0)
-        detect_layout.addWidget(self.slider_detect_threshold, 2, 1, 1, 3)
-        detect_layout.addWidget(QLabel("Smoothing (px)"), 3, 0)
-        detect_layout.addWidget(self.slider_detect_smoothing, 3, 1, 1, 3)
+        self._build_connections()
+        explorer_col, files_col, filters_col, history_col, video_col = self._build_sections(level_grid, top_bar, top_buttonsOpen, top_folders)
 
-        # Masked flatten model (Gwyddion / TopoStats style)
-        self.spin_flat_order = QSpinBox()
-        self.spin_flat_order.setRange(1, 3)
-        self.spin_flat_order.setValue(1)
-        self.combo_flat_rows = QComboBox()
-        self.combo_flat_rows.addItems(ROW_METHODS)
-        self.spin_flat_grow = QSpinBox()
-        self.spin_flat_grow.setRange(0, 30)
-        self.spin_flat_grow.setValue(3)
-        detect_layout.addWidget(QLabel("Plane order"), 4, 0)
-        detect_layout.addWidget(self.spin_flat_order, 4, 1)
-        detect_layout.addWidget(QLabel("Mask grow (px)"), 4, 2)
-        detect_layout.addWidget(self.spin_flat_grow, 4, 3)
-        detect_layout.addWidget(QLabel("Row alignment"), 5, 0)
-        detect_layout.addWidget(self.combo_flat_rows, 5, 1, 1, 3)
-        detect_layout.setColumnStretch(1, 1)
-        detect_layout.setColumnStretch(3, 1)
-        for w in (self.combo_detect_method, self.combo_detect_background, self.combo_detect_polarity):
-            w.currentIndexChanged.connect(self._refresh_mask_overlay)
-        for w in (self.slider_detect_threshold, self.slider_detect_smoothing):
-            w.valueChanged.connect(self._refresh_mask_overlay)
-
-        # --- Advanced flatten ---
-        self.btn_apply_adv_flat = QPushButton("Apply advanced flatten")
-        self.btn_apply_adv_flat.clicked.connect(self._apply_advanced_flatten)
-
-        # --- FFT cleaning ---
-        self.btn_apply_fft = QPushButton("Apply FFT artifact removal")
-        self.btn_apply_fft.clicked.connect(self._apply_fft_clean)
-
-        # Add widgets to panel
-        layout_advF.addWidget(self.btn_detect_objects)
-        layout_advF.addLayout(detect_layout)
-        buttons_advF = QHBoxLayout()
-        buttons_advF.addWidget(self.btn_apply_adv_flat)
-        buttons_advF.addWidget(self.btn_apply_fft)
-
-        layout_advF.addLayout(buttons_advF)
-
-
-        self.group_advanced_flat.setLayout(layout_advF)
-
-        # ============================================================
-        #  ADVANCED ACTIONS (GROUP 3)
-        # ============================================================
-
-        self.group_advanced_actions = QGroupBox("Advanced Actions")
-        layout_PB = QHBoxLayout()
-        self.group_advanced_actions.setStyleSheet("""
-            QGroupBox {
-                background-color: rgba(255, 255, 240, 50);
-                border: 1px solid rgba(200, 150, 150, 200);
-                border-radius: 4px;
-                margin-top: 4px;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 6px;
-                padding: 0 3px;
-            }
-        """)
-        layout_PB.setContentsMargins(4, 4, 4, 4)
-        layout_PB.setSpacing(4)
-
-        self.btn_apply_advanced = QPushButton("Apply Advanced")
-        self.btn_accept = QPushButton("Accept preview")
-        self.btn_restart = QPushButton("Restart editing")
-
-        layout_PB.addWidget(self.btn_apply_advanced)
-        layout_PB.addWidget(self.btn_accept)
-        layout_PB.addWidget(self.btn_restart)
-
-        self.group_advanced_actions.setLayout(layout_PB)
-
-        # ============================================================
-        #  C1 — VIDEO DISPLAY
-        # ============================================================
-
-        self.label_preview = QLabel("Preview")
-        self.label_preview.setAlignment(Qt.AlignCenter)
-        self.label_preview.setMinimumSize(480, 360)
-        self.label_preview.setMaximumSize(1280, 960)
-        self.label_preview.installEventFilter(self)
-
-        # ============================================================
-        #  D1 — SAVE + DRIFT
-        # ============================================================
-
-        self.group_send_to = QGroupBox("Send To")
-        layout_ST = QHBoxLayout()
-        self.group_send_to.setStyleSheet("""
-            QGroupBox {
-                background-color: rgba(240, 255, 255, 50);
-                border: 1px solid rgba(200, 200, 150, 200);
-                border-radius: 4px;
-                margin-top: 4px;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 6px;
-                padding: 0 3px;
-            }
-        """)
-        layout_ST.setContentsMargins(4, 4, 4, 4)
-        layout_ST.setSpacing(4)
-
-        self.btn_send = QPushButton("Drift correction")
-        self.btn_open_movitrack = QPushButton("MoviTrack")
-        self.btn_save = QPushButton("Save Video")
-        self.btn_save_frame = QPushButton("Save frame")
-
-        layout_ST.addWidget(self.btn_send)
-        layout_ST.addWidget(self.btn_open_movitrack)
-        layout_ST.addWidget(self.btn_save)
-        layout_ST.addWidget(self.btn_save_frame)
-
-        self.group_send_to.setLayout(layout_ST)       
-
-        self.group_load_from = QGroupBox("Load from")
-        self.group_load_from.setStyleSheet("""
-            QGroupBox {
-                background-color: rgba(255, 240, 255, 50);
-                border: 1px solid rgba(200, 150, 200, 200);
-                border-radius: 4px;
-                margin-top: 4px;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 6px;
-                padding: 0 3px;
-            }
-        """)
-        layout_load = QHBoxLayout(self.group_load_from)
-        self.btn_load_video = QPushButton("Video...")
-        self.btn_video_calibration = QPushButton("Video calibration...")
-        self.btn_video_calibration.setEnabled(False)
-        layout_load.addWidget(self.btn_load_video)
-        layout_load.addWidget(self.btn_video_calibration)
-
-        # ============================================================
-        #  B2 — HISTORIAL
-        # ============================================================
-        self.btn_delete_history = QPushButton()
-        self.btn_delete_history.setText("Delete history")
-
-        self.list_history = QListWidget()
-        self.list_templates = QListWidget()
-        self.list_templates.addItem("HS-AFM standard")
-        self.list_templates.itemClicked.connect(self._on_template_clicked)
-        delete_history = QHBoxLayout()
-        delete_history.addWidget(self.btn_delete_history)
-        self.btn_load_template = QPushButton("Load template")
+        template_col = self._build_template_panel()
        
 
-        delete_history.addWidget(self.btn_load_template)
+
+        display_col, meta_col = self._build_display_columns(display_box, play_row, speed_row)
 
 
-        self.meta["processing_templates"]["HS-AFM standard"] = [
-            ("plane", {"order": 1, "robust": True, "iters": 3}),
-            ("line", {"method": "median", "fit": "offset"}),
-            ("median", {"size": 3}),
-            ("despike", {"k_sigma": 3, "neigh": 3}),
-            ("smooth", {"method": "Gaussian smooth", "sigma": 1.0}),
-        ]
+        self._build_grid(display_col, explorer_col, files_col, filters_col, history_col, meta_col, template_col, video_col)
 
         # ============================================================
-        #  D2 — DISPLAY + PLAYBACK + METADATA
+        #  TIMER + INITIAL LOAD
         # ============================================================
 
-        # Display box
-        display_box = QGroupBox("Display")
-        display_box.setStyleSheet("""
-            QGroupBox {
-                background-color: rgba(240, 240, 255, 50);
-                border: 1px solid rgba(150, 150, 200, 200);
-                border-radius: 4px;
-                margin-top: 4px;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 6px;
-                padding: 0 3px;
-            }
-        """)
-        display_grid = QGridLayout(display_box)
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._advance_frame)
 
-        self.slider_lower = QSlider(Qt.Horizontal)
-        self.slider_upper = QSlider(Qt.Horizontal)
-        self.slider_lower.setRange(0, 100)
-        self.slider_upper.setRange(0, 100)
-        self.slider_upper.setValue(100)
-        self.checkbox_overlay =  QCheckBox("Overlay timestamp")
-        self.checkbox_overlay_frame = QCheckBox("Overlay frame #")
-        self.combo_overlay_text_size = QComboBox()
-        self.combo_overlay_text_size.addItems(["Small", "Medium", "Large"])
-        self.combo_overlay_text_color = QComboBox()
-        self.combo_overlay_text_color.addItems(["White", "Black", "Yellow", "Cyan", "Red"])
-        self.checkbox_scale_bar = QCheckBox("Scale bar")
-        self.checkbox_display_speed = QCheckBox("Display speed")
-        self.combo_scale_bar_color = QComboBox()
-        self.combo_scale_bar_color.addItems(["White", "Black", "Yellow", "Cyan", "Red"])
-        self.combo_color_palette = QComboBox()
-        self.combo_color_palette.addItems(["Grayscale", "Viridis", "Plasma", "Turbo", "Hot"])
-        self.z_grayscale_max_input = QLineEdit()
-        self.btn_set_grayscale_median = QPushButton("Set median")
-        self.btn_set_grayscale_max = QPushButton("Set max")
+        self.populate_parent_combo(self.current_file_or_folder)
 
-        display_grid.addWidget(QLabel("Lower threshold"), 0, 0)
-        display_grid.addWidget(self.slider_lower, 0, 1, 1, 3)
-        display_grid.addWidget(QLabel("Upper threshold"), 1, 0)
-        display_grid.addWidget(self.slider_upper, 1, 1, 1, 3)
-        display_grid.addWidget(self.checkbox_overlay, 2, 0)
-        display_grid.addWidget(self.checkbox_overlay_frame, 2, 1)
-        display_grid.addWidget(self.checkbox_scale_bar, 3, 0)
-        display_grid.addWidget(self.checkbox_display_speed, 3, 1)
-        display_grid.addWidget(QLabel("Text size"), 4, 0)
-        display_grid.addWidget(self.combo_overlay_text_size, 4, 1)
-        display_grid.addWidget(QLabel("Text color"), 4, 2)
-        display_grid.addWidget(self.combo_overlay_text_color, 4, 3)
-        display_grid.addWidget(QLabel("Scale bar color"), 5, 0)
-        display_grid.addWidget(self.combo_scale_bar_color, 5, 1)
-        display_grid.addWidget(QLabel("Video palette"), 5, 2)
-        display_grid.addWidget(self.combo_color_palette, 5, 3)
-        self.label_grayscale_max = QLabel("Grayscale Z max (nm)")
-        display_grid.addWidget(self.label_grayscale_max, 6, 0)
-        display_grid.addWidget(self.z_grayscale_max_input, 6, 1)
-        display_grid.addWidget(self.btn_set_grayscale_median, 7, 0)
-        display_grid.addWidget(self.btn_set_grayscale_max, 7, 1)
 
-        # Playback
-        self.btn_prev = QPushButton("Prev")
-        self.btn_play = QPushButton("Play")
-        self.btn_pause = QPushButton("Pause")
-        self.btn_next = QPushButton("Next")
-        self.spin_frame = QSpinBox()
-        self.slider_time = QSlider(Qt.Horizontal)
 
-        play_row = QHBoxLayout()
-        play_row.addWidget(self.btn_prev)
-        play_row.addWidget(self.btn_play)
-        play_row.addWidget(self.btn_pause)
-        play_row.addWidget(self.btn_next)
-        play_row.addWidget(QLabel("Frame"))
-        play_row.addWidget(self.spin_frame)
 
-        # Speed
-        self.speed_input = QLineEdit("1.0")
-        self.btn_set_speed = QPushButton("Set speed")
-        speed_row = QHBoxLayout()
-        speed_row.addWidget(QLabel("Speed"))
-        speed_row.addWidget(self.speed_input)
-        speed_row.addWidget(self.btn_set_speed)
 
-        # Status + progress
-        self.status_label = WrappedLabel("Status: ready")
-        self.progress = QProgressBar()
-        self.progress.setVisible(False)
 
-        # Metadata panel
-        self.meta_frame = QFrame()
-        meta_layout = QGridLayout(self.meta_frame)
-        self.meta_labels = {}
-        self.meta_title_labels = {}
 
-        for i, (label, key) in enumerate([
-            ("Num Imgs", "num_imgs"),
-            ("y pixels", "y_pixels"),
-            ("x pixels", "x_pixels"),
-            ("X-Range (nm)", "x_range_nm"),
-            ("nm/pixel", "pixel_size_nm"),
-            ("Z min (nm)", "z_display_min_nm"),
-            ("Z max (nm)", "z_display_max_nm"),
-            ("Line/s", "frame_rate"),
-            ("FPS", "real_fps"),
-            ("Channel", "channel")
-        ]):
-            title = QLabel(label)
-            meta_layout.addWidget(title, i, 0)
-            self.meta_title_labels[key] = title
-            val = QLabel("-")
-            meta_layout.addWidget(val, i, 1)
-            self.meta_labels[key] = val
 
+      
+
+
+
+
+
+
+    
+
+
+
+
+
+            
+
+
+
+
+
+
+
+
+
+
+
+
+
+    def closeEvent(self, event):
+        try:
+            if hasattr(self, "_thread") and self._thread is not None:
+                self._thread.quit()
+                self._thread.wait()
+        except Exception:
+            pass
+        event.accept()
+
+
+
+    
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    
+
+    
+    # -------------------------
+    # Overlay and preview helpers
+    # -------------------------
+    # Saved videos/frames are rendered inside this box so overlays stay sharp
+    SAVE_TARGET = (1024, 1024)
+
+
+
+
+
+
+    def eventFilter(self, obj, event):
+        if obj is self.label_preview and event.type() == QEvent.MouseButtonPress:
+            if event.button() == Qt.RightButton:
+                self._pick_line_at(event.position(), apply_on_second=True)
+                return True
+            if self.btn_pick_lines.isChecked() and event.button() == Qt.LeftButton:
+                self._pick_line_at(event.position())
+                return True
+        return super().eventFilter(obj, event)
+
+
+
+
+
+    
+
+
+
+
+
+
+
+
+
+
+     
+        
+
+
+
+
+
+
+
+
+
+        
+    # -------------------------
+    # Helpers
+    # -------------------------
+    
+    def resizeEvent(self, event):
+        """
+        Force re-render of the current frame when the widget is resized,
+        so that disp_w/disp_h are recalculated and the click<->image mapping remains accurate.
+        """
+        # Call the superclass's resizeEvent to maintain default behavior
+        try:
+            super().resizeEvent(event)
+        except Exception:
+            # In the rare case that the superclass does not have resizeEvent, ignore
+            pass
+
+        # Force re-render of the current frame (if update_frame exists)
+        try:
+            current = getattr(self, "current_frame", 0)
+            # If update_frame accepts idx, call it with the current frame; otherwise, call without parameters
+            try:
+                self.update_frame(current)
+            except TypeError:
+                self.update_frame()
+        except Exception:
+            # We don't want a redraw error to break the resize
+            pass
+    def _load_settings(self):
+        try:
+            with open("movitrack_settings.json", "r") as fh:
+                self.meta.update(json.load(fh))
+        except Exception:
+            pass  # archivo no existe o está corrupto
+    def closeEvent(self, event):
+        try:
+            with open("movitrack_settings.json", "w") as fh:
+                json.dump(self.meta, fh, indent=2)
+        except Exception as e:
+            print("Could not save settings:", e)
+
+        super().closeEvent(event)
+
+    def _build_connections(self):
         # ============================================================
         #  CONNECTIONS
         # ============================================================
@@ -784,6 +427,8 @@ class AFMLoaderWidget(QWidget):
         self.btn_open_movitrack.clicked.connect(self.open_movitrack)
         self.btn_save.clicked.connect(self.save_metadata_and_video)
         self.btn_save_frame.clicked.connect(self.save_frame_and_metadata)
+
+    def _build_sections(self, level_grid, top_bar, top_buttonsOpen, top_folders):
         # ============================================================
         #  SECTIONS A1–D2
         # ============================================================
@@ -822,49 +467,9 @@ class AFMLoaderWidget(QWidget):
 
         video_col = QVBoxLayout()
         video_col.addLayout(preview_row)
+        return explorer_col, files_col, filters_col, history_col, video_col
 
-        # -------------------------------
-        # Template Builder Panel
-        # -------------------------------
-
-        self.template_operations = copy.deepcopy(TEMPLATE_OPERATIONS)
-
-        self.current_template = []
-
-        self.cb_template_op = QComboBox()
-        self.cb_template_op.addItems(self.template_operations.keys())
-
-        self.btn_add_template_op = QPushButton("Add operation")
-        self.btn_add_template_op.clicked.connect(self._add_template_operation)
-
-        self.template_table = QTableWidget(0, 2)
-        self.template_table.setHorizontalHeaderLabels(["Operation", "Parameters"])
-        self.template_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        self.template_table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.template_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-
-        
-
-        self.btn_apply_template = QPushButton("Apply template")
-        self.btn_apply_template.clicked.connect(self._apply_current_template)
-        self.btn_delete_template_op = QPushButton("Delete selected")
-        self.btn_delete_template_op.clicked.connect(self._delete_template_operation)
-        
-        self.btn_save_template = QPushButton("Save template")
-        self.btn_save_template.clicked.connect(self._save_current_template)
-
-        template_col = QVBoxLayout()
-        template_col.addWidget(QLabel("Template builder"))
-        template_col.addWidget(self.cb_template_op)
-        template_col.addWidget(self.btn_add_template_op)
-        template_col.addWidget(self.btn_delete_template_op)
-        template_col.addWidget(self.template_table)
-        template_col.addWidget(self.btn_load_template)
-        template_col.addWidget(self.btn_apply_template)
-        template_col.addWidget(self.btn_save_template)
-       
-
-
+    def _build_display_columns(self, display_box, play_row, speed_row):
         meta_col = QVBoxLayout()
         meta_col.addWidget(self.meta_frame)
       
@@ -879,8 +484,9 @@ class AFMLoaderWidget(QWidget):
        
         display_col.addWidget(self.group_load_from)
         display_col.addWidget(self.group_send_to)
+        return display_col, meta_col
 
-
+    def _build_grid(self, display_col, explorer_col, files_col, filters_col, history_col, meta_col, template_col, video_col):
         # ============================================================
         #  FINAL GRID LAYOUT
         # ============================================================
@@ -909,1676 +515,6 @@ class AFMLoaderWidget(QWidget):
         # Row stretch
         main_layout.setRowStretch(0, 3)
         main_layout.setRowStretch(1, 5)
-
-        # ============================================================
-        #  TIMER + INITIAL LOAD
-        # ============================================================
-
-        self._timer = QTimer(self)
-        self._timer.timeout.connect(self._advance_frame)
-
-        self.populate_parent_combo(self.current_file_or_folder)
-
-
-    # -------------------------
-    # Loading folder / files
-    # -------------------------
-    def load_video(self):
-        path, _ = open_dialog(
-            self, "afm_load_video", "Select video", self.current_file_or_folder or "",
-            "Video Files (*.avi *.mp4);;All files (*)")
-        if not path:
-            return
-
-        sidecar = find_video_sidecar(path)
-        metadata = {}
-        if sidecar:
-            try:
-                metadata = read_video_sidecar(sidecar)
-            except (OSError, ValueError) as exc:
-                self.status_label.setText(f"Could not load video metadata: {exc}")
-                QMessageBox.warning(self, "Video metadata", f"Could not load video metadata: {exc}")
-                return
-
-        try:
-            stack, fps = read_video_frames(path)
-        except (ValueError, cv2.error) as exc:
-            self.status_label.setText(f"Could not load video: {exc}")
-            QMessageBox.warning(self, "Load video", f"Could not load video: {exc}")
-            return
-
-        try:
-            x_range, y_range, numeric_metadata = parse_video_calibration(metadata, self.resolve_meta_value)
-        except (TypeError, ValueError) as exc:
-            self.status_label.setText(f"Could not load video metadata: {exc}")
-            QMessageBox.warning(self, "Video metadata", f"Could not load video metadata: {exc}")
-            return
-
-        self._timer.stop()
-        templates = self.meta.get("processing_templates", {})
-        self.meta = build_video_meta(metadata, templates, path, stack, numeric_metadata, fps,
-                                     x_range, y_range, self.meta_aliases)
-        self.original_stack = stack
-        self.current_stack = stack.copy()
-        self.processed_stack = None
-        self.current_frame = 0
-        self.list_history.clear()
-        self.z_grayscale_max_input.setText("255")
-        set_session_name(name_from_path(path))
-        self.edit_session_name.setText(get_session_name())
-        self.current_file_or_folder = os.path.dirname(path)
-
-        was_blocked = self.list_files.blockSignals(True)
-        self.list_files.clear()
-        for index in range(len(stack)):
-            item = QListWidgetItem(f"{name_from_path(path)}_frame_{index:04d}")
-            item.setData(Qt.UserRole, ("video_frame", index))
-            self.list_files.addItem(item)
-        self.list_files.setCurrentRow(0)
-        self.list_files.blockSignals(was_blocked)
-        self.spin_frame.setRange(0, len(stack) - 1)
-        self.slider_time.setRange(0, len(stack) - 1)
-        self.spin_frame.setValue(0)
-        self.slider_time.setValue(0)
-        self.btn_video_calibration.setEnabled(True)
-        self.label_grayscale_max.setText("Grayscale max (a.u.)")
-        self.meta_title_labels["z_display_min_nm"].setText("Intensity min (a.u.)")
-        self.meta_title_labels["z_display_max_nm"].setText("Intensity max (a.u.)")
-        self.update_preview()
-        self.update_metadata_panel()
-        if sidecar is None:
-            warning = "Metadata not found, calibration will not be accurate"
-            self.status_label.setText(warning)
-            QMessageBox.warning(self, "Video metadata", warning)
-        else:
-            self.status_label.setText(
-                f"Loaded {len(stack)} video frames. Intensities are not calibrated heights.")
-
-    def edit_video_calibration(self):
-        if self.meta.get("_source_format") != "video":
-            return
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Video calibration")
-        layout = QFormLayout(dialog)
-        fields = {}
-        for label, key in (("X range (nm)", "x_range_nm"), ("Y range (nm)", "y_range_nm"),
-                           ("FPS", "real_fps"), ("Lines/s", "frame_rate"),
-                           ("Channel", "channel")):
-            value = self.resolve_meta_value(self.meta, key)
-            field = QLineEdit("" if value is None else str(value))
-            fields[key] = field
-            layout.addRow(label, field)
-        layout.addRow(QLabel("Leave unknown values empty. Video intensities are not physical heights."))
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        layout.addRow(buttons)
-        buttons.rejected.connect(dialog.reject)
-
-        def apply_calibration():
-            values = {}
-            for key, field in fields.items():
-                text = field.text().strip()
-                if key != "channel" and text:
-                    try:
-                        value = float(text)
-                        if not np.isfinite(value) or value <= 0:
-                            raise ValueError
-                    except ValueError:
-                        QMessageBox.warning(dialog, "Video calibration",
-                                            "Numeric calibration values must be positive finite numbers.")
-                        return
-                    values[key] = value
-                elif text:
-                    values[key] = text
-            for key in fields:
-                for alias in self.meta_aliases.get(key, [key]):
-                    self.meta.pop(alias, None)
-                if key in values:
-                    self.meta[key] = values[key]
-            for alias in self.meta_aliases["pixel_size_nm"]:
-                self.meta.pop(alias, None)
-            if "x_range_nm" in values:
-                self.meta["pixel_size_nm"] = values["x_range_nm"] / self.current_stack.shape[2]
-            self.update_metadata_panel()
-            self.update_preview()
-            if self._timer.isActive():
-                self._timer.setInterval(self._playback_interval_ms())
-            self.status_label.setText("Video calibration updated")
-            dialog.accept()
-
-        buttons.accepted.connect(apply_calibration)
-        dialog.exec()
-
-    def preview_folder_contents(self, item):
-        path = item.data(Qt.UserRole)
-
-        if not os.path.isdir(path):
-            return
-
-        # 1) JPK
-        jpk_files = [f for f in os.listdir(path) if f.lower().endswith(".jpk")]
-        if jpk_files:
-            generated_tiffs = preload_hsafm_folder(path, path, self._read_metadata_jpk)
-            self._populate_from_file_list(generated_tiffs)
-            self.status_label.setText(f"Preview folder: {os.path.basename(path)}")
-            return
-
-        # --- JPK-QI-IMAGE ---
-        qi_files = [f for f in os.listdir(path) if f.lower().endswith(".jpk-qi-image")]
-        if qi_files:
-            generated_tiffs = convert_qi_folder(path, qi_files, self._read_file_to_frames)
-
-            # 4) Show TIFFs in the bottom panel
-            self._populate_from_file_list(generated_tiffs)
-            self.status_label.setText(f"Preview folder: {os.path.basename(path)}")
-            return
-
-        # --- ASD ---
-        asd_files = [f for f in os.listdir(path) if f.lower().endswith(".asd")]
-        if asd_files:
-            generated_tiffs = convert_asd_folder(path, asd_files)
-
-            self._populate_from_file_list(generated_tiffs)
-            self.status_label.setText(f"Preview folder: {os.path.basename(path)}")
-            return
-
-        # 3) STP
-        stp_files = [f for f in os.listdir(path) if f.lower().endswith((".stp", ".spm", ".stm"))]
-        if stp_files:
-            generated_tiffs = convert_stp_folder(path, stp_files)
-
-            self._populate_from_file_list(generated_tiffs)
-            self.status_label.setText(f"Preview folder: {os.path.basename(path)}")
-            return
-
-        # 4) Normal TIFF/AVI
-        self.list_files.clear()
-        tif_files = []
-        for name in os.listdir(path):
-            full = os.path.join(path, name)
-            if name.lower().endswith((".tif", ".avi")):
-                it = QListWidgetItem(name)
-                it.setData(Qt.UserRole, full)
-                self.list_files.addItem(it)
-                tif_files.append(full)
-
-        if tif_files:
-            self._populate_from_file_list(tif_files)
-
-        self.status_label.setText(f"Preview folder: {os.path.basename(path)}")
-
-    def _preprocess_folder_if_needed(self, folder):
-        preprocess_folder_if_needed(folder, self._read_file_to_frames)
-
-    def enter_folder(self, item):
-        path = item.data(Qt.UserRole)
-
-        if not os.path.isdir(path):
-            return
-
-        self.current_folder = path
-        self.current_file_or_folder = path
-
-        # ⭐ AUTOMATIC PREPROCESSING WHEN SELECTING THE FOLDER
-        self._preprocess_folder_if_needed(path)
-
-        # ⭐ TOP PANEL: ONLY folders
-        self.list_file_preview.clear()
-        for name in os.listdir(path):
-            full = os.path.join(path, name)
-            if os.path.isdir(full):
-                it = QListWidgetItem(name)
-                it.setData(Qt.UserRole, full)
-                self.list_file_preview.addItem(it)
-
-        # ⭐ BOTTOM PANEL: ONLY TIFF and AVI
-        self.list_files.clear()
-        tif_files = []
-
-        for name in os.listdir(path):
-            full = os.path.join(path, name)
-            if os.path.isfile(full) and name.lower().endswith((".tif", ".avi")):
-                it = QListWidgetItem(name)
-                it.setData(Qt.UserRole, full)
-                self.list_files.addItem(it)
-                tif_files.append(full)
-
-        # ⭐ thumbnails
-        self._populate_from_file_list(tif_files)
-
-        # Automatically select the first file if it exists
-        if self.list_files.count() > 0:
-            self.list_files.setCurrentRow(0)
-
-
-      
-    def go_up_one_level(self):
-        # Current folder of the explorer
-        base = getattr(self, "current_file_or_folder", os.getcwd())
-
-        # Go up one level
-        parent = os.path.dirname(base.rstrip(os.sep))
-
-        # If it exists and is a folder, update explorer
-        if parent and os.path.isdir(parent):
-            self.current_file_or_folder = parent
-            self.populate_parent_combo(parent)
-
-    def open_folder_or_files(self):
-        folder = folder_dialog(self, "afm_folder", "Select folder with AFM files")
-
-        if folder:
-            self.status_label.setText(f"Preloading HS-AFM folder: {folder}")
-            QApplication.processEvents()
-
-            # Folder where we will save TIFF + JSON
-            output_folder = os.path.join(folder, "_preloaded")
-            os.makedirs(output_folder, exist_ok=True)
-
-            # Run preloader
-            try:
-                generated_tiffs = preload_hsafm_folder(folder, output_folder, self._read_metadata_jpk)
-            except Exception as e:
-                self.status_label.setText(f"Preloader error: {e}")
-                return
-
-            # ⭐ CHANGE CURRENT FOLDER TO _preloaded ⭐
-            self.current_folder = output_folder
-
-            # ⭐ REFRESH EXPLORER TO SHOW TIFF ⭐
-            self.populate_parent_combo(output_folder)
-
-            # ⭐ SHOW TIFF IN BOTTOM PANEL ⭐
-            self._populate_from_file_list(generated_tiffs)
-
-            return
-
-        # If the user selects individual files
-        filters = (
-            "Preloaded AFM TIFF (*.tif);;"
-            "Video files (*.avi *.mp4 *.mov);;"
-            "HDF5 files (*.h5 *.hdf5);;"
-            "NumPy files (*.npy *.npz);;"
-            "All files (*)"
-        )
-
-        paths, _ = open_files_dialog(self, "afm_open_files", "Open AFM files", "", filters)
-        if not paths:
-            return
-
-        paths = [p for p in paths if not p.lower().endswith(".jpk")]
-
-        self.status_label.setText("Loading selected files...")
-        QApplication.processEvents()
-
-        self._populate_from_file_list(paths)
-
-    def _populate_from_folder(self, folder):
-        
-        if not os.path.isdir(folder):
-            return
-
-        # ⭐ AUTOMATIC PREPROCESSING
-        self._preprocess_folder_if_needed(folder)
-
-        # ⭐ BOTTOM PANEL: ONLY TIFF and AVI
-        self.list_files.clear()
-        tif_files = []
-
-        for name in sorted(os.listdir(folder)):
-            full = os.path.join(folder, name)
-            if os.path.isfile(full) and name.lower().endswith((".tif", ".avi")):
-                it = QListWidgetItem(name)
-                it.setData(Qt.UserRole, full)
-                self.list_files.addItem(it)
-                tif_files.append(full)
-
-        # ⭐ thumbnails
-        self._populate_from_file_list(tif_files)
-
-        if self.list_files.count() > 0:
-            self.list_files.setCurrentRow(0)
-
-
-    def _populate_from_file_list(self, paths):
-        paths = [p for p in paths if not p.lower().endswith(".jpk")]
-        previous_signal_state = self.list_files.blockSignals(True)
-        self.list_files.clear()
-        self._file_index = []
-        # Reset per-selection metadata but keep templates and remembered folders
-        persistent = {k: v for k, v in self.meta.items()
-                      if k == "processing_templates" or k.startswith("last_")}
-        self.meta = persistent
-        if not isinstance(self.meta.get("processing_templates"), dict):
-            self.meta["processing_templates"] = {}
-
-        # ------------------------------------------------------------
-        # SIZE FILTER (only if mixed sizes are NOT allowed)
-        # ------------------------------------------------------------
-        if not self.chk_allow_mixed_sizes.isChecked():
-            ref_shape = None
-            filtered_paths = []
-
-            for p in paths:
-                try:
-                    img = tifffile.imread(p)
-
-                    # Normalizar forma
-                    if img.ndim == 2:
-                        shape = img.shape
-                    elif img.ndim == 3:
-                        shape = img.shape[1:]
-                    else:
-                        continue
-
-                    # Primera imagen define el tamaño de referencia
-                    if ref_shape is None:
-                        ref_shape = shape
-
-                    # Aceptar solo si coincide
-                    if shape == ref_shape:
-                        filtered_paths.append(p)
-
-                except Exception:
-                    continue
-
-            # Replace paths with the filtered ones
-            paths = filtered_paths
-
-            # If none remain → DO NOT populate the list
-            if not paths:
-                self.status_label.setText(
-                    "Modo estricto: no se encontraron imágenes con el mismo tamaño."
-                )
-                self.list_files.blockSignals(previous_signal_state)
-                return
-
-        # ------------------------------------------------------------
-        # Base name of the original video (first file in the list)
-        # ------------------------------------------------------------
-        if paths:
-            first = paths[0]
-            self.meta["source_name"] = os.path.splitext(os.path.basename(first))[0]
-
-        # ------------------------------------------------------------
-        # Fill list with thumbnails and metadata
-        # ------------------------------------------------------------
-        for p in paths:
-            try:
-                # -----------------------------
-                # 1) Quick thumbnail with cache
-                # -----------------------------
-                if p not in self.thumbnail_cache:
-                    try:
-                        thumb = tifffile.imread(p, key=0)
-                        thumb_small = cv2.resize(thumb, (48, 48))
-                        self.thumbnail_cache[p] = thumb_small
-                    except Exception:
-                        self.thumbnail_cache[p] = np.zeros((48, 48), dtype=np.uint8)
-
-                thumb_small = self.thumbnail_cache[p]
-                qimg = numpy_to_qimage(thumb_small)
-
-                # Crear item de la lista
-                item = QListWidgetItem(QIcon(QPixmap.fromImage(qimg)), os.path.basename(p))
-                item.setData(Qt.UserRole, p)
-                self.list_files.addItem(item)
-                self._file_index.append(p)
-
-                # -----------------------------
-                # 2) Load metadata from global JSON
-                # -----------------------------
-                base = os.path.splitext(p)[0]
-                json_guess = base.split("_frame")[0] + ".json"
-
-                if os.path.exists(json_guess):
-                    try:
-                        with open(json_guess, "r") as f:
-                            asd_meta = json.load(f)
-
-                        for panel_key in self.meta_aliases.keys():
-                            val = self.resolve_meta_value(asd_meta, panel_key)
-                            if val is not None:
-                                self.meta[panel_key] = val
-
-                    except Exception as e:
-                        print("DEBUG: error reading JSON .ASD:", e)  # Debug: error reading JSON .ASD
-
-                # -----------------------------
-                # 3) Extended metadata (JPK/STP/etc)
-                # -----------------------------
-                extra_meta = self._read_metadata_jpk(p)
-                if isinstance(extra_meta, dict):
-                    for panel_key in self.meta_aliases.keys():
-                        val = self.resolve_meta_value(extra_meta, panel_key)
-                        if val is not None:
-                            self.meta[panel_key] = val
-
-            except Exception as e:
-                item = QListWidgetItem(f"{os.path.basename(p)}  —  ERROR: {e}")
-                item.setData(Qt.UserRole, p)
-                self.list_files.addItem(item)
-
-        # ------------------------------------------------------------
-        # 4) Update metadata panel
-        # ------------------------------------------------------------
-        self.list_files.blockSignals(previous_signal_state)
-        self.update_metadata_panel()
-        self.status_label.setText(
-            f"Found {len(self._file_index)} files. Select one or more to build the video."
-        )
-
-
-    def resolve_meta_value(self, dict, key):
-        """
-        Devuelve el valor del metadato 'key' buscando en todas sus equivalencias.
-        """
-        return resolve_meta_value(dict, key, self.meta_aliases)
-    
-    def _read_metadata_jpk(self, path):
-        """
-        Read metadata from generated JPK, ASD, STP/SPM, and TIFF files.
-        Always returns a dictionary.
-        """
-        return read_metadata_jpk(path)
-
-
-    def load_tiff_with_metadata(self, tiff_path):
-        return load_tiff_with_metadata(tiff_path, self._read_metadata_jpk)
-
-
-    def _read_file_to_frames(self, p):
-        ext = os.path.splitext(p)[1].lower()
-
-        # Routes to loader methods that are not defined (bug B03); kept unchanged.
-        if ext in (".stp", ".spm", ".stm"):
-            return self._load_stp_spm(p)
-
-        if ext in (".h5", ".hdf5"):
-            return self._load_hdf5(p)
-
-        if ext == ".avi":
-            return self._load_avi(p)
-
-        return read_file_to_frames(p, self._read_metadata_jpk)
-
-            
-
-
-    def update_metadata_panel(self):
-        # Update the metadata panel with current metadata values
-
-        # --- Num Imgs ---
-        num_imgs = self.resolve_meta_value(self.meta, "num_imgs")
-        if num_imgs is None and self.original_stack is not None:
-            num_imgs = self.original_stack.shape[0]
-        self.meta_labels["num_imgs"].setText(str(num_imgs) if num_imgs is not None else "-")
-
-        # --- X/Y pixels ---
-        x_pixels = self.resolve_meta_value(self.meta, "x_pixels")
-        y_pixels = self.resolve_meta_value(self.meta, "y_pixels")
-
-        if (x_pixels is None or y_pixels is None) and self.original_stack is not None:
-            y_pixels = self.original_stack.shape[-2]
-            x_pixels = self.original_stack.shape[-1]
-
-        self.meta_labels["x_pixels"].setText(f"{int(round(x_pixels))}" if x_pixels is not None else "-")
-        self.meta_labels["y_pixels"].setText(f"{int(round(y_pixels))}" if y_pixels is not None else "-")
-
-
-        # --- real FPS ---
-        real_fps = self.resolve_meta_value(self.meta, "real_fps")
-
-        self.meta_labels["real_fps"].setText(f"{real_fps:.3f}" if real_fps is not None else "-")
-
-        # --- X-Range (nm) ---
-        x_range = self.resolve_meta_value(self.meta, "x_range_nm")
-        self.meta_labels["x_range_nm"].setText(f"{int(round(x_range))}" if x_range is not None else "-")
-
-        # --- Z min / Z max ---
-        z_min = self.resolve_meta_value(self.meta, "z_display_min_nm")
-        z_max = self.resolve_meta_value(self.meta, "z_display_max_nm")
-        if z_min is None:
-            z_min = self.resolve_meta_value(self.meta, "z_data_min_nm")
-        if z_max is None:
-            z_max = self.resolve_meta_value(self.meta, "z_data_max_nm")
-
-        self.meta_labels["z_display_min_nm"].setText(
-            f"{float(z_min):.2f}" if z_min is not None else "-"
-        )
-        print("DEBUG PANEL Z MIN/MAX:", z_min, z_max)
-
-        self.meta_labels["z_display_max_nm"].setText(
-            f"{float(z_max):.2f}" if z_max is not None else "-"
-        )
-
-
-        # --- Frame rate (raw) ---
-        frame_rate = self.resolve_meta_value(self.meta, "frame_rate")
-        self.meta_labels["frame_rate"].setText(str(frame_rate) if frame_rate is not None else "-")
-
-        # --- Channel ---
-        channel = self.resolve_meta_value(self.meta, "channel")
-        self.meta_labels["channel"].setText(str(channel) if channel not in (None, "unknown") else "-")
-
-        # --- Pixel size (nm/pixel) ---
-        pixel_size = self.resolve_meta_value(self.meta, "pixel_size_nm")
-        if pixel_size is None and x_range is not None and x_pixels not in (None, 0):
-            pixel_size = x_range / x_pixels
-
-        self.meta_labels["pixel_size_nm"].setText(
-            f"{pixel_size:.2f}" if pixel_size is not None else "-"
-        )
-
-    def open_selected_folder_in_explorer(self):
-        folder = folder_dialog(self, "afm_explore", "Select folder to explore")
-
-        if folder:
-            self.meta["last_open_folder_dir"] = folder
-            self.current_file_or_folder = folder
-            self.populate_parent_combo(folder)
-
-
-    def populate_parent_combo(self, folder):
-        """
-        Muestra en el panel superior la carpeta que contiene los archivos del panel inferior.
-        """
-        if not folder or not os.path.isdir(folder):
-            return
-
-        self.current_file_or_folder = folder
-
-        # Clear combo box
-        self.combo_parent_files.clear()
-
-        # Add current folder
-        self.combo_parent_files.addItem(folder)
-
-        # Add folder contents
-        for entry in sorted(os.listdir(folder)):
-            full_path = os.path.join(folder, entry)
-            basename = os.path.basename(full_path)
-            display_text = f".../{basename}"
-
-            self.combo_parent_files.addItem(display_text)
-            self.combo_parent_files.setItemData(self.combo_parent_files.count()-1, full_path)
-
-        # Update lower panel if something is selected
-        self.refresh_file_preview()
-
-    def refresh_file_preview(self):
-        """
-        Show the contents of the selected folder in the upper panel.
-        """
-        folder = self.combo_parent_files.currentText()
-
-        if not os.path.isdir(folder):
-            self.list_file_preview.clear()
-            return
-
-        # ⭐ AUTOMATIC PREPROCESSING WHEN SELECTING THE FOLDER IN THE COMBO
-        self._preprocess_folder_if_needed(folder)
-
-        self.list_file_preview.clear()
-
-        for entry in sorted(os.listdir(folder)):
-            full_path = os.path.join(folder, entry)
-
-            icon = QIcon.fromTheme("folder") if os.path.isdir(full_path) else QIcon.fromTheme("text-x-generic")
-
-            item = QListWidgetItem(icon, entry)
-            item.setData(Qt.UserRole, full_path)
-            self.list_file_preview.addItem(item)
-
-        # ⭐ LOWER PANEL: fill with TIFF/AVI from the folder
-        self.list_files.clear()
-        tif_files = []
-
-        for entry in sorted(os.listdir(folder)):
-            full_path = os.path.join(folder, entry)
-            if os.path.isfile(full_path) and entry.lower().endswith((".tif", ".avi")):
-                it = QListWidgetItem(entry)
-                it.setData(Qt.UserRole, full_path)
-                self.list_files.addItem(it)
-                tif_files.append(full_path)
-
-        # thumbnails
-        self._populate_from_file_list(tif_files)
-
-        if self.list_files.count() > 0:
-            self.list_files.setCurrentRow(0)
-
-
-    # -------------------------
-    # Selection handler (now implemented)
-    # -------------------------
-    def on_preview_activated(self, item):
-        path = item.data(Qt.UserRole)
-
-        if os.path.isdir(path):
-            # Mostrar archivos AFM dentro de esa carpeta
-            self._populate_from_folder(path)
-            self.current_file_or_folder = path
-            self.populate_parent_combo(path)
-
-    def on_list_selection_changed(self):
-        selected_items = self.list_files.selectedItems()
-        if not selected_items:
-            return
-
-        current = self.list_files.currentItem()
-        data = current.data(Qt.UserRole) if current else None
-        if isinstance(data, (tuple, list)) and len(data) == 2 and data[0] == "video_frame":
-            self.current_frame = int(data[1])
-            self.spin_frame.setValue(self.current_frame)
-            self.slider_time.setValue(self.current_frame)
-            self.update_preview()
-            return
-
-        sel_paths = sorted(
-            (it.data(Qt.UserRole) for it in selected_items if it.data(Qt.UserRole)),
-            key=natural_path_key,
-        )
-        if not sel_paths:
-            self.status_label.setText("No valid files selected.")
-            return
-    
-        all_frames = []
-        total_frames = 0
-        file_metas = []
-    
-        for p in sel_paths:
-            try:
-                img, file_meta = self._read_file_to_frames(p)
-                img = prepare_file_frames(img, file_meta)
-
-                all_frames.append(img)
-                file_metas.append(file_meta or {})
-                total_frames += img.shape[0]
-    
-            except Exception as e:
-                self.status_label.setText(f"Error loading {os.path.basename(p)}: {e}")
-                return
-        new_stack, message = combine_frames(all_frames, self.chk_allow_mixed_sizes.isChecked())
-        if message is not None:
-            self.status_label.setText(message)
-            return
-
-        self.original_stack = new_stack.astype(np.float32)
-        self.current_stack = self.original_stack.copy()
-        self.processed_stack = None
-        self.current_frame = 0
-        self.btn_video_calibration.setEnabled(False)
-        self.label_grayscale_max.setText("Grayscale Z max (nm)")
-        self.meta_title_labels["z_display_min_nm"].setText("Z min (nm)")
-        self.meta_title_labels["z_display_max_nm"].setText("Z max (nm)")
-        self.list_history.clear()
-        if self.meta.get("_source_format") == "video":
-            self.meta = {"processing_templates": self.meta.get("processing_templates", {})}
-        self.meta["processing_history"] = []
-
-        meta_json = file_metas[0] if file_metas else {}
-        for panel_key in self.meta_aliases.keys():
-            val = self.resolve_meta_value(meta_json, panel_key)
-            if val is not None:
-                self.meta[panel_key] = val
-    
-        self.meta["total_frames"] = total_frames
-        self.meta["source_files"] = sel_paths
-        set_session_name(name_from_path(sel_paths[0]))
-        self.edit_session_name.setText(get_session_name())
-        # Derive real_fps generically
-        derive_real_fps(self.meta, self.resolve_meta_value)
-    
-        # ------------------------------------------------------------
-        # Normalize Z: each frame starts from zero
-        # ------------------------------------------------------------
-        stack, zmax_list, is_asd_stack = normalize_z(new_stack, file_metas)
-
-        self.original_stack = stack
-        self.current_stack = stack.copy()
-
-        # ------------------------------------------------------------
-        # Global Zmax of the stack
-        # ------------------------------------------------------------
-        if zmax_list:
-            z_meta, zmax_global = z_range_metadata(stack, zmax_list, is_asd_stack)
-            self.meta.update(z_meta)
-
-            self.z_grayscale_max_input.blockSignals(True)
-            self.z_grayscale_max_input.setText(f"{zmax_global:.6g}")
-            self.z_grayscale_max_input.blockSignals(False)
-
-
-    
-        self.spin_frame.setMaximum(len(self.current_stack) - 1)
-        self.slider_time.setMaximum(len(self.current_stack) - 1)
-        self.spin_frame.setValue(0)
-        self.slider_time.setValue(0)
-    
-        self.update_preview()
-        self.update_metadata_panel()
-    
-        self.status_label.setText(
-            f"Loaded {total_frames} frames from {len(sel_paths)} selected files"
-        )
-    def _on_toggle_mixed_sizes(self, checked):
-        """
-        If mixed sizes are allowed:
-        - Disable multiple selection
-        - Only allow SingleSelection
-        If NOT:
-        - Revert to ExtendedSelection
-        """
-        if checked:
-            self.list_files.setSelectionMode(QListWidget.SingleSelection)
-            self.status_label.setText("Modo tamaños mixtos: selección múltiple desactivada")
-        else:
-            self.list_files.setSelectionMode(QListWidget.ExtendedSelection)
-            self.status_label.setText("Modo estricto: selección múltiple activada")
-
-    # -------------------------
-    # Histogram preview sliders
-    # -------------------------
-    def _set_grayscale_z_max_text(self):
-        value = self.meta.get("z_display_max_nm")
-        self.z_grayscale_max_input.blockSignals(True)
-        self.z_grayscale_max_input.setText(f"{float(value):.6g}" if value is not None else "")
-        self.z_grayscale_max_input.blockSignals(False)
-
-    def _update_grayscale_z_max(self):
-        text = self.z_grayscale_max_input.text().strip()
-        if not text:
-            automatic_max = self.meta.get("z_auto_display_max_nm")
-            if automatic_max is not None:
-                self.meta["z_display_max_nm"] = automatic_max
-                self._set_grayscale_z_max_text()
-            self.update_preview()
-            return
-        try:
-            value = float(text)
-            if not np.isfinite(value) or value <= 0:
-                raise ValueError
-        except ValueError:
-            unit = "a.u." if self.meta.get("video_intensity_only") else "nm"
-            self.status_label.setText(f"Grayscale max must be a positive number in {unit}")
-            self._set_grayscale_z_max_text()
-            return
-        self.meta["z_display_max_nm"] = value
-        self.update_preview()
-        self.update_metadata_panel()
-
-    def on_histogram_slider_changed(self, _val=None):
-        base = self.current_stack if self.current_stack is not None else self.original_stack
-        if base is None:
-            return
-        lo_pct = self.slider_lower.value()
-        hi_pct = self.slider_upper.value()
-        if hi_pct <= lo_pct:
-            self.status_label.setText("Histogram upper must be > lower")
-            return
-        try:
-            preview_stack = histogram_clip_stack(base, lo_pct, hi_pct)
-            self.processed_stack = preview_stack
-            self._pending_history = [f"Histogram clipping: {lo_pct}% - {hi_pct}%"]
-            idx = max(0, min(self.current_frame, len(preview_stack) - 1))
-            frame = preview_stack[idx]
-            layout = {}
-            frame_disp = self._overlay_frame(frame, idx, self._preview_target(), layout)
-            layout.update(out_w=frame_disp.shape[1], out_h=frame_disp.shape[0])
-            self._preview_layout = layout
-            rgb_frame = np.ascontiguousarray(cv2.cvtColor(frame_disp, cv2.COLOR_BGR2RGB))
-            qimg = QImage(rgb_frame.data, rgb_frame.shape[1], rgb_frame.shape[0],
-                          rgb_frame.strides[0], QImage.Format_RGB888).copy()
-            pix = QPixmap.fromImage(qimg)
-            pix = pix.scaled(self.label_preview.width(), self.label_preview.height(), Qt.KeepAspectRatio)
-            self.label_preview.setPixmap(pix)
-            self._update_colorbar(frame, pix.height())
-            # IMPORTANT: histogram rendering only in right panel (label_hist)
-            #self._update_histogram_from_array(preview_stack)
-            self.status_label.setText(f"Preview clipping: {lo_pct}% - {hi_pct}%")
-        except Exception as e:
-            self.status_label.setText(f"Preview error: {e}")
-
-    def _update_histogram_from_array(self, arr):
-        data = arr.flatten()
-        data = data[~np.isnan(data)]
-        fig = plt.figure(figsize=(3, 2), dpi=100)
-        ax = fig.add_subplot(111)
-        ax.hist(data, bins=128, color="#2c7fb8")
-        ax.set_xlabel("Height (a.u.)")
-        ax.set_ylabel("Counts")
-        fig.tight_layout()
-        buf = io.BytesIO()
-        fig.canvas.print_png(buf)
-        buf.seek(0)
-        img = QImage.fromData(buf.getvalue())
-        pix = QPixmap.fromImage(img)
-        pix = pix.scaled(self.label_hist.width(), self.label_hist.height(), Qt.KeepAspectRatio)
-        self.label_hist.setPixmap(pix)
-        plt.close(fig)
-    def closeEvent(self, event):
-        try:
-            if hasattr(self, "_thread") and self._thread is not None:
-                self._thread.quit()
-                self._thread.wait()
-        except Exception:
-            pass
-        event.accept()
-
-    # -------------------------
-    # Full processing (background)
-    # -------------------------
-    def apply_filters(self):
-        if self.original_stack is None:
-            self.status_label.setText("No stack loaded.")
-            return
-
-        stack = (self.current_stack if self.current_stack is not None else self.original_stack).copy().astype(np.float64)
-
-        level_method = self.combo_level.currentText()
-        flat_method = self.combo_flatten.currentText()
-
-        # Apply filters frame‑by‑frame
-        stack, message = apply_basic_filters(stack, level_method, flat_method,
-                                             self.slider_lower.value(), self.slider_upper.value())
-        if message is not None:
-            self.status_label.setText(message)
-            return
-
-        self.processed_stack = stack.astype(np.float32)
-        self._pending_history = [
-            f"Basic filters applied: level={level_method}, flatten={flat_method}"
-        ]
-        self.update_preview()
-        self._recompute_grayscale_max(self.processed_stack)
-        val = self.meta.get("z_max_height_nm", None)
-        if val is not None:
-            self.z_grayscale_max_input.setText(f"{val:.6g}")
-            self.meta["z_display_max_nm"] = val
-            self.update_preview()
-        self.status_label.setText("Basic filters applied using PlayNano filters.py.")
-
-
-    def accept_preview(self):
-        if self.processed_stack is None:
-            self.status_label.setText("No processed stack to accept.")
-            return
-
-        self.current_stack = self.processed_stack.copy()
-        for operation in self._pending_history:
-            self.meta.setdefault("processing_history", []).append(operation)
-            self.list_history.addItem(operation)
-        self.processed_stack = None
-        self._lines_undo.clear()
-        self._deactivate_mask()
-        # Keep Z range metadata in sync with the accepted stack (sent to MoviTrack/drift)
-        self._recompute_grayscale_max(self.current_stack)
-        self.update_preview()
-        self.status_label.setText("Preview accepted. Current stack updated.")
-    
-    def restart_editing(self):
-        if self.original_stack is None:
-            self.status_label.setText("No original stack loaded.")
-            return
-
-        self.current_stack = self.original_stack.copy()
-        self.processed_stack = None
-        self._lines_undo.clear()
-        self.update_preview()
-        self._recompute_grayscale_max(self.current_stack)
-        self.meta["processing_history"] = []
-        self.list_history.clear()
-        self.status_label.setText("Editing restarted. Current stack reset.")
-
-    def _clear_history(self):
-        self.meta["processing_history"] = []
-        self.list_history.clear()
-
-    def _update_smooth_controls(self, *_):
-        method = self.combo_smooth.currentText()
-        self.spin_smooth_sigma.setEnabled(method == "Gaussian smooth")
-        self.spin_smooth_size.setEnabled(method in ("Kernel (mean) smooth", "Savitzky-Golay smooth"))
-        self.spin_smooth_order.setEnabled(method == "Savitzky-Golay smooth")
-
-    def apply_advanced_pipeline(self, base_stack):
-        if base_stack is None:
-            self.status_label.setText("No stack loaded.")
-            return
-
-        stack = base_stack.copy().astype(np.float64)
-
-        line_setting = LINE_OPTIONS.get(self.combo_line_level.currentText())
-
-        stack = apply_advanced_pipeline(
-            stack, line_setting,
-            plane=self.chk_plane_level.isChecked(),
-            plane_order=self.spin_plane_order.value(),
-            plane_iterations=self.spin_plane_iterations.value(),
-            median=self.chk_median_filter.isChecked(),
-            median_size=self.spin_median_size.value(),
-            despike=self.chk_despike.isChecked(),
-            despike_sigma=self.spin_despike_sigma.value(),
-            despike_neighborhood=self.spin_despike_neighborhood.value(),
-            smooth_method=self.combo_smooth.currentText(),
-            smooth_sigma=self.spin_smooth_sigma.value(),
-            smooth_size=self.spin_smooth_size.value(),
-            smooth_order=self.spin_smooth_order.value(),
-        )
-
-        self.processed_stack = stack.astype(np.float32)
-        self._pending_history = [
-            f"Advanced filters: plane={self.chk_plane_level.isChecked()} "
-            f"(order {self.spin_plane_order.value()}, passes {self.spin_plane_iterations.value()}), "
-            f"line={self.combo_line_level.currentText()}, "
-            f"median={self.chk_median_filter.isChecked()} (kernel {self.spin_median_size.value()}), "
-            f"despike={self.chk_despike.isChecked()} (sigma {self.spin_despike_sigma.value()}, "
-            f"radius {self.spin_despike_neighborhood.value()}), "
-            f"smooth={self.combo_smooth.currentText()}"
-        ]
-        self.update_preview()
-        self._recompute_grayscale_max(self.processed_stack)
-        self.status_label.setText("Advanced AFM filters applied.")
-    # -------------------------
-    # Live object mask (Advanced flattening)
-    # -------------------------
-    def _detect_params(self):
-        p = dict(SEG_DEFAULTS)
-        p.update(
-            background=self.combo_detect_background.currentText(),
-            sigma=float(self.slider_detect_smoothing.value()),
-            dark=self.combo_detect_polarity.currentIndex() == 1,
-            method=self.combo_detect_method.currentText(),
-            offset=float(self.slider_detect_threshold.value()),
-            manual=50.0,
-        )
-        return p
-
-    def _segment_frame(self, frame):
-        mask, _ = segment_frame(np.nan_to_num(np.asarray(frame, dtype=np.float32)), self._detect_params())
-        return mask
-
-    def _on_detect_toggled(self, on):
-        self._mask_active = bool(on)
-        self.update_preview()
-
-    def _refresh_mask_overlay(self, *_):
-        if self._mask_active:
-            self.update_preview()
-
-    def _deactivate_mask(self):
-        self._mask_active = False
-        btn = getattr(self, "btn_detect_objects", None)
-        if btn is not None and btn.isChecked():
-            btn.blockSignals(True)
-            btn.setChecked(False)
-            btn.blockSignals(False)
-
-    @staticmethod
-    def _blend_mask(img_bgr, mask, layout):
-        """Tint the masked pixels red over the image area of an annotated frame."""
-        x, y, w, h = layout["img_x"], layout["img_y"], layout["img_w"], layout["img_h"]
-        roi = img_bgr[y:y + h, x:x + w]
-        m = cv2.resize(mask.astype(np.uint8), (roi.shape[1], roi.shape[0]),
-                       interpolation=cv2.INTER_NEAREST).astype(bool)
-        roi[m] = (0.65 * roi[m] + 0.35 * np.array([0, 0, 255])).astype(np.uint8)
-        return img_bgr
-
-    def _flatten_base_stack(self):
-        return self.current_stack
-
-    def _masked_stack_op(self, func, label):
-        """Run func(frame, mask) on every frame using the live detection settings."""
-        base = self._flatten_base_stack()
-        if base is None:
-            self.status_label.setText("No stack loaded.")
-            return
-        QApplication.setOverrideCursor(Qt.WaitCursor)
-        try:
-            out = np.array([func(f, self._segment_frame(f)) for f in base], dtype=np.float32)
-        finally:
-            QApplication.restoreOverrideCursor()
-        self.processed_stack = out  # also hides the live mask
-        self._pending_history = [f"{label} applied"]
-        self.update_preview()
-        self.status_label.setText(f"{label} applied.")
-
-
-    def advanced_flatten(self, frame, mask):
-        """Plane + row alignment fitted outside the mask (TopoStats / Gwyddion style), applied to the whole frame."""
-        return masked_flatten(
-            frame, mask, plane_order=self.spin_flat_order.value(),
-            row_method=self.combo_flat_rows.currentText(), grow=self.spin_flat_grow.value())
-
-    def _apply_advanced_flatten(self):
-        self._masked_stack_op(self.advanced_flatten, "Advanced flatten")
-
-    def _apply_fft_clean(self):
-        self._masked_stack_op(self.fft_clean, "FFT artifact removal")
-    def fft_clean(self, frame, mask):
-        return masked_fft_clean(frame, mask, grow=self.spin_flat_grow.value())
-
-    def _recompute_grayscale_max(self, stack):
-        
-        if stack is None or not isinstance(stack, np.ndarray):
-            return
-
-        z_meta = grayscale_metadata(stack)
-        if z_meta is None:
-            return
-        self.meta.update(z_meta)
-        max_height = z_meta["z_max_height_nm"]
-
-        # Update the menu field with the applied value
-        self.z_grayscale_max_input.blockSignals(True)
-        self.z_grayscale_max_input.setText(f"{max_height:.6g}")
-        self.z_grayscale_max_input.blockSignals(False)
-    
-    def _set_grayscale_to_median(self):
-        val = self.meta.get("z_median_height_nm", None)
-        if val is not None:
-            self.z_grayscale_max_input.setText(f"{val:.6g}")
-            self.meta["z_display_max_nm"] = val
-            self.update_preview()
-
-    def _set_grayscale_to_max(self):
-        val = self.meta.get("z_max_height_nm", None)
-        if val is not None:
-            self.z_grayscale_max_input.setText(f"{val:.6g}")
-            self.meta["z_display_max_nm"] = val
-            self.update_preview()
-    
-    # -------------------------
-    # Overlay and preview helpers
-    # -------------------------
-    # Saved videos/frames are rendered inside this box so overlays stay sharp
-    SAVE_TARGET = (1024, 1024)
-
-    def _preview_target(self):
-        return max(1, self.label_preview.width()), max(1, self.label_preview.height())
-
-    def _raw_frame(self, frame, idx, target_size=None):
-        """Return a normalized BGR frame without any overlays."""
-        arr = np.asarray(frame, dtype=float)
-        if arr.ndim != 2:
-            raise ValueError("Frame must be 2D grayscale")
-        
-        finite = np.isfinite(arr)
-        metadata = self.meta
-        display_min = metadata.get("z_display_min_nm")
-        display_max = metadata.get("z_display_max_nm")
-        try:
-            low = float(display_min)
-            high = float(display_max)
-            use_global_z_scale = np.isfinite(low) and np.isfinite(high) and high > low
-        except (TypeError, ValueError):
-            use_global_z_scale = False
-        if not use_global_z_scale and finite.any():
-            low, high = np.percentile(arr[finite], [0.5, 99.5])
-            if high <= low:
-                low, high = float(np.min(arr[finite])), float(np.max(arr[finite]))
-        elif not use_global_z_scale:
-            low, high = 0.0, 1.0
-        if high <= low:
-            high = low + 1.0
-        
-        image = np.nan_to_num(arr, nan=low, posinf=high, neginf=low)
-        image = np.clip((image - low) * 255.0 / (high - low), 0, 255).astype(np.uint8)
-        
-        native_h, native_w = image.shape
-        palette = COLOR_PALETTES.get(self.combo_color_palette.currentText())
-        bgr = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR) if palette is None else cv2.applyColorMap(image, palette)
-        
-        if target_size:
-            tw, th = target_size
-            scale = min(tw / native_w, th / native_h)
-            scale = max(scale, 0.05)
-            out_w = max(1, int(round(native_w * scale)))
-            out_h = max(1, int(round(native_h * scale)))
-            if (out_w, out_h) != (native_w, native_h):
-                interp = cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC
-                bgr = cv2.resize(bgr, (out_w, out_h), interpolation=interp)
-        
-        return bgr
-
-    def _overlay_frame(self, frame, idx, target_size=None, layout_out=None):
-        return annotate_frame(
-            frame, idx, self.meta,
-            show_timestamp=self.checkbox_overlay.isChecked(),
-            show_frame_number=self.checkbox_overlay_frame.isChecked(),
-            text_size=self.combo_overlay_text_size.currentText(),
-            text_color=self.combo_overlay_text_color.currentText(),
-            show_scale_bar=self.checkbox_scale_bar.isChecked(),
-            scale_bar_color=self.combo_scale_bar_color.currentText(),
-            color_palette=self.combo_color_palette.currentText(),
-            target_size=target_size,
-            layout_out=layout_out,
-            speed_factor=self.speed_multiplier,
-            show_speed=self.checkbox_display_speed.isChecked(),
-        )
-
-    def update_preview(self):
-        """
-        Show the current frame using frame_to_qimage_safe.
-        Call this function after updating self.current_frame,
-        self.processed_stack or self.original_stack.
-        """
-        base = self.processed_stack if self.processed_stack is not None else self.current_stack
-        if base is None:
-            self.label_preview.clear()
-            self.label_colorbar.clear()
-            return
-
-        idx = max(0, min(self.current_frame, len(base) - 1))
-        first = self.list_files.item(0)
-        first_data = first.data(Qt.UserRole) if first else None
-        if (isinstance(first_data, (tuple, list)) and len(first_data) == 2
-                and first_data[0] == "video_frame"):
-            for widget in (self.spin_frame, self.slider_time, self.list_files):
-                previous = widget.blockSignals(True)
-                if widget is self.list_files:
-                    widget.setCurrentRow(idx)
-                else:
-                    widget.setValue(idx)
-                widget.blockSignals(previous)
-        frame = base[idx]
-
-        # If applying overlays, work on a copy and do not modify the original 'frame'
-        layout = {}
-        frame_disp = self._overlay_frame(frame, idx, self._preview_target(), layout)
-        layout.update(out_w=frame_disp.shape[1], out_h=frame_disp.shape[0])
-        self._preview_layout = layout
-        if self._mask_active:
-            frame_disp = self._blend_mask(frame_disp, self._segment_frame(frame), layout)
-
-        rgb_frame = np.ascontiguousarray(cv2.cvtColor(frame_disp, cv2.COLOR_BGR2RGB))
-        qimg = QImage(rgb_frame.data, rgb_frame.shape[1], rgb_frame.shape[0],
-                      rgb_frame.strides[0], QImage.Format_RGB888).copy()
-        pix = QPixmap.fromImage(qimg)
-        pix = pix.scaled(self.label_preview.width(), self.label_preview.height(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
-        self.label_preview.setPixmap(pix)
-        self._update_colorbar(frame, pix.height())
-
-    # -------------------------
-    # Remove lines tool
-    # -------------------------
-    def _on_pick_lines_toggled(self, on):
-        self._line_points = []
-        self.label_preview.setCursor(Qt.CrossCursor if on else Qt.ArrowCursor)
-        if on:
-            self.status_label.setText("Remove lines: click the first and last bad line on the preview.")
-
-    def eventFilter(self, obj, event):
-        if obj is self.label_preview and event.type() == QEvent.MouseButtonPress:
-            if event.button() == Qt.RightButton:
-                self._pick_line_at(event.position(), apply_on_second=True)
-                return True
-            if self.btn_pick_lines.isChecked() and event.button() == Qt.LeftButton:
-                self._pick_line_at(event.position())
-                return True
-        return super().eventFilter(obj, event)
-
-    def _pick_line_at(self, pos, apply_on_second=False):
-        pix = self.label_preview.pixmap()
-        lay = self._preview_layout
-        if pix is None or pix.isNull() or not lay:
-            return
-        off_x = (self.label_preview.width() - pix.width()) / 2
-        off_y = (self.label_preview.height() - pix.height()) / 2
-        s = pix.width() / lay["out_w"]
-        oy = (pos.y() - off_y) / s - lay["img_y"]
-        if not 0 <= oy < lay["img_h"]:
-            self.status_label.setText("Click inside the image area.")
-            return
-        row = int(oy / lay["img_h"] * lay["native_h"])
-        row = max(0, min(lay["native_h"] - 1, row))
-        if len(self._line_points) >= 2:
-            self._line_points = []
-        self._line_points.append(row)
-        if len(self._line_points) == 1:
-            self.status_label.setText(f"Line {row} selected. Click the second point.")
-        else:
-            a, b = sorted(self._line_points)
-            if apply_on_second:
-                self._apply_remove_lines()
-            else:
-                self.status_label.setText(f"Lines {a}-{b} selected.")
-                self._apply_remove_lines()
-
-    def _undo_remove_lines(self):
-        if not self._lines_undo:
-            self.status_label.setText("Nothing to undo.")
-            return
-        owner, result, previous, previous_history, msg = self._lines_undo.pop()
-        if owner is not self.current_stack or result is not self.processed_stack:
-            self._lines_undo.clear()
-            self.status_label.setText("Nothing to undo.")
-            return
-        self.processed_stack = previous
-        self._pending_history = previous_history
-        self.update_preview()
-        self.status_label.setText(f"Undone: {msg}")
-
-    def _apply_remove_lines(self):
-        base = self.processed_stack if self.processed_stack is not None else self.current_stack
-        if base is None:
-            self.status_label.setText("No stack loaded.")
-            self._line_points = []
-            return
-        if not self._line_points:
-            self.status_label.setText("Pick one or two points first.")
-            return
-        y_a = self._line_points[0]
-        y_b = self._line_points[-1]
-        frames = range(base.shape[0]) if self.chk_lines_all_frames.isChecked() \
-            else [max(0, min(self.current_frame, base.shape[0] - 1))]
-        stack = remove_lines_in_frames(base, y_a, y_b, frames)
-        a, b = sorted((y_a, y_b))
-        msg = f"Remove lines {a}-{b} ({'all frames' if len(frames) > 1 else 'frame ' + str(frames[0])})"
-        previous_history = list(self._pending_history)
-        self._lines_undo.append((self.current_stack, stack, self.processed_stack, previous_history, msg))
-        del self._lines_undo[:-10]
-        self.processed_stack = stack
-        self._pending_history = previous_history + [msg]
-        self.update_preview()
-        self.status_label.setText(msg + " applied. Accept preview to keep it.")
-        self._line_points = []
-
-    def _update_colorbar(self, frame, height):
-        """Draw a vertical colorbar (max on top, min at bottom) in nm."""
-        try:
-            low, high = get_display_range(frame, self.meta)
-            h = max(60, int(height))
-            ramp = np.linspace(255, 0, h).astype(np.uint8).reshape(h, 1)
-            ramp = np.repeat(ramp, 20, axis=1)
-            palette = COLOR_PALETTES.get(self.combo_color_palette.currentText())
-            bgr = cv2.cvtColor(ramp, cv2.COLOR_GRAY2BGR) if palette is None else cv2.applyColorMap(ramp, palette)
-            # Transparent background (RGBA); ramp opaque, labels and border white
-            canvas = np.zeros((h, 90, 4), np.uint8)
-            canvas[:, 2:22, :3] = bgr
-            canvas[:, 2:22, 3] = 255
-            font = cv2.FONT_HERSHEY_SIMPLEX
-            white = (255, 255, 255, 255)
-            cv2.rectangle(canvas, (2, 0), (21, h - 1), white, 1)
-            for text, y in ((f"{high:.4g} nm", 12), (f"{low:.4g} nm", h - 4)):
-                cv2.putText(canvas, text, (25, y), font, 0.38, white, 1, cv2.LINE_AA)
-            rgba = np.ascontiguousarray(canvas[:, :, [2, 1, 0, 3]])
-            qimg = QImage(rgba.data, rgba.shape[1], rgba.shape[0], rgba.strides[0], QImage.Format_RGBA8888).copy()
-            self.label_colorbar.setPixmap(QPixmap.fromImage(qimg))
-        except Exception:
-            self.label_colorbar.clear()
-
-    
-    # -------------------------
-    # Playback
-    # -------------------------
-    def start_play(self):
-        if self.current_stack is None:
-            self.status_label.setText("No stack to play")
-            return
-        interval = self._playback_interval_ms()
-        self._timer.start(interval)
-        self.status_label.setText("Playing")
-
-    def _base_fps(self):
-        try:
-            return float(self.meta.get("real_fps") or self.meta.get("frame_rate") or 10)
-        except (TypeError, ValueError):
-            return 10.0
-
-    def _playback_interval_ms(self):
-        return max(1, int(round(1000.0 / (self._base_fps() * self.speed_multiplier))))
-
-    def update_speed(self):
-        try:
-            m = float(self.speed_input.text())
-            if m <= 0:
-                raise ValueError
-            self.speed_multiplier = m
-            if self._timer.isActive():
-                self._timer.setInterval(self._playback_interval_ms())
-            self.status_label.setText(f"Speed multiplier set to {m}")
-        except ValueError:
-            self.status_label.setText("Invalid speed multiplier")
-
-    def stop_play(self):
-        self._timer.stop()
-        self.status_label.setText("Paused")
-
-    def _advance_frame(self):
-        if self.current_stack is None:
-            return
-        self.current_frame = (self.current_frame + 1) % len(self.current_stack)
-        self.update_preview()
-
-    def prev_frame(self):
-        if self.current_stack is None:
-            return
-        self.current_frame = max(0, self.current_frame - 1)
-        self.update_preview()
-
-    def next_frame(self):
-        if self.current_stack is None:
-            return
-        self.current_frame = min(len(self.current_stack) - 1, self.current_frame + 1)
-        self.update_preview()
-
-    def on_spin_frame_changed(self, val):
-        self.current_frame = val
-        self.update_preview()
-
-    def on_slider_time_changed(self, val):
-        self.current_frame = val
-        self.update_preview()
-
-    # -------------------------
-    # Send / Save
-    # -------------------------
-    def send_to_drift(self):
-        stack = self.current_stack if self.current_stack is not None else self.original_stack
-        meta = self.meta
-
-        if stack is None:
-            self.status_label.setText("No stack to send")
-            return
-
-        if self.main_window is not None:
-            self.main_window.load_afm(stack, meta)
-            self.main_window.open_drift_panel()   # ← ESTA ES LA CLAVE
-            self.status_label.setText("Sent stack to drift panel")
-        else:
-            self.status_label.setText("ERROR: main_window not assigned")
-     
-    def open_movitrack(self):
-        if self.current_stack is None:
-            self.status_label.setText("No current stack available")
-            return
-    
-        
-        self.movitrack_window = MoviTrackWindow(stack=self.current_stack, meta=self.meta)
-        self.movitrack_window.show()
-        
-    def save_metadata_and_video(self):
-        if self.current_stack is None:
-            self.status_label.setText("No processed stack to save")
-            return
-
-        last_dir = self.meta.get("last_save_video_dir", "")
-
-        # === Default filename based on first frame ===
-        default_name = "video"
-
-        # Si hay metadatos de frames, usamos el timestamp del primero
-        fm = self.meta.get("frame_metadata")
-        if isinstance(fm, list) and len(fm) > 0:
-            ts = fm[0].get("timestamp")
-            if ts is not None:
-                # Limpieza del timestamp para usarlo como nombre de archivo
-                safe_ts = str(ts).replace(":", "-").replace(" ", "_")
-                default_name = f"{safe_ts}"
-
-        default_name = "video"
-        if get_session_name():
-            default_name = default_filename("video", "")
-        default_path = os.path.join(last_dir, default_name + ".avi")
-
-        # Diálogo con nombre por defecto
-        path, _ = save_dialog(
-            self,
-            "afm_save_video",
-            "Save video",
-            default_path,
-            "AVI Files (*.avi);;MP4 Files (*.mp4)"
-        )
-        if not path:
-            return
-
-        self.meta["last_save_video_dir"] = os.path.dirname(path)
-
-        folder = os.path.dirname(path)
-        meta_path = os.path.splitext(path)[0] + "_metadata.json"
-        
-        # Save metadata for both videos
-        try:
-            write_metadata_json(meta_path, self.meta)
-        except Exception as e:
-            self.status_label.setText(f"Error saving metadata: {e}")
-            return
-
-        try:
-            stack = np.asarray(self.current_stack)
-            
-            # Determine output size from overlays (to maintain consistency)
-            H, W = self._overlay_frame(stack[0], 0, self.SAVE_TARGET).shape[:2]
-            fourcc = cv2.VideoWriter_fourcc(*"XVID")
-            fps = self._base_fps() * self.speed_multiplier
-            
-            # Save raw video (without overlays)
-            raw_path = os.path.splitext(path)[0] + "_raw.avi"
-            write_avi(raw_path, fourcc, fps, (W, H),
-                      (self._raw_frame(frame, index, self.SAVE_TARGET) for index, frame in enumerate(stack)))
-            
-            # Save video with all overlays (timestamp, frame number, display speed, scale bar)
-            overlay_path = os.path.splitext(path)[0] + "_with_overlays.avi"
-            write_avi(overlay_path, fourcc, fps, (W, H),
-                      (self._overlay_frame(frame, index, self.SAVE_TARGET) for index, frame in enumerate(stack)))
-            
-            self.status_label.setText(f"Saved 3 files: metadata to {meta_path}, raw video to {raw_path}, video with overlays to {overlay_path}")
-            
-        except Exception as e:
-            self.status_label.setText(f"Error saving video: {e}")
-            return
-        
-        print(self.meta.get("frame_metadata"))
-
-
-    def save_frame_and_metadata(self):
-        """Save the frame currently shown (with overlays) as PNG plus a metadata JSON."""
-        base = self.processed_stack if self.processed_stack is not None else self.current_stack
-        if base is None:
-            self.status_label.setText("No frame to save")
-            return
-
-        # Stop playback so the saved frame is the one on screen
-        if self._timer.isActive():
-            self.stop_play()
-
-        idx = max(0, min(self.current_frame, len(base) - 1))
-        last_dir = self.meta.get("last_save_video_dir", "")
-        name = default_filename("frame", "") + f"_frame{idx + 1:04d}"
-        path, _ = save_dialog(
-            self, "afm_save_frame", "Save frame", os.path.join(last_dir, name + ".png"),
-            "PNG Files (*.png);;TIFF Files (*.tif)"
-        )
-        if not path:
-            return
-        if not os.path.splitext(path)[1]:
-            path += ".png"
-        self.meta["last_save_video_dir"] = os.path.dirname(path)
-
-        try:
-            write_frame_image(path, self._overlay_frame(base[idx], idx, self.SAVE_TARGET))
-            write_frame_metadata(path, frame_metadata(self.meta, idx))
-        except Exception as e:
-            self.status_label.setText(f"Error saving frame: {e}")
-            return
-        self.status_label.setText(f"Saved frame {idx + 1} and metadata to {path}")
-
-    def _add_template_operation(self):
-            label = self.cb_template_op.currentText()
-            op, params = self.template_operations[label]
-
-            # Dynamic parameters
-            if op == "zmax":
-                params = {"zmax": self.z_grayscale_max_input.text()}
-            elif op == "plane_current":
-                params = {
-                    "order": self.spin_plane_order.value(),
-                    "iters": self.spin_plane_iterations.value()
-                }
-            elif op == "despike":
-                params = {
-                    "sigma": self.spin_despike_sigma.value(),
-                    "neigh": self.spin_despike_neighborhood.value()
-                }
-            elif op == "smooth":
-                params = {
-                    "method": self.combo_smooth.currentText(),
-                    "sigma": self.spin_smooth_sigma.value(),
-                    "size": self.spin_smooth_size.value(),
-                    "polyorder": self.spin_smooth_order.value()
-                }
-            else:
-                params = dict(params)
-
-            self.current_template.append((op, params))
-            self._refresh_template_table()
-
-    def _refresh_template_table(self):
-        self.template_table.setRowCount(len(self.current_template))
-        for i, (op, params) in enumerate(self.current_template):
-            self.template_table.setItem(i, 0, QTableWidgetItem(op))
-            self.template_table.setItem(i, 1, QTableWidgetItem(str(params)))
-    def _apply_template(self, template):
-        current = {
-            "despike_sigma": self.spin_despike_sigma.value(),
-            "despike_neighborhood": self.spin_despike_neighborhood.value(),
-            "smooth_method": self.combo_smooth.currentText(),
-            "smooth_sigma": self.spin_smooth_sigma.value(),
-            "smooth_size": self.spin_smooth_size.value(),
-            "smooth_order": self.spin_smooth_order.value(),
-            "plane_order": self.spin_plane_order.value(),
-            "plane_iterations": self.spin_plane_iterations.value(),
-            "zmax_text": self.z_grayscale_max_input.text(),
-        }
-        stack = apply_template(self.current_stack.copy(), template, current, self.advanced_flatten,
-                               self._segment_frame, self.fft_clean, self.status_label.setText)
-
-        self.processed_stack = stack.astype(np.float32)
-        name = getattr(self, "current_template_name", None) or "unnamed"
-        self._pending_history = [f"Template '{name}' applied"]
-        self.update_preview()
-        self._recompute_grayscale_max(self.processed_stack)
-        self.status_label.setText("Template applied.")
-
-    def _delete_template_operation(self):
-        row = self.template_table.currentRow()
-        if row < 0:
-            self.status_label.setText("No operation selected.")
-            return
-
-        del self.current_template[row]
-        self._refresh_template_table()
-        self.status_label.setText("Operation removed.")
-
-    def _apply_current_template(self):
-        if not self.current_template:
-            self.status_label.setText("No template defined.")
-            return
-
-        self._apply_template(self.current_template)
-    def _on_template_clicked(self, item):
-        name = item.text()
-        template = self.meta.get("processing_templates", {}).get(name)
-        if template:
-            self._apply_template(template)
-    def _templates_dir(self):
-        path = TEMPLATES_DIR
-        os.makedirs(path, exist_ok=True)
-        return path
-
-    def _save_current_template(self):
-        if not self.current_template:
-            self.status_label.setText("No template to save.")
-            return
-
-        path, _ = save_dialog(
-            self,
-            "afm_save_template",
-            "Save template",
-            os.path.join(self._templates_dir(), "template.json"),
-            "JSON Files (*.json)"
-        )
-        if not path:
-            return
-
-        write_template(path, self.current_template)
-
-        self.status_label.setText(f"Template saved to {path}")
-
-    def _load_template(self):
-        path, _ = QFileDialog.getOpenFileName(
-            self,
-            "Load processing template",
-            self._templates_dir(),
-            "Template files (*.json);;All files (*)"
-        )
-        if not path:
-            return
-
-        try:
-            template = read_template(path)
-        except Exception as e:
-            QMessageBox.warning(self, "MoviTrack", f"Could not load template:\n{e}")
-            return
-
-        if not isinstance(template, list):
-            QMessageBox.warning(self, "MoviTrack", "Invalid template format.")
-            return
-
-        name = os.path.basename(path)
-        self.meta.setdefault("processing_templates", {})[name] = template
-
-        if not self.list_templates.findItems(name, Qt.MatchExactly):
-            self.list_templates.addItem(name)
-
-        self.current_template = template
-        self.current_template_name = name
-        self._refresh_template_table()
-
-        self.status_label.setText(f"Template '{name}' loaded.")
-
-        
-    # -------------------------
-    # Helpers
-    # -------------------------
-    
-    def resizeEvent(self, event):
-        """
-        Force re-render of the current frame when the widget is resized,
-        so that disp_w/disp_h are recalculated and the click<->image mapping remains accurate.
-        """
-        # Call the superclass's resizeEvent to maintain default behavior
-        try:
-            super().resizeEvent(event)
-        except Exception:
-            # In the rare case that the superclass does not have resizeEvent, ignore
-            pass
-
-        # Force re-render of the current frame (if update_frame exists)
-        try:
-            current = getattr(self, "current_frame", 0)
-            # If update_frame accepts idx, call it with the current frame; otherwise, call without parameters
-            try:
-                self.update_frame(current)
-            except TypeError:
-                self.update_frame()
-        except Exception:
-            # We don't want a redraw error to break the resize
-            pass
-    def _load_settings(self):
-        try:
-            with open("movitrack_settings.json", "r") as fh:
-                self.meta.update(json.load(fh))
-        except Exception:
-            pass  # archivo no existe o está corrupto
-    def closeEvent(self, event):
-        try:
-            with open("movitrack_settings.json", "w") as fh:
-                json.dump(self.meta, fh, indent=2)
-        except Exception as e:
-            print("Could not save settings:", e)
-
-        super().closeEvent(event)
 
 # Backwards compatibility name
 AFMLoaderWindow = AFMLoaderWidget
