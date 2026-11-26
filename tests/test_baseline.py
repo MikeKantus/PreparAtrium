@@ -795,3 +795,36 @@ def test_template_save_and_load(jpk_loader, tmp_path, monkeypatch):
     check("template_save_load", {"saved": saved, "loaded": jpk_loader.current_template,
                                  "processed": jpk_loader.processed_stack,
                                  "pending": list(jpk_loader._pending_history)})
+
+
+def _decode_avi(path):
+    import cv2
+    cap = cv2.VideoCapture(str(path))
+    frames = []
+    while True:
+        ok, frame = cap.read()
+        if not ok:
+            break
+        frames.append(frame)
+    cap.release()
+    return np.asarray(frames)
+
+
+def test_loader_save_video_and_frame(qapp, data, tmp_path, monkeypatch):
+    """Loader exports: video (raw + overlays + metadata) and single frame (step 3.5d)."""
+    import cv2
+    loader = make_loader(qapp)
+    open_and_load(loader, data("asd", "cached"), n=6)
+    out = tmp_path / "exp"
+    out.mkdir()
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(out / "clip.avi"), ""))
+    loader.save_metadata_and_video()
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(out / "frame.png"), ""))
+    loader.current_frame = 2
+    loader.save_frame_and_metadata()
+    check("loader_save__files", sorted(p.name for p in out.iterdir()))
+    check("loader_save__video_metadata", json.loads((out / "clip_metadata.json").read_text()))
+    check("loader_save__frame_metadata", json.loads((out / "frame_metadata.json").read_text()))
+    check("loader_save__raw_decoded", _decode_avi(out / "clip_raw.avi"))
+    check("loader_save__overlay_decoded", _decode_avi(out / "clip_with_overlays.avi"))
+    check("loader_save__frame_png", cv2.imread(str(out / "frame.png"), cv2.IMREAD_UNCHANGED))

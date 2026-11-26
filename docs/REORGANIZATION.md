@@ -20,7 +20,8 @@ tests (`tests/test_baseline.py`, bit-identical outputs).
 | 3.4 | Existing `core/` modules split into `io/`, `processing/`, `drift/`, `kymograph/`, `movitrack/`, `polymers/` | `2aa64c3` |
 | 3.5a | Loader back end, part 1: file reading, metadata, folder conversion → `core/io/` | `33bf7ec` |
 | 3.5b | Loader back end, part 2: stack assembly on file selection → `core/io/stack_loading.py` | `cccd442` |
-| 3.5c | Loader back end, part 3: filters, templates, grayscale → `core/processing/` | see git log |
+| 3.5c | Loader back end, part 3: filters, templates, grayscale → `core/processing/` | `0d59032` |
+| 3.5d | Loader back end, part 4: saving → `core/export/` | see git log |
 
 ---
 
@@ -385,6 +386,12 @@ From `AFMLoaderWidget.on_list_selection_changed` to `core/io/stack_loading.py` (
 - Name bindings checked: `median_filter` is the PreparAtrium one (the loader's later import had overridden SciPy's), `polynomial_flatten`/`remove_plane`/`row_median_align` are playNano's — same as before.
 - `tests/test_afm_history.py` patches the filter functions in their new modules.
 - New baseline tests (recorded before this step): histogram slider preview (valid and invalid range), template save + load + apply.
+
+### 3.5d Loader back end: saving (`core/export/`)
+- `core/export/video.py`: `write_metadata_json` (JSON of `save_metadata_and_video`), `write_avi(path, fourcc, fps, size, frames)` (the two XVID writers; frames are rendered by the GUI and passed as a generator, so each frame is still rendered and written one after the other).
+- `core/export/frames.py`: `write_frame_image`, `frame_metadata`, `write_frame_metadata` (from `save_frame_and_metadata`).
+- New baseline test (recorded before this step): loader video + frame export (file names, both metadata JSON files, decoded raw and overlay videos, saved PNG).
+- `gui/afm_loader.py` is now 2,720 lines of widget code; it is split into sub-widgets in step 3.10.
 
 ## Original questions (answered above)
 

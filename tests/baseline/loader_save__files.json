@@ -1,0 +1,10 @@
+{
+ "kind": "json",
+ "value": [
+  "clip_metadata.json",
+  "clip_raw.avi",
+  "clip_with_overlays.avi",
+  "frame.png",
+  "frame_metadata.json"
+ ]
+}

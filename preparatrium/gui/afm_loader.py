@@ -62,6 +62,8 @@ from preparatrium.core.processing.histogram import histogram_clip_stack
 from preparatrium.core.processing.remove_lines import remove_lines_in_frames
 from preparatrium.core.processing.templates import TEMPLATE_OPERATIONS, apply_template, read_template, write_template
 from preparatrium.core.processing.grayscale import grayscale_metadata
+from preparatrium.core.export.video import write_avi, write_metadata_json
+from preparatrium.core.export.frames import frame_metadata, write_frame_image, write_frame_metadata
 from preparatrium.gui.styles.app_theme import section_title
 from preparatrium.core.io.jpk_folder import preload_hsafm_folder
 from preparatrium.core.processing.smoothing import smooth_filter, smooth_filter
@@ -2337,8 +2339,7 @@ class AFMLoaderWidget(QWidget):
         
         # Save metadata for both videos
         try:
-            with open(meta_path, "w") as f:
-                json.dump(self.meta, f, indent=2, default=str)
+            write_metadata_json(meta_path, self.meta)
         except Exception as e:
             self.status_label.setText(f"Error saving metadata: {e}")
             return
@@ -2353,21 +2354,13 @@ class AFMLoaderWidget(QWidget):
             
             # Save raw video (without overlays)
             raw_path = os.path.splitext(path)[0] + "_raw.avi"
-            raw_writer = cv2.VideoWriter(raw_path, fourcc, float(fps), (W, H), True)
-            if not raw_writer.isOpened():
-                raise OSError(f"Could not open video writer for {raw_path}")
-            for index, frame in enumerate(stack):
-                raw_writer.write(self._raw_frame(frame, index, self.SAVE_TARGET))
-            raw_writer.release()
+            write_avi(raw_path, fourcc, fps, (W, H),
+                      (self._raw_frame(frame, index, self.SAVE_TARGET) for index, frame in enumerate(stack)))
             
             # Save video with all overlays (timestamp, frame number, display speed, scale bar)
             overlay_path = os.path.splitext(path)[0] + "_with_overlays.avi"
-            overlay_writer = cv2.VideoWriter(overlay_path, fourcc, float(fps), (W, H), True)
-            if not overlay_writer.isOpened():
-                raise OSError(f"Could not open video writer for {overlay_path}")
-            for index, frame in enumerate(stack):
-                overlay_writer.write(self._overlay_frame(frame, index, self.SAVE_TARGET))
-            overlay_writer.release()
+            write_avi(overlay_path, fourcc, fps, (W, H),
+                      (self._overlay_frame(frame, index, self.SAVE_TARGET) for index, frame in enumerate(stack)))
             
             self.status_label.setText(f"Saved 3 files: metadata to {meta_path}, raw video to {raw_path}, video with overlays to {overlay_path}")
             
@@ -2403,15 +2396,8 @@ class AFMLoaderWidget(QWidget):
         self.meta["last_save_video_dir"] = os.path.dirname(path)
 
         try:
-            if not cv2.imwrite(path, self._overlay_frame(base[idx], idx, self.SAVE_TARGET)):
-                raise OSError(f"Could not write {path}")
-            meta_out = dict(self.meta)
-            meta_out["saved_frame_index"] = idx
-            fm = self.meta.get("frame_metadata")
-            if isinstance(fm, list) and idx < len(fm):
-                meta_out["saved_frame_metadata"] = fm[idx]
-            with open(os.path.splitext(path)[0] + "_metadata.json", "w") as f:
-                json.dump(meta_out, f, indent=2, default=str)
+            write_frame_image(path, self._overlay_frame(base[idx], idx, self.SAVE_TARGET))
+            write_frame_metadata(path, frame_metadata(self.meta, idx))
         except Exception as e:
             self.status_label.setText(f"Error saving frame: {e}")
             return
