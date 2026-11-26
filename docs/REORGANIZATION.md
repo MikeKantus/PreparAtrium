@@ -18,7 +18,8 @@ tests (`tests/test_baseline.py`, bit-identical outputs).
 | 3.2b | Example data moved to `examples/` | `bf8e6e6` |
 | 3.3 | Package skeleton: `core/`, `gui/` → `preparatrium/core/`, `preparatrium/gui/` | `de91627` |
 | 3.4 | Existing `core/` modules split into `io/`, `processing/`, `drift/`, `kymograph/`, `movitrack/`, `polymers/` | `2aa64c3` |
-| 3.5a | Loader back end, part 1: file reading, metadata, folder conversion → `core/io/` | see git log |
+| 3.5a | Loader back end, part 1: file reading, metadata, folder conversion → `core/io/` | `33bf7ec` |
+| 3.5b | Loader back end, part 2: stack assembly on file selection → `core/io/stack_loading.py` | see git log |
 
 ---
 
@@ -359,6 +360,15 @@ Moved from `gui/afm_loader.py` (code unchanged; `self.X(...)` calls inside becam
 - Archived (never called): `normalize_meta_with_aliases` and the methods `_is_metadata_frame`, `_parse_metadata_frame`, `build_stack_from_tiffs`, `update_metadata_json`, `_make_metadata_frame`, `_make_thumbnail`, `_after_basic_filters`, `_on_processing_finished`, `populate_list` → `archive/unused/gui/afm_loader_unused_methods.py`.
 - Only timing difference: in `load_video`, the video file is now closed before the warning dialog appears (was after).
 - New baseline tests, recorded on the code *before* this step: STP folder with an existing cache, double-click conversion of QI and ASD folders. Tests: identical baseline; both entry points start.
+
+### 3.5b Loader back end: stack assembly
+From `AFMLoaderWidget.on_list_selection_changed` to `core/io/stack_loading.py` (new functions, code unchanged):
+- `prepare_file_frames(img, file_meta)`: shape check and JPK per-frame zero shift (B04).
+- `combine_frames(all_frames, allow_mixed_sizes)`: concatenation and the two size messages; returns `(stack, message)`; the widget shows the message (same text).
+- `derive_real_fps(meta, resolve)`: FPS fallback (still uses the undefined `frame_time`, B10).
+- `normalize_z(new_stack, file_metas)`, `z_range_metadata(stack, zmax_list, is_asd_stack)`: Z shift and the Z range keys (same keys, same order).
+- The widget keeps the file loop, error message, widget updates and their order.
+- New baseline test (recorded before this step): two selected files of different sizes, strict and mixed mode.
 
 ## Original questions (answered above)
 

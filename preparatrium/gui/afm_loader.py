@@ -47,7 +47,10 @@ from preparatrium.core.io.asd import find_asd_cache
 from preparatrium.core.io.jpk_qi import convert_qi_folder
 from preparatrium.core.io.asd import convert_asd_folder
 from preparatrium.core.io.spm_stp import convert_stp_folder
-from preparatrium.core.io.stack_loading import read_file_to_frames, zero_baseline_per_frame
+from preparatrium.core.io.stack_loading import (
+    read_file_to_frames, prepare_file_frames, combine_frames, derive_real_fps, normalize_z,
+    z_range_metadata,
+)
 from preparatrium.core.io.folder_cache import preprocess_folder_if_needed
 from preparatrium.core.io.video import (
     find_video_sidecar, read_video_sidecar, read_video_frames, parse_video_calibration, build_video_meta,
@@ -1600,15 +1603,8 @@ class AFMLoaderWidget(QWidget):
         for p in sel_paths:
             try:
                 img, file_meta = self._read_file_to_frames(p)
-    
-                if img.ndim == 2:
-                    img = img[np.newaxis, ...]
-                elif img.ndim != 3:
-                    raise ValueError(f"Invalid TIFF shape: {img.shape}")
-    
-                if (file_meta or {}).get("_source_format") == "jpk":
-                    img = zero_baseline_per_frame(img)
-    
+                img = prepare_file_frames(img, file_meta)
+
                 all_frames.append(img)
                 file_metas.append(file_meta or {})
                 total_frames += img.shape[0]
@@ -1616,29 +1612,9 @@ class AFMLoaderWidget(QWidget):
             except Exception as e:
                 self.status_label.setText(f"Error loading {os.path.basename(p)}: {e}")
                 return
-        try:
-            # --- Protection against different sizes ---
-            if self.chk_allow_mixed_sizes.isChecked():
-                if len(all_frames) > 1:
-                    self.status_label.setText(
-                        "Cannot concatenate multiple files when 'mixed sizes' is enabled."
-                    )
-                    return
-                # If there's only one, no problem
-                new_stack = all_frames[0].astype(np.float32)
-            else:
-                # Strict mode: check that all frames have the same size
-                shapes = [f.shape[1:] for f in all_frames]  # (H, W)
-                if len(set(shapes)) != 1:
-                    self.status_label.setText(
-                        "Selected files have different sizes. Disable 'mixed sizes' to view them individually."
-                    )
-                    return
-
-                new_stack = np.concatenate(all_frames, axis=0).astype(np.float32)
-
-        except Exception as e:
-            self.status_label.setText(f"Error concatenating selected frames: {e}")
+        new_stack, message = combine_frames(all_frames, self.chk_allow_mixed_sizes.isChecked())
+        if message is not None:
+            self.status_label.setText(message)
             return
 
         self.original_stack = new_stack.astype(np.float32)
@@ -1665,49 +1641,12 @@ class AFMLoaderWidget(QWidget):
         set_session_name(name_from_path(sel_paths[0]))
         self.edit_session_name.setText(get_session_name())
         # Derive real_fps generically
-        real_fps = self.resolve_meta_value(self.meta, "real_fps")
-        frame_rate = self.resolve_meta_value(self.meta, "frame_rate")
-        x_pixels = self.resolve_meta_value(self.meta, "x_pixels")
-        y_pixels = self.resolve_meta_value(self.meta, "y_pixels")
-
-        if real_fps is None:
-            try:
-                if frame_rate is not None and y_pixels not in (None, 0):
-                    self.meta["real_fps"] = float(frame_rate) / float(y_pixels)
-                elif frame_time is not None:
-                    self.meta["real_fps"] = 1000.0 / float(frame_time)
-                else:
-                    fps_alias = self.resolve_meta_value(self.meta, "real_fps")
-                    if fps_alias is not None:
-                        self.meta["real_fps"] = float(fps_alias)
-            except Exception:
-                pass
+        derive_real_fps(self.meta, self.resolve_meta_value)
     
         # ------------------------------------------------------------
         # Normalize Z: each frame starts from zero
         # ------------------------------------------------------------
-        stack = new_stack.astype(np.float32).copy()
-
-        zmax_list = []
-        is_asd_stack = bool(file_metas) and all(
-            meta.get("_source_format") == "asd" or meta.get("asd_z_offset_corrected")
-            for meta in file_metas
-        )
-        if is_asd_stack:
-            finite_stack = np.isfinite(stack)
-            if finite_stack.any():
-                stack[finite_stack] -= np.min(stack[finite_stack])
-
-        for i in range(stack.shape[0]):
-            frame = stack[i]
-            finite = np.isfinite(frame)
-            if finite.any():
-                if not is_asd_stack:
-                    fmin = np.min(frame[finite])
-                    frame[finite] -= fmin           # Preserve existing per-frame normalization.
-                fmax = np.max(frame[finite])        # altura real del frame
-                zmax_list.append(fmax)
-            stack[i] = frame
+        stack, zmax_list, is_asd_stack = normalize_z(new_stack, file_metas)
 
         self.original_stack = stack
         self.current_stack = stack.copy()
@@ -1716,22 +1655,8 @@ class AFMLoaderWidget(QWidget):
         # Global Zmax of the stack
         # ------------------------------------------------------------
         if zmax_list:
-            finite_stack = stack[np.isfinite(stack)]
-            zmin_global = float(np.min(finite_stack)) if finite_stack.size else 0.0
-            zmax_global = float(np.max(finite_stack) - zmin_global) if finite_stack.size else 0.0
-            self.meta["z_display_min_nm"] = 0.0
-            self.meta["z_display_max_nm"] = zmax_global
-            self.meta["z_max_height_nm"] = zmax_global
-            if is_asd_stack:
-                self.meta["z_scale_min_nm"] = 0.0
-                self.meta["z_scale_max_nm"] = zmax_global
-
-        # ------------------------------------------------------------
-        # Grayscale Z max field: shows the value actually applied
-        # ------------------------------------------------------------
-        if zmax_list:
-            grayscale_auto = float(np.median(zmax_list))
-            self.meta["z_auto_display_max_nm"] = grayscale_auto
+            z_meta, zmax_global = z_range_metadata(stack, zmax_list, is_asd_stack)
+            self.meta.update(z_meta)
 
             self.z_grayscale_max_input.blockSignals(True)
             self.z_grayscale_max_input.setText(f"{zmax_global:.6g}")

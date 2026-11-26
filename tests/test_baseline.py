@@ -743,3 +743,22 @@ def test_enter_folder_converts(qapp, data, name):
     loader = make_loader(qapp)
     loader.enter_folder(folder_item(folder))
     check(f"enter_folder_{name}", {"files": list_names(loader), "written": folder_digest(folder)})
+
+
+@pytest.mark.parametrize("allow_mixed", [False, True])
+def test_selection_of_different_sizes(qapp, monkeypatch, allow_mixed):
+    """Two selected files of different size: strict and 'mixed sizes' messages (step 3.5b)."""
+    loader = make_loader(qapp)
+    sizes = {"a.tif": (8, 8), "b.tif": (6, 6)}
+    monkeypatch.setattr(loader, "_read_file_to_frames",
+                        lambda p: (np.ones(sizes[Path(p).name], np.float32), {}))
+    lst = loader.list_files
+    for name in sizes:
+        it = QListWidgetItem(name)
+        it.setData(Qt.UserRole, f"/nonexistent/{name}")
+        lst.addItem(it)
+    loader.chk_allow_mixed_sizes.blockSignals(True)
+    loader.chk_allow_mixed_sizes.setChecked(allow_mixed)
+    loader.chk_allow_mixed_sizes.blockSignals(False)
+    select(loader)
+    check(f"selection_different_sizes_mixed{allow_mixed}", loader_state(loader))
