@@ -219,27 +219,6 @@ class MoviTrackWindow(
             self.status_label.setText("No XY calibration in metadata: magnitude_nm will be empty")
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     def eventFilter(self, obj, event):
         if event.type() == QEvent.Resize and obj in (
                 getattr(self, "display", None), getattr(self, "video_label", None),
@@ -252,21 +231,5 @@ class MoviTrackWindow(
         super().resizeEvent(event)
         self._refresh_display()
         self._show_video_frame(self.video_slider.value())
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    
 
 

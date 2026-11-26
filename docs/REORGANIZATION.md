@@ -544,6 +544,18 @@ Most drift computation was already in core (now `core/drift/`). Moved from `gui/
   - `mask_editor.segment_frame` → `editor_segmentation.segment_frame` (test_temporal_watershed).
 - Checks: identical method ASTs, except the split `_build_ui`. Identical global bindings; the moved constants are equal values. No new undefined names.
 
+### 3.10e Main window, kymograph manager, polymer tracker
+- `MainWindow`: `animate_right_panel`, `open_drift_panel`, `close_drift_panel`, `open_kymo_panel` and `close_kymo_panel` moved to `gui/panel_switching.py` `PanelSwitchingMixin`. `main_window.py` is 238 lines.
+- `KymoManager` (matplotlib window, flagged; it has no Qt base class):
+  - controls moved to `gui/kymograph/kymo_manager_controls.py` `KymoControlsMixin`;
+  - slope lists, export and boxplot moved to `kymo_manager_lists.py` `KymoSlopeListsMixin`.
+- `PolymerTrackerDialog`:
+  - `_ClickLabel` and `_CandidatePickerDialog` moved to `gui/polymers/candidate_picker.py`;
+  - `plt_colors` moved to `gui/polymers/plot_colors.py`;
+  - `_render` and `_plot` moved to `gui/polymers/tracker_view.py` `TrackerViewMixin`.
+- Same automatic checks as in 3.10b: no problems.
+- Runs of more than two blank lines (left over from earlier moves) were collapsed to two in the GUI files. The AST was checked to be unchanged.
+
 ## Original questions (answered above)
 
 1. **Example data move:** OK to move the data folders into `examples/` with the names above (git
