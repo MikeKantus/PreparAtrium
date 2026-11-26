@@ -25,18 +25,18 @@ from PySide6.QtWidgets import (
     QTabWidget, QVBoxLayout, QWidget,
 )
 
-from core.polymer_tools import (
+from preparatrium.core.polymer_tools import (
     cross_section, cut_mask_along_centerline, detect_polymers_from_skeleton,
     draw_centerline_mask, join_mask_endpoints, measure_diameter, polyline_length, sample_along, persistence_length, persistence_stats, clean_centerline
 )
-from core.segmentation_tools import (
+from preparatrium.core.segmentation_tools import (
     BACKGROUNDS, DEFAULT_PARAMS, METHODS, apply_brightness_contrast, segment_frame,
     temporal_majority, temporal_watershed,
 )
-from gui.movitrack_msd_panel import MsdPanel
-from core.session_name import default_filename, name_from_path, save_dialog
-from core.video_annotations import COLOR_PALETTES
-from core.particle_vectors import SkeletonDetectionParams
+from preparatrium.gui.movitrack_msd_panel import MsdPanel
+from preparatrium.core.session_name import default_filename, name_from_path, save_dialog
+from preparatrium.core.video_annotations import COLOR_PALETTES
+from preparatrium.core.particle_vectors import SkeletonDetectionParams
 
 COLORS = ["#e41a1c", "#377eb8", "#4daf4a", "#984ea3", "#ff7f00", "#ffff33", "#a65628", "#f781bf"]
 MAX_UNDO = 8

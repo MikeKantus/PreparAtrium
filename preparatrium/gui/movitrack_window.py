@@ -22,10 +22,10 @@ from PySide6.QtWidgets import (
     QSizePolicy, QSlider, QSpinBox, QSplitter, QVBoxLayout, QWidget, QProgressDialog,
 )
 
-from gui.styles.app_theme import section_title
-from core.session_name import get_session_name, default_filename, save_dialog, open_dialog
-from core.video_annotations import COLOR_PALETTES
-from core.particle_vectors import SkeletonDetectionParams, particle_vector_map_with_tracks
+from preparatrium.gui.styles.app_theme import section_title
+from preparatrium.core.session_name import get_session_name, default_filename, save_dialog, open_dialog
+from preparatrium.core.video_annotations import COLOR_PALETTES
+from preparatrium.core.particle_vectors import SkeletonDetectionParams, particle_vector_map_with_tracks
 
 VECTOR_STEP = 20
 GRID_PRESETS = {"32 x 32": (32, 32), "64 x 64": (64, 64)}
@@ -526,7 +526,7 @@ class MoviTrackWindow(QWidget):
         self.video_frame_label.setText(f"Frame {f} / {len(self.stack) - 1}")
 
     def edit_mask(self):
-        from gui.movitrack_mask_editor import MaskEditorDialog
+        from preparatrium.gui.movitrack_mask_editor import MaskEditorDialog
         calib = _pixel_size_nm(self.meta, self.stack.shape[1:])
         z_amp = None if self.meta.get("video_intensity_only") else (
             self.meta.get("z_display_max_nm") or self.meta.get("z_scale_max_nm"))
@@ -569,7 +569,7 @@ class MoviTrackWindow(QWidget):
         self._refresh_video()
 
     def select_roi(self):
-        from gui.movitrack_mask_editor import RoiPickerDialog
+        from preparatrium.gui.movitrack_mask_editor import RoiPickerDialog
         dlg = RoiPickerDialog(self.raw_stack.mean(axis=0), parent=self)
         if dlg.exec() and dlg.roi:
             self.roi = dlg.roi
@@ -584,7 +584,7 @@ class MoviTrackWindow(QWidget):
     def track_polymer(self):
         """Open the selected-polymer tracker: click a polymer, split it into segments,
         follow each segment and decompose the motion (see core/polymer_track.py)."""
-        from gui.polymer_tracker_dialog import PolymerTrackerDialog
+        from preparatrium.gui.polymer_tracker_dialog import PolymerTrackerDialog
         dlg = PolymerTrackerDialog(self.stack, self.raw_stack, self._analysis_masks(),
                                    meta=self.meta, parent=self)
         dlg.exec()

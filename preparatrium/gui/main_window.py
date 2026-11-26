@@ -6,11 +6,11 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, QPropertyAnimation, QEasingCurve
 
-from gui.afm_loader import AFMLoaderWidget
-from gui.drift_panel import DriftWindow
-from gui.kymo_model import KymoModel
-from gui.kymo_canvas import KymoCanvas
-from gui.kymo_panel import KymoPanel# asegúrate de tener este archivo
+from preparatrium.gui.afm_loader import AFMLoaderWidget
+from preparatrium.gui.drift_panel import DriftWindow
+from preparatrium.gui.kymo_model import KymoModel
+from preparatrium.gui.kymo_canvas import KymoCanvas
+from preparatrium.gui.kymo_panel import KymoPanel# asegúrate de tener este archivo
 from PySide6.QtGui import QPainter
 
 class MainWindow(QMainWindow):
@@ -409,7 +409,7 @@ class MainWindow(QMainWindow):
     # ============================================================
 
     def open_kymo_panel(self):
-        from core.ui_utils import extend_meta_with_stack_info
+        from preparatrium.core.ui_utils import extend_meta_with_stack_info
         meta_ext = extend_meta_with_stack_info(self.afm_meta, self.afm_stack)
         self.kymo_panel = KymoPanel(self.afm_stack, meta_ext)
 

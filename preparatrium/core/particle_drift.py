@@ -8,7 +8,7 @@ subtracted from every frame. Same (dy, dx) cumulative convention as drift_tools.
 import numpy as np
 
 
-from core.drift_tools import (
+from preparatrium.core.drift_tools import (
     align_with_auto_canvas,
     crop_to_union_area,
     match_template_in_window,

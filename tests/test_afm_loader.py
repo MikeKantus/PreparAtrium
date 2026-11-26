@@ -12,7 +12,7 @@ import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QListWidgetItem
 
-from gui.afm_loader import AFMLoaderWidget
+from preparatrium.gui.afm_loader import AFMLoaderWidget
 
 
 def _app():

@@ -15,9 +15,9 @@ from PySide6.QtCore import QSettings
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication, QFileDialog
 
-from core import session_name
-from gui.movitrack_mask_editor import MaskEditorDialog
-from gui.movitrack_window import MoviTrackWindow
+from preparatrium.core import session_name
+from preparatrium.gui.movitrack_mask_editor import MaskEditorDialog
+from preparatrium.gui.movitrack_window import MoviTrackWindow
 
 
 @pytest.fixture
@@ -107,7 +107,7 @@ def test_movitrack_passes_source_filename_to_mask_editor(monkeypatch):
         def exec(self):
             pass
 
-    monkeypatch.setattr("gui.movitrack_mask_editor.MaskEditorDialog", FakeDialog)
+    monkeypatch.setattr("preparatrium.gui.movitrack_mask_editor.MaskEditorDialog", FakeDialog)
     window = SimpleNamespace(
         stack=np.zeros((2, 8, 8)), raw_stack=np.zeros((2, 8, 8)),
         meta={"source_files": [os.path.join("folder", "experiment.tif")]},
@@ -132,7 +132,7 @@ def test_particle_vectors_export_source_path_and_real_data(tmp_path, monkeypatch
     masks[0, 10, 5:18] = True
     masks[1, 11, 7:20] = True
     window = MoviTrackWindow(stack, meta={"source_files": [str(source)], "pixel_size_nm": 2})
-    from core.particle_vectors import SkeletonDetectionParams
+    from preparatrium.core.particle_vectors import SkeletonDetectionParams
     window._skeleton_params = SkeletonDetectionParams(1, 1, True)
     window._set_custom_mask(masks)
     window.compute_particle_vectors()

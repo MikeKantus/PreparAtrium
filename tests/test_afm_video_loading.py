@@ -9,9 +9,9 @@ import pytest
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication, QDialogButtonBox, QFileDialog, QLineEdit, QMessageBox, QSizePolicy
 
-from gui.afm_loader import AFMLoaderWidget
-from gui.movitrack_mask_editor import MaskEditorDialog
-from gui.movitrack_window import MoviTrackWindow
+from preparatrium.gui.afm_loader import AFMLoaderWidget
+from preparatrium.gui.movitrack_mask_editor import MaskEditorDialog
+from preparatrium.gui.movitrack_window import MoviTrackWindow
 
 
 @pytest.fixture

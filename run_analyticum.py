@@ -5,8 +5,8 @@
 import sys
 
 from PySide6.QtWidgets import QApplication
-from gui.analyticum_window import AnalyticumWindow
-from gui.styles.app_theme import apply_theme
+from preparatrium.gui.analyticum_window import AnalyticumWindow
+from preparatrium.gui.styles.app_theme import apply_theme
 
 app = QApplication(sys.argv)
 apply_theme(app)

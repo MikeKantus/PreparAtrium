@@ -13,8 +13,8 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QVBoxLayout, QWidget, QApplication,
 )
 
-from core.session_name import save_dialog
-from core.msd_tools import (
+from preparatrium.core.session_name import save_dialog
+from preparatrium.core.msd_tools import (
     analyze, extract_objects, flow_tracers, join_tracks, link_objects, motion_type,
 )
 

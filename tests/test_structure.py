@@ -5,7 +5,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 # Application code: entry points + packages (excluding archive/, legacy/, tests/).
-APP_DIRS = ["core", "gui", "preparatrium"]
+APP_DIRS = ["preparatrium"]
 ENTRY_POINTS = ["run_preparatrium.py", "run_analyticum.py"]
 
 

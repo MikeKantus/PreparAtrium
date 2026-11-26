@@ -62,7 +62,7 @@ except Exception:
         def threshold_otsu(img):
             return _median_threshold(img)
 
-from core.kymo_tools import extract_kymograph
+from preparatrium.core.kymo_tools import extract_kymograph
 
 
 def _order_centerline_points(coords_yx):
@@ -514,7 +514,7 @@ class KymoModel:
 
     def export_kymograph(self, idx, folder):
         import os, json, tifffile as tiff
-        from core.session_name import default_filename, get_session_name
+        from preparatrium.core.session_name import default_filename, get_session_name
         entry = self.kymos[idx]
         base = os.path.join(folder, default_filename(entry["label"], "_" + entry["label"]) if get_session_name() else entry["label"])
 

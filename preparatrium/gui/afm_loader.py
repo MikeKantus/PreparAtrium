@@ -33,23 +33,24 @@ from scipy.ndimage import (
 from scipy.interpolate import UnivariateSpline
 from PySide6.QtGui import QPixmap, QImage, QIcon, QFont
 from AFMReader.asd import load_asd
-from gui.movitrack_window import MoviTrackWindow
+from preparatrium.gui.movitrack_window import MoviTrackWindow
 from AFMReader.spm import load_spm
 from PySide6.QtCore import Qt, QTimer, QSize, QEvent
-from core.ui_utils import WrappedLabel, frame_to_qimage_safe
-from gui.styles.app_theme import section_title
-from core.preloader_hsafm import preload_hsafm_folder
-from core.afm_filters import (
+from preparatrium.core.ui_utils import WrappedLabel, frame_to_qimage_safe
+from preparatrium.paths import TEMPLATES_DIR
+from preparatrium.gui.styles.app_theme import section_title
+from preparatrium.core.preloader_hsafm import preload_hsafm_folder
+from preparatrium.core.afm_filters import (
     smooth_filter, despike_outliers, line_level, median_filter, plane_fit_subtract, smooth_filter,
 )
-from core.video_annotations import annotate_frame, get_display_range, COLOR_PALETTES
-from core.afm_filters import remove_lines
-from core.masked_flatten import masked_flatten, masked_fft_clean, ROW_METHODS
-from core.segmentation_tools import (
+from preparatrium.core.video_annotations import annotate_frame, get_display_range, COLOR_PALETTES
+from preparatrium.core.afm_filters import remove_lines
+from preparatrium.core.masked_flatten import masked_flatten, masked_fft_clean, ROW_METHODS
+from preparatrium.core.segmentation_tools import (
     METHODS as SEG_METHODS, BACKGROUNDS as SEG_BACKGROUNDS,
     DEFAULT_PARAMS as SEG_DEFAULTS, segment_frame,
 )
-from core.session_name import get_session_name, set_session_name, default_filename, name_from_path, save_dialog, open_dialog, open_files_dialog, folder_dialog
+from preparatrium.core.session_name import get_session_name, set_session_name, default_filename, name_from_path, save_dialog, open_dialog, open_files_dialog, folder_dialog
 
 from playnano.processing.filters import (
     remove_plane,
@@ -3448,8 +3449,7 @@ class AFMLoaderWidget(QWidget):
         if template:
             self._apply_template(template)
     def _templates_dir(self):
-        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        path = os.path.join(root, "Templates")
+        path = TEMPLATES_DIR
         os.makedirs(path, exist_ok=True)
         return path
 

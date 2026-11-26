@@ -12,8 +12,8 @@ import numpy as np
 import cv2
 from skimage.measure import label
 
-from core.msd_tools import extract_objects, track_msd, fit_msd
-from core.polymer_tools import detect_polymers_from_skeleton, draw_centerline_mask
+from preparatrium.core.msd_tools import extract_objects, track_msd, fit_msd
+from preparatrium.core.polymer_tools import detect_polymers_from_skeleton, draw_centerline_mask
 
 
 def select_component(mask, seed_mask=None, point=None):

@@ -17,11 +17,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from core.analyticum import (
+from preparatrium.core.analyticum import (
     KIND_MSD, KIND_MSD_TRACKS, KIND_VECTORS, load_many, stats_table, summarize,
 )
-from core.session_name import save_dialog, open_files_dialog
-from gui.styles.app_theme import section_title
+from preparatrium.core.session_name import save_dialog, open_files_dialog
+from preparatrium.gui.styles.app_theme import section_title
 
 QUANTITIES = {
     "Magnitude (px)": "magnitude_px",

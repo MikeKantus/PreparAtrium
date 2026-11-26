@@ -22,11 +22,11 @@ from PySide6.QtCore import Qt, QEvent
 
 from scipy.ndimage import shift as nd_shift
 
-from core.ui_utils import WrappedLabel, frame_to_qimage_safe
-from core.video_annotations import annotate_frame, COLOR_PALETTES
-from core.session_name import get_session_name, default_filename, save_dialog, open_dialog
-from gui.styles.app_theme import section_title
-from core.drift_tools import (
+from preparatrium.core.ui_utils import WrappedLabel, frame_to_qimage_safe
+from preparatrium.core.video_annotations import annotate_frame, COLOR_PALETTES
+from preparatrium.core.session_name import get_session_name, default_filename, save_dialog, open_dialog
+from preparatrium.gui.styles.app_theme import section_title
+from preparatrium.core.drift_tools import (
     sample_mask_otsu,
     clean_mask,
     propagate_mask,
@@ -34,7 +34,7 @@ from core.drift_tools import (
     align_with_auto_canvas,
     crop_to_union_area,
 )
-from core.drift_pipeline import DriftPipeline
+from preparatrium.core.drift_pipeline import DriftPipeline
 
 
 # ============================================================
@@ -543,7 +543,7 @@ class DriftWindow(QWidget):
             self.status_label.setText("No current stack available")
             return
 
-        from gui.kymo_panel import KymoPanel
+        from preparatrium.gui.kymo_panel import KymoPanel
         self.kymo_window = KymoPanel(stack=self.current_stack, meta=self.meta)
         self.kymo_window.show()
 
@@ -553,7 +553,7 @@ class DriftWindow(QWidget):
             self.status_label.setText("No current stack available")
             return
 
-        from gui.movitrack_window import MoviTrackWindow
+        from preparatrium.gui.movitrack_window import MoviTrackWindow
         self.movitrack_window = MoviTrackWindow(stack=self.current_stack, meta=self.meta)
         self.movitrack_window.show()
 
@@ -630,7 +630,7 @@ class DriftWindow(QWidget):
         # Convert safely to QImage using frame_to_qimage_safe when available.
         try:
             # Use the local helper only as a fallback.
-            from core.ui_utils import frame_to_qimage_safe
+            from preparatrium.core.ui_utils import frame_to_qimage_safe
             qimg = frame_to_qimage_safe(frame)
         except Exception:
             # Simple fallback: ensure uint8 and contiguous storage.
@@ -993,7 +993,7 @@ class DriftWindow(QWidget):
             self.status_label.setText("Load a video first")
             return
 
-        from core.drift_pipeline import DriftPipeline
+        from preparatrium.core.drift_pipeline import DriftPipeline
         self.tm_drifts = None
         pipeline = DriftPipeline(self.current_stack)
 
@@ -1022,7 +1022,7 @@ class DriftWindow(QWidget):
         self.status_label.setText("Aligning drift (Template Matching)...")
         self.progress.setValue(0)
 
-        from core.drift_pipeline import DriftPipeline
+        from preparatrium.core.drift_pipeline import DriftPipeline
         pipeline = DriftPipeline(self.current_stack)
 
         aligned, masks, drifts, conf = pipeline.run_tm_global(self.current_stack)
@@ -1049,7 +1049,7 @@ class DriftWindow(QWidget):
             self.status_label.setText("Load a video first")
             return
 
-        from core.drift_pipeline import DriftPipeline
+        from preparatrium.core.drift_pipeline import DriftPipeline
         pipeline = DriftPipeline(self.current_stack)
 
         aligned, masks, drifts, conf = pipeline.run_tm_sequential(self.current_stack)

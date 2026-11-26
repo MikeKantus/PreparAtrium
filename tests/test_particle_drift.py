@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 from scipy.ndimage import shift as nd_shift
 
-from core.particle_drift import (
+from preparatrium.core.particle_drift import (
     particle_drift_alignment,
     points_to_drift,
     track_patch,
@@ -78,7 +78,7 @@ def test_points_to_drift_survives_one_lost_point():
 
 
 def test_particle_drift_alignment_removes_drift():
-    from core.drift_tools import compute_optimal_canvas
+    from preparatrium.core.drift_tools import compute_optimal_canvas
     base, frames = _make_stack()
     aligned, masks, drift, conf = particle_drift_alignment(
         frames, POINTS, [12, 12], search_radius=15, min_score=0.5)

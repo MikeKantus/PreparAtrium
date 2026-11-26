@@ -2,7 +2,7 @@
 # Fixed-size Qt kymograph workspace backed by the MVC components.
 import threading
 import numpy as np
-from core.session_name import folder_dialog
+from preparatrium.core.session_name import folder_dialog
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
@@ -22,13 +22,13 @@ from PySide6.QtWidgets import (
     QCheckBox,
 )
 
-from .kymo_analyzer import KymoAnalyzer
-from .kymo_canvas import KymoCanvas
-from .kymo_controller import KymoController
-from .kymo_model import KymoModel
-from .kymo_manager import KymoManager
-from .polymer_dialog import PolymerDetectionDialog
-from .styles.app_theme import section_title
+from preparatrium.gui.kymo_analyzer import KymoAnalyzer
+from preparatrium.gui.kymo_canvas import KymoCanvas
+from preparatrium.gui.kymo_controller import KymoController
+from preparatrium.gui.kymo_model import KymoModel
+from preparatrium.gui.kymo_manager import KymoManager
+from preparatrium.gui.polymer_dialog import PolymerDetectionDialog
+from preparatrium.gui.styles.app_theme import section_title
 
 
 class KymoPanel(QWidget):

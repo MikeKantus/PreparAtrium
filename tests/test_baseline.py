@@ -28,7 +28,7 @@ pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning",
 #                   Helpers driving the AFM Loader
 # ==================================================================
 def make_loader(qapp):
-    from gui.afm_loader import AFMLoaderWidget
+    from preparatrium.gui.afm_loader import AFMLoaderWidget
     return AFMLoaderWidget()
 
 
@@ -390,7 +390,7 @@ def drift_input(qapp, data):
 
 
 def make_drift(stack, meta):
-    from gui.drift_panel import DriftWindow
+    from preparatrium.gui.drift_panel import DriftWindow
     return DriftWindow(stack, meta)
 
 
@@ -432,7 +432,7 @@ def test_drift_trim(qapp, drift_input):
 
 
 def test_drift_ecc_final_core(drift_input):
-    from core.drift_tools import ecc_align_final, ecc_transforms_to_drifts
+    from preparatrium.core.drift_tools import ecc_align_final, ecc_transforms_to_drifts
     frames = drift_input[0][:10].astype(np.float32)
     aligned, masks, transforms = ecc_align_final(frames, None)
     check("drift_ecc_final__aligned", aligned)
@@ -496,7 +496,7 @@ def test_exported_video_reload_keeps_calibration(qapp, data, tmp_path, monkeypat
 # ==================================================================
 @pytest.fixture
 def kymo_model(jpk_loader):
-    from gui.kymo_model import KymoModel
+    from preparatrium.gui.kymo_model import KymoModel
     return KymoModel(jpk_loader.current_stack, dict(jpk_loader.meta))
 
 
@@ -515,7 +515,7 @@ def test_kymograph_extract(kymo_model):
 
 
 def test_kymograph_core_subpixel(jpk_loader):
-    from core.kymo_tools import extract_kymograph
+    from preparatrium.core.kymo_tools import extract_kymograph
     kymo, x, t = extract_kymograph(jpk_loader.current_stack, LINE, dict(jpk_loader.meta),
                                    radius_px=1, subpixel=True)
     check("kymo_core_subpixel", {"kymo": kymo, "x": x, "t": t})
@@ -530,8 +530,8 @@ def test_kymograph_panorama_and_polymers(kymo_model):
 
 @pytest.fixture
 def kymo_controller(kymo_model):
-    from gui.kymo_analyzer import KymoAnalyzer
-    from gui.kymo_controller import KymoController
+    from preparatrium.gui.kymo_analyzer import KymoAnalyzer
+    from preparatrium.gui.kymo_controller import KymoController
     ctrl = KymoController(KymoAnalyzer(None, None))
     kymo = kymo_model.generate_kymograph(LINE, radius_px=1)["kymo"]
     ctrl.load_kymo_array(kymo, pixel_size=kymo_model.pixel_size_nm, time_per_frame=0.5)
@@ -574,14 +574,14 @@ def _meta_1sp5():
 @pytest.mark.xfail(reason="B02: kymograph falls back to 1 nm/px when pixel_size_nm is missing",
                    strict=True)
 def test_kymograph_pixel_size_from_scan_range():
-    from gui.kymo_model import KymoModel
+    from preparatrium.gui.kymo_model import KymoModel
     meta = _meta_1sp5()
     model = KymoModel(np.zeros((3, 128, 128), np.float32), meta)
     assert model.pixel_size_nm == pytest.approx(meta["x_range_nm"] / meta["x_pixels"])
 
 
 def test_kymograph_1sp5_meta_characterization():
-    from gui.kymo_model import KymoModel
+    from preparatrium.gui.kymo_model import KymoModel
     stack = np.random.default_rng(1).random((6, 128, 128)).astype(np.float32)
     model = KymoModel(stack, _meta_1sp5())
     r = model.generate_kymograph(LINE)
@@ -598,7 +598,7 @@ def movitrack_input(drift_input):
 
 
 def make_movitrack(stack, meta):
-    from gui.movitrack_window import MoviTrackWindow
+    from preparatrium.gui.movitrack_window import MoviTrackWindow
     return MoviTrackWindow(stack=stack, meta=meta)
 
 
@@ -634,7 +634,7 @@ def test_movitrack_particle_vectors(qapp):
 
 
 def test_mask_editor_segmentation_and_polymers(qapp):
-    from gui.movitrack_mask_editor import MaskEditorDialog
+    from preparatrium.gui.movitrack_mask_editor import MaskEditorDialog
     frames, _ = polymer_stack()
     dlg = MaskEditorDialog(frames, px_x_nm=2.0, px_y_nm=2.0, dt_s=0.5)
     dlg._segment_all()
@@ -648,7 +648,7 @@ def test_mask_editor_segmentation_and_polymers(qapp):
 
 
 def test_msd_tracking_and_tracers(qapp):
-    from gui.movitrack_mask_editor import MaskEditorDialog
+    from preparatrium.gui.movitrack_mask_editor import MaskEditorDialog
     img = blob_stack()
     dlg = MaskEditorDialog(img, px_x_nm=2, px_y_nm=2, dt_s=0.5)
     p = dlg.msd_panel
@@ -663,7 +663,7 @@ def test_msd_tracking_and_tracers(qapp):
 
 
 def test_msd_core():
-    from core.msd_tools import extract_objects, link_objects, analyze
+    from preparatrium.core.msd_tools import extract_objects, link_objects, analyze
     masks = blob_stack() > 0
     dets = [extract_objects(m, 20, 5) for m in masks]
     tracks = link_objects(dets, 15.0, 3)
@@ -676,7 +676,7 @@ def test_msd_core():
 #                   6. Polymers
 # ==================================================================
 def test_polymer_core_measurements():
-    from core.polymer_tools import (detect_polymers_from_skeleton, measure_diameter,
+    from preparatrium.core.polymer_tools import (detect_polymers_from_skeleton, measure_diameter,
                                     persistence_stats, polyline_length, sample_along)
     frames, masks = polymer_stack()
     found = detect_polymers_from_skeleton(masks[0], min_length_px=10, min_width_px=1)
@@ -689,7 +689,7 @@ def test_polymer_core_measurements():
 
 
 def test_polymer_track_end_to_end():
-    from core.polymer_track import analyze_selected_polymer
+    from preparatrium.core.polymer_track import analyze_selected_polymer
     frames, masks = polymer_stack()
     res = analyze_selected_polymer(frames, masks, masks[0], seed_frame=0, n_segments=5,
                                    px_x=2.0, px_y=2.0, dt=0.5)
@@ -697,8 +697,8 @@ def test_polymer_track_end_to_end():
 
 
 def test_kymo_polymer_dialog_preview(qapp, kymo_model):
-    from gui.polymer_dialog import PolymerDetectionDialog
-    from gui.kymo_panel import KymoPanel
+    from preparatrium.gui.polymer_dialog import PolymerDetectionDialog
+    from preparatrium.gui.kymo_panel import KymoPanel
     panel = KymoPanel(kymo_model.stack, kymo_model.meta)
     dlg = PolymerDetectionDialog(panel)
     dlg.run_preview()
@@ -709,6 +709,6 @@ def test_kymo_polymer_dialog_preview(qapp, kymo_model):
 #                   7. Analyticum
 # ==================================================================
 def test_analyticum_stats(data):
-    from core.analyticum import load_many, stats_table
+    from preparatrium.core.analyticum import load_many, stats_table
     loaded, errors = load_many(sorted(str(p) for p in data("analyticum_csv").glob("*.csv")))
     check("analyticum_stats", {"rows": stats_table(loaded), "errors": errors})

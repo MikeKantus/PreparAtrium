@@ -15,9 +15,9 @@ from PySide6.QtWidgets import (
     QSlider, QSpinBox, QVBoxLayout, QWidget, QGroupBox,
 )
 
-from core.polymer_track import analyze_selected_polymer, segment_displacements, select_component, centerline_of, split_centerline
-from core.session_name import get_session_name, default_filename, save_dialog
-from gui.styles.app_theme import section_title
+from preparatrium.core.polymer_track import analyze_selected_polymer, segment_displacements, select_component, centerline_of, split_centerline
+from preparatrium.core.session_name import get_session_name, default_filename, save_dialog
+from preparatrium.gui.styles.app_theme import section_title
 from scipy.ndimage import label as nd_label
 
 
@@ -305,7 +305,7 @@ class PolymerTrackerDialog(QDialog):
     def _edit_masks(self):
         """Open mask editor for the current frame."""
         f = self.frame_slider.value()
-        from gui.movitrack_mask_editor import MaskEditorDialog
+        from preparatrium.gui.movitrack_mask_editor import MaskEditorDialog
         calib = _pixel_size_nm(self.meta, (self.H, self.W))
         fps = self.meta.get("real_fps") or self.meta.get("fps") or self.meta.get("frame_rate_fps") or 10
         

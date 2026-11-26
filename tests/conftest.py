@@ -74,7 +74,7 @@ def isolated_env(tmp_path, monkeypatch):
 
     from PySide6.QtCore import QSettings
     ini = str(tmp_path / "qsettings.ini")
-    import core.session_name as session_name
+    import preparatrium.core.session_name as session_name
     monkeypatch.setattr(session_name, "_settings", lambda: QSettings(ini, QSettings.IniFormat))
     session_name.set_session_name("")
 
@@ -113,7 +113,7 @@ def blob_stack(n=30, size=120, seed=0):
 
 def polymer_stack(seed=0):
     """Translating, bending rod with a 3-frame gap (as in test_polymer_track.py)."""
-    from core.polymer_tools import draw_centerline_mask
+    from preparatrium.core.polymer_tools import draw_centerline_mask
     T, H, W = 25, 96, 96
 
     def centerline(f):
