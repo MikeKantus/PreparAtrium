@@ -445,6 +445,15 @@ Most drift computation was already in core (now `core/drift/`). Moved from `gui/
 - New baseline test, recorded before this step: MoviTrack exports (CSVs, `.npz`, preview AVI, and loading the masked video).
 - The full suite sometimes ends with a segmentation fault. The same happens on the code before this step (new bug B29), so it is not caused by the reorganization.
 
+### 3.9 Polymers
+- Most of the polymer back end was already in `core/polymers/` after steps 3.4 and 3.8: skeleton, measurements, persistence, object tracking, segment motion.
+- `PolymerTrackerDialog.run`: the mean step per frame (from the motion decomposition) moved to `core/polymers/segment_motion.py` `mean_translation_step(result, px_x, px_y)` (code unchanged).
+- Staying in the GUI, because they are display or dialog code:
+  - `PolymerTrackerDialog._render` (cv2 overlay drawing) and `_plot` / `plt_colors` (matplotlib);
+  - `PolymerDetectionDialog`, which already calls `KymoModel.detect_polymers` → `core/kymograph/polymer_detection.py`;
+  - the mask editor's `_segment_all`, `_apply_watershed` and `_detect`, which loop over frames with a progress dialog and already call `core` functions.
+- New baseline test, recorded before this step: the tracker's *Run* (tracking result + status line).
+
 ## Original questions (answered above)
 
 1. **Example data move:** OK to move the data folders into `examples/` with the names above (git

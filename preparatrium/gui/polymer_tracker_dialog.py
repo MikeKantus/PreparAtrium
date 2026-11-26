@@ -27,6 +27,7 @@ from preparatrium.gui.styles.app_theme import section_title
 from scipy.ndimage import label as nd_label
 from preparatrium.core.movitrack.frames import pixel_size_nm
 from preparatrium.core.polymers.object_tracking import get_component_by_label
+from preparatrium.core.polymers.segment_motion import mean_translation_step
 from preparatrium.core.movitrack.export import write_polymer_track_csvs
 
 
@@ -476,10 +477,7 @@ class PolymerTrackerDialog(QDialog):
         obj = self.result["object"]
         n = int(obj["present"].sum())
         gaps = obj["gaps"]
-        dec = self.result["decomposition"]
-        tr = dec["trans"]
-        tr_ok = np.isfinite(tr).all(axis=1)
-        mean_speed = np.nanmean(np.hypot(tr[tr_ok, 0] * self.px_y, tr[tr_ok, 1] * self.px_x)) if tr_ok.any() else np.nan
+        mean_speed = mean_translation_step(self.result, self.px_x, self.px_y)
         mw = self.result["msd_whole"]
         self.status.setText(
             f"Tracked {n}/{self.T} frames, gaps {gaps}. "

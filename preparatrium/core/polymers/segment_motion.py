@@ -293,3 +293,15 @@ def analyze_selected_polymer(frames, masks, seed_mask, seed_frame=0, n_segments=
                       "D": D, "alpha": alpha, "sigma": sigma},
         "msd_segments": segment_msd(seg_pos, max_lag, px_x=px_x, px_y=px_y, dt=dt),
     }
+
+
+def mean_translation_step(result, px_x, px_y):
+    """Mean whole-polymer translation per frame (nm/frame) from analyze_selected_polymer's result.
+
+    Moved from gui/polymer_tracker_dialog.py PolymerTrackerDialog.run (code unchanged).
+    """
+    dec = result["decomposition"]
+    tr = dec["trans"]
+    tr_ok = np.isfinite(tr).all(axis=1)
+    mean_speed = np.nanmean(np.hypot(tr[tr_ok, 0] * px_y, tr[tr_ok, 1] * px_x)) if tr_ok.any() else np.nan
+    return mean_speed

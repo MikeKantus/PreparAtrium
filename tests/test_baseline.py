@@ -918,3 +918,16 @@ def test_movitrack_exports_files(qapp, tmp_path, monkeypatch):
     check("mt_export_csvs", _csv_texts(out))
     check("mt_export_status", {"win": win.status_label.text(), "editor": dlg.status_label.text(),
                                "msd": p.summary.text(), "tracker": tr.status.text()})
+
+
+def test_polymer_tracker_run(qapp):
+    """Polymer tracker *Run*: tracking result and the summary in the status line (step 3.9)."""
+    from preparatrium.gui.polymer_tracker_dialog import PolymerTrackerDialog
+    frames, masks = polymer_stack()
+    meta = {"x_range_nm": 192.0, "y_range_nm": 192.0, "x_pixels": 96, "y_pixels": 96, "real_fps": 2.0}
+    u8 = np.clip(frames / max(float(frames.max()), 1e-9) * 255, 0, 255).astype(np.uint8)
+    tr = PolymerTrackerDialog(u8, frames, masks, meta=meta)
+    tr.seed_mask = masks[0].copy()
+    tr.spin_seed_frame.setValue(0)
+    tr.run()
+    check("polymer_tracker_run", {"status": tr.status.text(), "result": tr.result})
