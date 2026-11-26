@@ -173,7 +173,6 @@ class TemplatesPanelMixin:
         self.template_table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.template_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
 
-        
 
         self.btn_apply_template = QPushButton("Apply template")
         self.btn_apply_template.clicked.connect(self._apply_current_template)

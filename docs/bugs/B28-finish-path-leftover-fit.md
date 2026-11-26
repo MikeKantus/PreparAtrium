@@ -4,7 +4,7 @@
 **Area:** movitrack
 **Labels:** bug, movitrack, low
 **Status:** Open, not fixed (found during reorganization, 2026-11-26)
-**Where:** `preparatrium/gui/movitrack_mask_editor.py`, `MaskEditorDialog._finish_path` (end of the method, `curve_fit(exp_decay, s, C, p0=[50])`; before the reorganization `gui/movitrack_mask_editor.py` line 846)
+**Where:** `preparatrium/gui/movitrack/editor_drawing.py`, `MaskEditorDialog._finish_path` (mixin `EditorDrawingMixin`) (end of the method, `curve_fit(exp_decay, s, C, p0=[50])`; before the reorganization `gui/movitrack_mask_editor.py` line 846)
 
 ## What happens
 After a drawn path (manual polymer or cross section) is finished, `_finish_path` continues with a block that
@@ -15,7 +15,7 @@ looks copied from a persistence-length fit: it defines `exp_decay` and calls `cu
 ## Steps to reproduce
 1. Open MoviTrack → *Edit mask / profiles*.
 2. Draw a polymer path or a cross section and release the mouse.
-3. (Or run `flake8 --select=F821 preparatrium/gui/movitrack_mask_editor.py`.)
+3. (Or run `flake8 --select=F821 preparatrium/gui/movitrack/editor_drawing.py`.)
 
 ## Expected
 `_finish_path` ends after redrawing; no fitting code.

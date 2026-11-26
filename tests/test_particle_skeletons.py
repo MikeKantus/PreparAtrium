@@ -135,7 +135,7 @@ def test_editor_applied_settings_are_used_restored_and_saved(monkeypatch, tmp_pa
     window.edit_mask()
     assert seen[-1] == expected
     path = tmp_path / "masked.npz"
-    monkeypatch.setattr("preparatrium.gui.movitrack.movitrack_window.save_dialog", lambda *args: (str(path), ""))
+    monkeypatch.setattr("preparatrium.gui.movitrack.masks_panel.save_dialog", lambda *args: (str(path), ""))
     window.save_masked_video()
     loaded = MoviTrackWindow(np.zeros_like(masks, dtype=np.uint8))
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(path), ""))

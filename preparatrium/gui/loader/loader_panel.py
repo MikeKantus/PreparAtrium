@@ -119,20 +119,6 @@ except Exception as e:
     print("DEBUG: PlayNano CANNOT be imported", e)
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-    
-
 class AFMLoaderWidget(
     FileBrowserMixin,
     FileSelectionMixin,
@@ -211,7 +197,6 @@ class AFMLoaderWidget(
         explorer_col, files_col, filters_col, history_col, video_col = self._build_sections(level_grid, top_bar, top_buttonsOpen, top_folders)
 
         template_col = self._build_template_panel()
-       
 
 
         display_col, meta_col = self._build_display_columns(display_box, play_row, speed_row)
@@ -229,39 +214,6 @@ class AFMLoaderWidget(
         self.populate_parent_combo(self.current_file_or_folder)
 
 
-
-
-
-
-
-
-      
-
-
-
-
-
-
-    
-
-
-
-
-
-            
-
-
-
-
-
-
-
-
-
-
-
-
-
     def closeEvent(self, event):
         try:
             if hasattr(self, "_thread") and self._thread is not None:
@@ -272,35 +224,11 @@ class AFMLoaderWidget(
         event.accept()
 
 
-
-    
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    
-
-    
     # -------------------------
     # Overlay and preview helpers
     # -------------------------
     # Saved videos/frames are rendered inside this box so overlays stay sharp
     SAVE_TARGET = (1024, 1024)
-
-
-
-
 
 
     def eventFilter(self, obj, event):
@@ -314,32 +242,6 @@ class AFMLoaderWidget(
         return super().eventFilter(obj, event)
 
 
-
-
-
-    
-
-
-
-
-
-
-
-
-
-
-     
-        
-
-
-
-
-
-
-
-
-
-        
     # -------------------------
     # Helpers
     # -------------------------

@@ -331,7 +331,6 @@ class MainWindow(QMainWindow):
         self._container_layout.setContentsMargins(0, 0, 0, 0)
 
 
-
         # Hide original right panel buttons (if any)
         for i in range(self.right_panel.layout().count()):
             widget = self.right_panel.layout().itemAt(i).widget()
@@ -402,7 +401,6 @@ class MainWindow(QMainWindow):
         # Resume video if timer existed
         if hasattr(self, "video_timer"):
             self.video_timer.start()
-
 
 
     # ============================================================

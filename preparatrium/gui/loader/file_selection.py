@@ -262,7 +262,6 @@ class FileSelectionMixin:
             self.z_grayscale_max_input.blockSignals(False)
 
 
-    
         self.spin_frame.setMaximum(len(self.current_stack) - 1)
         self.slider_time.setMaximum(len(self.current_stack) - 1)
         self.spin_frame.setValue(0)

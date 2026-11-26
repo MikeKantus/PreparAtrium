@@ -65,7 +65,7 @@ def test_editor_all_frames_opt_in_and_keep_edited(monkeypatch):
     masks = np.stack([first, touching, touching])
     window = MaskEditorDialog(masks.astype(np.float32), mask=masks)
     window.check_live.setChecked(False)
-    monkeypatch.setattr("preparatrium.gui.movitrack.mask_editor.segment_frame",
+    monkeypatch.setattr("preparatrium.gui.movitrack.editor_segmentation.segment_frame",
                         lambda image, params: (image.astype(bool), {
                             "image": image, "high": 0, "low": None,
                             "upper": None, "offset_sd": 0, "upper_q": None}))
@@ -90,7 +90,7 @@ def test_editor_current_frame_uses_previous_mask(monkeypatch):
     masks = np.stack([objects(), objects(True)])
     window = MaskEditorDialog(masks.astype(np.float32), mask=masks)
     window.check_live.setChecked(False)
-    monkeypatch.setattr("preparatrium.gui.movitrack.mask_editor.segment_frame",
+    monkeypatch.setattr("preparatrium.gui.movitrack.editor_segmentation.segment_frame",
                         lambda image, params: (image.astype(bool), {
                             "image": image, "high": 0, "low": None, "upper": None}))
     window.slider.setValue(1)

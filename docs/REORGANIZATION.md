@@ -514,6 +514,36 @@ Most drift computation was already in core (now `core/drift/`). Moved from `gui/
 - `resizeEvent` and `eventFilter` stay in `drift_panel.py`.
 - Same automatic checks as in 3.10b: no problems.
 
+### 3.10d MoviTrack window and mask editor split into mixins
+- Module-level definitions moved out first (code unchanged):
+  - `VECTOR_STEP`, `GRID_PRESETS`, `FLOW_FIRST_LAST`, `FLOW_CONSECUTIVE`, `ANGLE_PALETTES` → `gui/movitrack/constants.py`;
+  - `_new_figure`, `_particle_skeleton_figure` → `gui/movitrack/figures.py`;
+  - `COLORS`, `MAX_UNDO`, `SCOPES` → `gui/movitrack/editor_constants.py`;
+  - `RoiPickerDialog` → `gui/movitrack/roi_picker.py`.
+  
+  The old modules import them back, so `movitrack_window._particle_skeleton_figure` still works.
+- `MoviTrackWindow` (`movitrack_window.py`, 272 lines) and its mixins:
+  - `masks_panel.py` `MoviTrackMasksMixin`: masks, masked video, mask editor, ROI, tracker;
+  - `video_area.py` `MoviTrackVideoMixin`;
+  - `heatmap_panel.py` `MoviTrackHeatmapMixin`;
+  - `vectors_panel.py` `MoviTrackVectorsMixin`;
+  - `vector_export.py` `MoviTrackVectorExportMixin`.
+  
+  `__init__`, `eventFilter` and `resizeEvent` stay in the main file.
+- `MaskEditorDialog` (`mask_editor.py`, 289 lines) and its mixins:
+  - `editor_frames.py`: navigation, playback, mouse mode;
+  - `editor_segmentation.py`: parameters, histogram, segmentation, watershed, undo, apply;
+  - `editor_polymers.py`: detection, measuring, cut / join / delete;
+  - `editor_drawing.py`: mouse painting, paths, overlays, palettes, redraw (B28 is here now);
+  - `editor_results.py`: tables, profile and timeline plots, CSV export, units;
+  - `editor_layout.py`: layout parts of `_build_ui`.
+  
+  `_build_ui` (283 lines) was cut into `_build_<box>()` methods in the same way as `__init__` in 3.10b. Only layouts and group boxes are passed between them.
+- Test patch targets now point to the module that holds the patched code (glue):
+  - `movitrack_window.save_dialog` → `masks_panel.save_dialog` (test_particle_skeletons);
+  - `mask_editor.segment_frame` → `editor_segmentation.segment_frame` (test_temporal_watershed).
+- Checks: identical method ASTs, except the split `_build_ui`. Identical global bindings; the moved constants are equal values. No new undefined names.
+
 ## Original questions (answered above)
 
 1. **Example data move:** OK to move the data folders into `examples/` with the names above (git
