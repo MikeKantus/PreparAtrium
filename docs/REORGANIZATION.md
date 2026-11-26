@@ -217,8 +217,11 @@ and the method shows it - same text, same order. Bugs inside moved code move wit
 | `core/ui_utils.py` `extend_meta_with_stack_info` | `core/io/metadata.py` | – |
 
 Old module paths (`core.afm_filters`, …) are **not** kept as compatibility shims; every import is
-updated. (Tell me if Miguel has scripts outside the repo that import them - then I add thin re-export
-modules.)
+updated.
+
+> **MIGUEL:** if you have scripts outside this repository that import the old paths (`core.afm_filters`,
+> `gui.afm_loader`, `core.polymer_tools`, …), they will fail with `ModuleNotFoundError`. Change their imports
+> using the tables in this section, or tell Laura and small forwarding modules can be added.
 
 ### Back end extracted from gui/afm_loader.py (steps 3.5a–d, as built)
 

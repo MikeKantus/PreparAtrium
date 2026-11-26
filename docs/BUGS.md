@@ -2,7 +2,7 @@
 
 Bugs found during the reorganization (branch `laura_organize`). None of them were fixed during the reorganization, so results stay identical to the original code; each will be fixed later in its own commit. Exceptions allowed in this round (setup only) are noted in *Status*.
 
-Each file in `docs/bugs/` is written as a GitHub issue body. To create an issue from one file (not run yet):
+Each file in `docs/bugs/` is written so it can become a GitHub issue body. **No GitHub issues have been created: the bug list is kept here in the repository for now (decision by Laura, 2026-11-26).** If issues are wanted later, one file becomes one issue like this:
 
 ```bash
 gh issue create --title "<title from the file's first line>" --label bug --body-file docs/bugs/B01-optical-flow-rescales-heights.md
@@ -39,5 +39,5 @@ Tests that demonstrate a bug are marked `xfail` in `tests/` with the bug ID in t
 | B25 | AFMLoaderWidget defines closeEvent twice; the thread-stopping version is never used | Low | loader | Open | [B25-duplicate-closeevent-loader.md](bugs/B25-duplicate-closeevent-loader.md) |
 | B28 | Mask editor runs a leftover persistence-length fit with undefined variables after every drawn path | Low | movitrack | Open | [B28-finish-path-leftover-fit.md](bugs/B28-finish-path-leftover-fit.md) |
 | B29 | Test run occasionally ends with a segmentation fault (Qt teardown), also on the original code | Low | setup | Open | [B29-intermittent-segfault-tests.md](bugs/B29-intermittent-segfault-tests.md) |
-| B05 | Drift padding is not removed (ECC doubles frame size; TM crop keeps it; optical flow crops to union) | – | drift | No longer present | No longer present as described: ECC and *Accept preview* crop to the union of valid pixels, template matching uses a minimal canvas; remaining borders are intentional (masks / alpha PNGs). Please confirm. |
-| B06 | "Restart editing" crashes (`list_history.clear()` called with an argument) | – | loader | No longer present | No longer present: `clear()` is called without arguments. |
+| B05 | Drift padding is not removed (ECC doubles frame size; TM crop keeps it; optical flow crops to union) | – | drift | No longer present | No longer present as described: ECC and *Accept preview* crop to the union of valid pixels, template matching uses a minimal canvas; remaining borders are intentional (masks / alpha PNGs). Laura (2026-11-26): very likely fixed. |
+| B06 | "Restart editing" crashes (`list_history.clear()` called with an argument) | – | loader | No longer present | No longer present: `clear()` is called without arguments. Laura (2026-11-26): very likely fixed. |

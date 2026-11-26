@@ -190,6 +190,8 @@ class KymoController:
         """Fit length versus time and return the rate in nm/s."""
         return compute_disassembly_rate(frame_indices, lengths_nm, self.time_per_frame)
 
+    # MIGUEL: first of two definitions of manual_pick_profile (bug B11). Python ignores this one,
+    # because the second definition further down replaces it. Which behaviour was intended?
     def manual_pick_profile(self, p0, p1):
         """Convert a user-picked line in physical coordinates to kymograph pixels."""
         if self.kymo_roi is None or self.pixel_size is None or self.time_per_frame <= 0:
@@ -223,6 +225,8 @@ class KymoController:
     # MANUAL PICKING (reused for templates)
     # -------------------------
     
+    # MIGUEL: second definition of manual_pick_profile (bug B11). This is the one Python uses;
+    # the first one above is ignored. Which behaviour was intended?
     def manual_pick_profile(self, p0, p1):
         # p0 and p1 are in physical coordinates: (nm, s)
         x0_nm, y0_s = p0

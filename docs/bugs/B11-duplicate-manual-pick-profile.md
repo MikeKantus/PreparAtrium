@@ -24,3 +24,6 @@ None known; risk of editing the wrong copy.
 
 ## Notes
 Related: B25.
+
+**MIGUEL:** which of the two versions is the one you meant? Python always uses the second (later) one.
+Both are marked with a `# MIGUEL:` comment in `preparatrium/core/kymograph/controller.py`.

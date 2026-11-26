@@ -75,6 +75,7 @@ docs/                   documentation
 - [docs/REORGANIZATION.md](docs/REORGANIZATION.md): what changed in the 2026 reorganization, with the old → new
   table.
 - [legacy/README.md](legacy/README.md): about the Photosynthesis reference.
+- Open questions for Miguel are marked `MIGUEL:` in the code and docs (`grep -rn MIGUEL preparatrium docs`).
 
 ## Using the app
 
