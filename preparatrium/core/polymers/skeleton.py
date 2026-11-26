@@ -1,4 +1,4 @@
-﻿"""Polymer centerlines from skeletons: masks, cut/join, branches, detection.
+"""Polymer centerlines from skeletons: masks, cut/join, branches, detection.
 
 Moved unchanged from preparatrium.core.polymer_tools during the reorganization.
 """
@@ -164,7 +164,7 @@ def clean_centerline(centerline):
     """Sort centerline points by geodesic order and smooth them."""
     pts = np.asarray(centerline, float)
 
-    # 1. Ordenar por distancia acumulada
+    # 1. Sort by accumulated distance
     d = np.cumsum(np.r_[0, np.linalg.norm(np.diff(pts, axis=0), axis=1)])
     order = np.argsort(d)
     pts = pts[order]

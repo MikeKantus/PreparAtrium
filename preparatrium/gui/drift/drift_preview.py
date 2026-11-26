@@ -43,7 +43,7 @@ class DriftPreviewMixin:
 
         pix = QPixmap.fromImage(qimg)
 
-        # Usar label_original (no label_preview)
+        # Use label_original (not label_preview)
         if hasattr(self, "label_original") and self.label_original is not None:
             target_w = max(1, self.label_original.width())
             target_h = max(1, self.label_original.height())

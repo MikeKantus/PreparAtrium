@@ -575,6 +575,10 @@ Most drift computation was already in core (now `core/drift/`). Moved from `gui/
   - `info`: everything else.
 - `run_preparatrium.py` and `run_analyticum.py` set up logging before the app modules are imported (`format="%(message)s"`, level DEBUG for `preparatrium`, WARNING for third-party libraries). So the same messages still appear in the terminal as plain text. The one difference: they go to stderr instead of stdout.
 
+### 3.11b Comments and docstrings in English
+- 57 Spanish comments and docstrings in `preparatrium/` were translated to English (same meaning; markers such as "← THIS IS THE KEY" were kept). The check: the AST of every file is identical apart from docstring text.
+- UI text was not changed. B20 lists all remaining Spanish texts the user sees.
+
 ## Original questions (answered above)
 
 1. **Example data move:** OK to move the data folders into `examples/` with the names above (git

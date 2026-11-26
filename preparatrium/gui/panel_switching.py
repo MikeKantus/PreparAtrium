@@ -5,7 +5,7 @@ Part of MainWindow: methods split from gui/main_window.py during the reorganizat
 from PySide6.QtWidgets import QPushButton
 from PySide6.QtCore import Qt, QPropertyAnimation, QEasingCurve
 from preparatrium.gui.drift.drift_panel import DriftWindow
-from preparatrium.gui.kymograph.kymo_panel import KymoPanel# asegúrate de tener este archivo
+from preparatrium.gui.kymograph.kymo_panel import KymoPanel# make sure this file exists
 from preparatrium.gui.widgets.vertical_button import VerticalButton
 
 
@@ -15,7 +15,7 @@ class PanelSwitchingMixin:
     def animate_right_panel(self):
         self.right_panel.show()
 
-        # Animación del panel derecho
+        # Animation of the right panel
         anim_right = QPropertyAnimation(self.right_panel, b"maximumWidth")
         anim_right.setDuration(5000)
         anim_right.setStartValue(0)
@@ -23,7 +23,7 @@ class PanelSwitchingMixin:
         anim_right.setEasingCurve(QEasingCurve.OutCubic)
         anim_right.start()
 
-        # Animación del panel central (ligero ajuste)
+        # Animation of the central panel (small adjustment)
         anim_center = QPropertyAnimation(self.center_panel, b"maximumWidth")
         anim_center.setDuration(5000)
         anim_center.setStartValue(900)
@@ -31,7 +31,7 @@ class PanelSwitchingMixin:
         anim_center.setEasingCurve(QEasingCurve.OutCubic)
         anim_center.start()
 
-        # Ajuste final del splitter (sin animación)
+        # Final splitter adjustment (no animation)
         self.splitter_main.setSizes([450, 800, 350])
         self.setMinimumSize(768, 512)
         self.resize(1536, 1024)
@@ -48,7 +48,7 @@ class PanelSwitchingMixin:
         # Create the drift widget if it doesn't exist, or update if it already existed
         if self.drift_widget is None:
             self.drift_widget = DriftWindow(self.afm_stack, self.afm_meta)
-            # Lo añadimos al right_panel layout
+            # Add it to the right_panel layout
             self.right_panel.layout().addWidget(self.drift_widget, 1)
         else:
             self.drift_widget.reset_and_load_stack(self.afm_stack, self.afm_meta)
@@ -106,7 +106,7 @@ class PanelSwitchingMixin:
         # Final adjustment of the splitter: left 5%, center 0, right 95%
         # Qt expects values in pixels; we pass the calculated list.
         total_w = max(1, self.width())
-        left_w = max(int(total_w * 0.05), 140)   # 5% pero al menos 140 px para contener botones
+        left_w = max(int(total_w * 0.05), 140)   # 5% but at least 140 px to fit the buttons
         center_w = 0
         right_w = max(1, total_w - left_w - center_w)
         self.splitter_main.setStretchFactor(0, 0)

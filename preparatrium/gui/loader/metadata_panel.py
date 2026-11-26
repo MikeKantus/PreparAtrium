@@ -19,7 +19,7 @@ class MetadataPanelMixin:
 
     def resolve_meta_value(self, dict, key):
         """
-        Devuelve el valor del metadato 'key' buscando en todas sus equivalencias.
+        Return the value of metadata 'key', looking through all its equivalent names.
         """
         return resolve_meta_value(dict, key, self.meta_aliases)
 

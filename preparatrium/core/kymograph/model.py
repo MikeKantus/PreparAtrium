@@ -27,7 +27,7 @@ class KymoModel:
         """
         self.stack = np.asarray(stack)
         self.meta = dict(meta) if meta is not None else {}
-        # Nombre base del vídeo (si existe en metadatos)
+        # Base name of the video (if present in the metadata)
         self.source_name = self.meta.get("source_name", "Exp")
 
         # --- manual lines drawn by the user ---
@@ -156,9 +156,9 @@ Results are stored in self.polymers as dicts with keys: mask, label, bbox, centr
 
     def generate_kymograph(self, line, radius_px=0, method='mean', subpixel=False):
         """
-        Genera un kymograma para una línea dada.
-        Usa extract_kymograph(stack, line, meta).
-        Cachea resultados para acelerar la UI.
+        Generate a kymograph for a given line.
+        Uses extract_kymograph(stack, line, meta).
+        Caches results to keep the UI fast.
         """
         key = (tuple((int(x), int(y)) for x, y in line), int(radius_px), method, bool(subpixel))
 

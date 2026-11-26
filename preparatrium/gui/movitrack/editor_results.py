@@ -69,7 +69,7 @@ class EditorResultsMixin:
             for c, v in enumerate(vals):
                 table.setItem(r, c, QTableWidgetItem(v))
 
-            # Botón en la última columna SIEMPRE
+            # Button ALWAYS in the last column
             last_col = table.columnCount() - 1
             b = QPushButton(text)
             b.clicked.connect(lambda _=False, r=r: slot(r))
@@ -166,7 +166,7 @@ class EditorResultsMixin:
             if not any(s["uid"] == it["uid"] for s in self.saved):
                 self.saved.append(dict(it))
 
-        # Eliminar de la tabla superior los que ya están guardados
+        # Remove from the upper table the items that are already saved
         self.items = [it for it in self.items if not any(s["uid"] == it["uid"] for s in self.saved)]
 
         self._refresh_table()

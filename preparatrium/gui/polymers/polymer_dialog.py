@@ -19,8 +19,8 @@ from PySide6.QtWidgets import (
 
 class PolymerDetectionDialog(QDialog):
     """
-    Diálogo interactivo para ajustar los parámetros de filtro y detección de polímeros
-    con vista previa en tiempo real sobre el canvas del quimograma.
+    Interactive dialog to adjust the filter and polymer detection parameters
+    with a live preview on the kymograph canvas.
     """
 
     def __init__(self, panel, parent=None):
@@ -46,7 +46,7 @@ class PolymerDetectionDialog(QDialog):
         group = QGroupBox("Parámetros de Filtro y Segmentación")
         form = QFormLayout(group)
 
-        # 1. Filtro Gaussiano (Sigma)
+        # 1. Gaussian filter (sigma)
         self.spin_sigma = QDoubleSpinBox()
         self.spin_sigma.setRange(0.0, 10.0)
         self.spin_sigma.setSingleStep(0.5)
@@ -54,13 +54,13 @@ class PolymerDetectionDialog(QDialog):
         self.spin_sigma.setToolTip("Desviación estándar (σ) del filtro Gaussiano para suavizar ruido antes del umbralizado.")
         form.addRow(QLabel("Filtro Gaussiano (σ):"), self.spin_sigma)
 
-        # 2. Método de Umbralizado
+        # 2. Threshold method
         self.combo_method = QComboBox()
         self.combo_method.addItems(["Otsu", "Percentil"])
         self.combo_method.setToolTip("Método para calcular el umbral de binarización.")
         form.addRow(QLabel("Método de Umbral:"), self.combo_method)
 
-        # 3. Sensibilidad del Umbral
+        # 3. Threshold sensitivity
         self.spin_sensitivity = QDoubleSpinBox()
         self.spin_sensitivity.setRange(0.1, 5.0)
         self.spin_sensitivity.setSingleStep(0.1)
@@ -68,7 +68,7 @@ class PolymerDetectionDialog(QDialog):
         self.spin_sensitivity.setToolTip("Factor de sensibilidad. Valores más altos detectan más estructuras.")
         form.addRow(QLabel("Sensibilidad:"), self.spin_sensitivity)
 
-        # 4. Tamaño Mínimo (px)
+        # 4. Minimum size (px)
         self.spin_min_size = QSpinBox()
         self.spin_min_size.setRange(5, 5000)
         self.spin_min_size.setSingleStep(10)
@@ -76,7 +76,7 @@ class PolymerDetectionDialog(QDialog):
         self.spin_min_size.setToolTip("Área mínima en píxeles para considerar una región como polímero.")
         form.addRow(QLabel("Tamaño Mínimo (px):"), self.spin_min_size)
 
-        # 5. Elongación Mínima (Ratio de aspecto)
+        # 5. Minimum elongation (aspect ratio)
         self.spin_elongation = QDoubleSpinBox()
         self.spin_elongation.setRange(1.0, 20.0)
         self.spin_elongation.setSingleStep(0.5)

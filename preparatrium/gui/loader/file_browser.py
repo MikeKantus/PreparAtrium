@@ -190,7 +190,7 @@ class FileBrowserMixin:
 
     def populate_parent_combo(self, folder):
         """
-        Muestra en el panel superior la carpeta que contiene los archivos del panel inferior.
+        Show in the upper panel the folder that contains the files of the lower panel.
         """
         if not folder or not os.path.isdir(folder):
             return
@@ -264,7 +264,7 @@ class FileBrowserMixin:
         path = item.data(Qt.UserRole)
 
         if os.path.isdir(path):
-            # Mostrar archivos AFM dentro de esa carpeta
+            # Show the AFM files inside that folder
             self._populate_from_folder(path)
             self.current_file_or_folder = path
             self.populate_parent_combo(path)

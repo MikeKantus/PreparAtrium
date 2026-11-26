@@ -201,7 +201,7 @@ class AFMLoaderWidget(
             with open("movitrack_settings.json", "r") as fh:
                 self.meta.update(json.load(fh))
         except Exception:
-            pass  # archivo no existe o está corrupto
+            pass  # file does not exist or is corrupt
     def closeEvent(self, event):
         try:
             with open("movitrack_settings.json", "w") as fh:

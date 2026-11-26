@@ -38,7 +38,7 @@ def preprocess_folder_if_needed(folder, read_file_to_frames):
 
     json_path = base + ".json"
 
-    # --- TIFF según tipo ---
+    # --- TIFF depending on the type ---
     if sample.lower().endswith(".asd"):
         tif_path = base + "_frame0000.tif"
 

@@ -22,12 +22,12 @@ class MainWindow(PanelSwitchingMixin, QMainWindow):
         self.setWindowTitle("PreparAtrium – Temple Edition")
         self.setMinimumSize(1100, 650)
         # ============================================================
-        #                   OVERLAY PARA DRIFT
+        #                   OVERLAY FOR DRIFT
         # ============================================================
 
         self.overlay = QWidget(self)
         self.overlay.setObjectName("overlay")
-        self.overlay.hide()  # oculto al inicio
+        self.overlay.hide()  # hidden at start
 
         overlay_layout = QVBoxLayout(self.overlay)
         overlay_layout.setContentsMargins(50, 50, 50, 50)  # margen opcional
@@ -187,7 +187,7 @@ class MainWindow(PanelSwitchingMixin, QMainWindow):
     # ============================================================
 
     def load_afm(self, stack, meta):
-        """Recibe el vídeo desde AFMLoaderWidget."""
+        """Receive the video from AFMLoaderWidget."""
         self.afm_stack = stack
         self.afm_meta = meta
 

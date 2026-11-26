@@ -17,12 +17,12 @@ logger = logging.getLogger(__name__)
 
 class KymoCanvas(QWidget):
     """
-    Canvas visual para el panel de kymogramas.
-    - Dibuja frames del vídeo ECC final
-    - Dibuja líneas manuales
-    - Dibuja polímeros detectados (centerlines)
-    - Permite edición avanzada (añadir/mover puntos)
-    - Permite zoom/pan fluido
+    Drawing canvas of the kymograph panel.
+    - Draws frames of the final ECC video
+    - Draws manual lines
+    - Draws detected polymers (centerlines)
+    - Allows advanced editing (add/move points)
+    - Allows smooth zoom/pan
     """
 
     def __init__(self, model):
@@ -69,7 +69,7 @@ class KymoCanvas(QWidget):
         qimg = frame_to_qimage_safe(frame)
         pix = QPixmap.fromImage(qimg)
 
-        # aplicar zoom
+        # apply zoom
         pix = pix.scaled(pix.width() * self.zoom, pix.height() * self.zoom,
                          Qt.KeepAspectRatio, Qt.SmoothTransformation)
         image_x = self.pan_x + max(0, (self.width() - pix.width()) / 2)
@@ -83,11 +83,11 @@ class KymoCanvas(QWidget):
                 qimg_p = frame_to_qimage_safe(pano)
                 pix_p = QPixmap.fromImage(qimg_p)
 
-                # Calcular escala y offsets si el panorama tiene dimensiones distintas al frame
+                # Compute scale and offsets if the panorama has different dimensions than the frame
                 pano_h, pano_w = pano.shape
                 frame_h, frame_w = frame.shape
 
-                # Offset relativo del panorama respecto al frame original
+                # Offset of the panorama relative to the original frame
                 min_x = getattr(self.model, '_pano_min_x', 0)
                 min_y = getattr(self.model, '_pano_min_y', 0)
 
@@ -96,7 +96,7 @@ class KymoCanvas(QWidget):
 
                 pix_p = pix_p.scaled(int(scaled_w), int(scaled_h), Qt.KeepAspectRatio, Qt.SmoothTransformation)
 
-                # Posicionar el panorama respetando la alineación/drift en el canvas
+                # Place the panorama respecting the alignment/drift on the canvas
                 pano_x = image_x + (min_x * self.zoom)
                 pano_y = image_y + (min_y * self.zoom)
 
@@ -313,7 +313,7 @@ class KymoCanvas(QWidget):
 
     def _find_nearest_point(self, pts, x, y, tol=10):
         """
-        Devuelve el índice del punto más cercano a (x,y) en coords imagen.
+        Return the index of the point closest to (x,y) in image coordinates.
         """
         best = None
         best_dist = tol

@@ -35,12 +35,12 @@ class DriftExportMixin:
         # === Default filename based on first frame ===
         default_name = "video"
 
-        # Si hay metadatos de frames, usamos el timestamp del primero
+        # If there is frame metadata, use the timestamp of the first frame
         fm = self.meta.get("frame_metadata")
         if isinstance(fm, list) and len(fm) > 0:
             ts = fm[0].get("timestamp")
             if ts is not None:
-                # Limpieza del timestamp para usarlo como nombre de archivo
+                # Clean the timestamp so it can be used as a file name
                 safe_ts = str(ts).replace(":", "-").replace(" ", "_")
                 default_name = f"{safe_ts}"
 
@@ -49,7 +49,7 @@ class DriftExportMixin:
             default_name = default_filename("video", "")
         default_path = os.path.join(last_dir, default_name + ".avi")
 
-        # Diálogo con nombre por defecto
+        # Dialog with a default name
         path, _ = save_dialog(
             self,
             "drift_save_video",

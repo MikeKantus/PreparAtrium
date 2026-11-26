@@ -34,7 +34,7 @@ class SavePanelMixin:
 
         if self.main_window is not None:
             self.main_window.load_afm(stack, meta)
-            self.main_window.open_drift_panel()   # ← ESTA ES LA CLAVE
+            self.main_window.open_drift_panel()   # ← THIS IS THE KEY
             self.status_label.setText("Sent stack to drift panel")
         else:
             self.status_label.setText("ERROR: main_window not assigned")
@@ -58,12 +58,12 @@ class SavePanelMixin:
         # === Default filename based on first frame ===
         default_name = "video"
 
-        # Si hay metadatos de frames, usamos el timestamp del primero
+        # If there is frame metadata, use the timestamp of the first frame
         fm = self.meta.get("frame_metadata")
         if isinstance(fm, list) and len(fm) > 0:
             ts = fm[0].get("timestamp")
             if ts is not None:
-                # Limpieza del timestamp para usarlo como nombre de archivo
+                # Clean the timestamp so it can be used as a file name
                 safe_ts = str(ts).replace(":", "-").replace(" ", "_")
                 default_name = f"{safe_ts}"
 
@@ -72,7 +72,7 @@ class SavePanelMixin:
             default_name = default_filename("video", "")
         default_path = os.path.join(last_dir, default_name + ".avi")
 
-        # Diálogo con nombre por defecto
+        # Dialog with a default name
         path, _ = save_dialog(
             self,
             "afm_save_video",

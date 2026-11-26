@@ -14,7 +14,7 @@ def despike_outliers(img, k_sigma=3.0, neigh=3, line_thresh=6.0):
     out = arr.copy()
 
     # ---------------------------------------------------------
-    # 1. DETECCIÓN DE LÍNEAS SPIKE (horizontal)
+    # 1. DETECTION OF SPIKE LINES (horizontal)
     # ---------------------------------------------------------
     line_std = np.std(arr, axis=1)
     med_std = np.median(line_std)
@@ -24,7 +24,7 @@ def despike_outliers(img, k_sigma=3.0, neigh=3, line_thresh=6.0):
 
     for y in np.where(bad_lines)[0]:
         mask_line[y, :] = True
-        # reemplazo: media de líneas vecinas válidas
+        # replacement: mean of the valid neighbouring lines
         if 1 <= y < h-1:
             out[y, :] = 0.5 * (arr[y-1, :] + arr[y+1, :])
         elif y == 0:
@@ -33,7 +33,7 @@ def despike_outliers(img, k_sigma=3.0, neigh=3, line_thresh=6.0):
             out[y, :] = arr[h-2, :]
 
     # ---------------------------------------------------------
-    # 2. DETECCIÓN DE PÍXELES SPIKE (impulsivos)
+    # 2. DETECTION OF SPIKE PIXELS (impulsive)
     # ---------------------------------------------------------
     win = 2 * neigh + 1
     local_med = median_filter(out, size=win)
@@ -46,7 +46,7 @@ def despike_outliers(img, k_sigma=3.0, neigh=3, line_thresh=6.0):
     mask_pix = diff > (k_sigma * local_std)
 
     # ---------------------------------------------------------
-    # 3. REEMPLAZO DE PÍXELES SPIKE
+    # 3. REPLACEMENT OF SPIKE PIXELS
     # ---------------------------------------------------------
     out[mask_pix] = local_med[mask_pix]
 

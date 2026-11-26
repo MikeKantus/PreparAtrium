@@ -81,11 +81,11 @@ class FileSelectionMixin:
                     else:
                         continue
 
-                    # Primera imagen define el tamaño de referencia
+                    # The first image defines the reference size
                     if ref_shape is None:
                         ref_shape = shape
 
-                    # Aceptar solo si coincide
+                    # Accept only if it matches
                     if shape == ref_shape:
                         filtered_paths.append(p)
 
@@ -129,7 +129,7 @@ class FileSelectionMixin:
                 thumb_small = self.thumbnail_cache[p]
                 qimg = numpy_to_qimage(thumb_small)
 
-                # Crear item de la lista
+                # Create the list item
                 item = QListWidgetItem(QIcon(QPixmap.fromImage(qimg)), os.path.basename(p))
                 item.setData(Qt.UserRole, p)
                 self.list_files.addItem(item)

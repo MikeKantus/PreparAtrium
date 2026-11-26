@@ -337,7 +337,7 @@ class MsdPanel(QWidget):
     def _add_all(self):
         """Select all rows in the table."""
         self.table.selectAll()
-        self._on_selection()   # fuerza actualización de gráficos y señal changed
+        self._on_selection()   # force an update of the plots and the changed signal
 
     def _export(self):
         if not (self.res_obj or self.res_tr):

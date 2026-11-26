@@ -136,7 +136,7 @@ def normalize_z(new_stack, file_metas):
             if not is_asd_stack:
                 fmin = np.min(frame[finite])
                 frame[finite] -= fmin           # Preserve existing per-frame normalization.
-            fmax = np.max(frame[finite])        # altura real del frame
+            fmax = np.max(frame[finite])        # real height of the frame
             zmax_list.append(fmax)
         stack[i] = frame
 

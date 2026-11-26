@@ -8,10 +8,10 @@ from PySide6.QtGui import QImage
 
 def frame_to_qimage_safe(frame, percentile_clip=(0.5, 99.5)):
     """
-    Convierte cualquier frame (float32/int/uint8) a QImage grayscale seguro.
-    - Normaliza float/int a uint8 usando percentiles para evitar outliers.
-    - Asegura contiguidad y usa arr.strides[0] como bytes_per_line.
-    - Devuelve una copia de QImage para evitar dependencias de memoria.
+    Convert any frame (float32/int/uint8) to a safe grayscale QImage.
+    - Normalizes float/int to uint8 using percentiles to avoid outliers.
+    - Ensures contiguity and uses arr.strides[0] as bytes_per_line.
+    - Returns a copy of the QImage to avoid memory dependencies.
     """
     if frame is None:
         return QImage()
@@ -21,12 +21,12 @@ def frame_to_qimage_safe(frame, percentile_clip=(0.5, 99.5)):
     if arr.ndim != 2:
         raise ValueError("frame must be 2D grayscale")
 
-    # Reemplazar NaN por mínimo
+    # Replace NaN by the minimum
     if np.isnan(arr).any():
         arr = arr.copy()
         arr[np.isnan(arr)] = np.nanmin(arr)
 
-    # Si no es uint8, normalizar con percentiles y convertir
+    # If not uint8, normalize with percentiles and convert
     if arr.dtype != np.uint8:
         a = arr.astype(np.float32)
         lo, hi = percentile_clip

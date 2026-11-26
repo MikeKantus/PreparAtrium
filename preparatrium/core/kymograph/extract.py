@@ -45,7 +45,7 @@ def extract_kymograph(stack, line_points, meta, radius_px=0, method='mean', subp
         pixel_size = meta.get("pixel_size", None) or meta.get("pixel_size_nm", None) or meta.get("pixel_size_x", None)
 
     if pixel_size is None:
-        # fallback visual; si es crítico para resultados científicos, lanzar ValueError en su lugar
+        # visual fallback; if it matters for scientific results, raise ValueError instead
         pixel_size = 1.0
         logger.warning("WARNING: extract_kymograph: meta.pixel_size missing; using fallback pixel_size=1.0")
     frame_rate = None
@@ -53,7 +53,7 @@ def extract_kymograph(stack, line_points, meta, radius_px=0, method='mean', subp
         frame_rate = meta.get("frame_rate", None) or meta.get("real_fps", None) or meta.get("fps", None)
 
     if frame_rate is None:
-        # fallback visual; si es crítico para resultados científicos, lanzar ValueError en su lugar
+        # visual fallback; if it matters for scientific results, raise ValueError instead
         frame_rate = 1.0
         logger.warning("WARNING: extract_kymograph: meta.frame_rate missing; using fallback frame_rate=1.0")
 
