@@ -1,16 +1,16 @@
 import numpy as np
-from preparatrium.core.drift_model import DriftModel
-from preparatrium.core.drift_tools import (
-    ecc_align_first_global,
-    ecc_align_first_sequential,
+from preparatrium.core.drift.model import DriftModel
+from preparatrium.core.drift.ecc import ecc_align_first_global, ecc_align_first_sequential
+from preparatrium.core.drift.template_matching import (
     template_matching_global,
     template_matching_sequential,
+)
+from preparatrium.core.drift.canvas import (
     align_with_auto_canvas,
     crop_to_union_area,
-    sample_mask_otsu,
-    clean_mask,
     propagate_mask,
 )
+from preparatrium.core.drift.masks import sample_mask_otsu, clean_mask
 
 class DriftPipeline:
     def __init__(self, stack):
@@ -46,7 +46,7 @@ class DriftPipeline:
         """Fine particle-tracking alignment: the user-selected points (assumed static)
         are tracked and their mean motion corrects the drift. Returns
         (aligned, masks, drifts, confidence)."""
-        from preparatrium.core.particle_drift import particle_drift_alignment
+        from preparatrium.core.drift.particle_tracking import particle_drift_alignment
         return particle_drift_alignment(drift_stack, points, radii, **kwargs)
 
 

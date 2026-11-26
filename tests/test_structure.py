@@ -36,3 +36,13 @@ def test_nothing_imports_legacy_or_archive():
 def test_legacy_photosynthesis_present():
     assert (ROOT / "legacy" / "photosynthesis" / "README.md").is_file()
     assert (ROOT / "legacy" / "README.md").is_file()
+
+
+def test_core_has_no_qt_and_no_gui_imports():
+    """Back end rule: preparatrium/core never imports Qt or the front end."""
+    offenders = []
+    for f in sorted((ROOT / "preparatrium" / "core").rglob("*.py")):
+        for m in _imported_modules(f):
+            if m.split(".")[0] in ("PySide6", "PyQt5", "PyQt6", "qtpy") or m.startswith("preparatrium.gui"):
+                offenders.append((str(f.relative_to(ROOT)), m))
+    assert not offenders, offenders

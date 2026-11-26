@@ -13,9 +13,13 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QVBoxLayout, QWidget, QApplication,
 )
 
-from preparatrium.core.session_name import save_dialog
-from preparatrium.core.msd_tools import (
-    analyze, extract_objects, flow_tracers, join_tracks, link_objects, motion_type,
+from preparatrium.gui.widgets.file_dialogs import save_dialog
+from preparatrium.core.movitrack.msd import analyze, motion_type
+from preparatrium.core.movitrack.tracking import (
+    extract_objects,
+    flow_tracers,
+    join_tracks,
+    link_objects,
 )
 
 COLORS = ["#e41a1c", "#377eb8", "#4daf4a", "#984ea3", "#ff7f00", "#a65628", "#f781bf"]

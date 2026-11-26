@@ -25,18 +25,29 @@ from PySide6.QtWidgets import (
     QTabWidget, QVBoxLayout, QWidget,
 )
 
-from preparatrium.core.polymer_tools import (
-    cross_section, cut_mask_along_centerline, detect_polymers_from_skeleton,
-    draw_centerline_mask, join_mask_endpoints, measure_diameter, polyline_length, sample_along, persistence_length, persistence_stats, clean_centerline
+from preparatrium.core.polymers.measurements import (
+    cross_section,
+    measure_diameter,
+    polyline_length,
+    sample_along,
 )
-from preparatrium.core.segmentation_tools import (
+from preparatrium.core.polymers.skeleton import (
+    cut_mask_along_centerline,
+    detect_polymers_from_skeleton,
+    draw_centerline_mask,
+    join_mask_endpoints,
+    clean_centerline,
+)
+from preparatrium.core.polymers.persistence import persistence_length, persistence_stats
+from preparatrium.core.processing.segmentation import (
     BACKGROUNDS, DEFAULT_PARAMS, METHODS, apply_brightness_contrast, segment_frame,
     temporal_majority, temporal_watershed,
 )
 from preparatrium.gui.movitrack_msd_panel import MsdPanel
-from preparatrium.core.session_name import default_filename, name_from_path, save_dialog
-from preparatrium.core.video_annotations import COLOR_PALETTES
-from preparatrium.core.particle_vectors import SkeletonDetectionParams
+from preparatrium.core.session import default_filename, name_from_path
+from preparatrium.gui.widgets.file_dialogs import save_dialog
+from preparatrium.core.annotations import COLOR_PALETTES
+from preparatrium.core.movitrack.particle_vectors import SkeletonDetectionParams
 
 COLORS = ["#e41a1c", "#377eb8", "#4daf4a", "#984ea3", "#ff7f00", "#ffff33", "#a65628", "#f781bf"]
 MAX_UNDO = 8

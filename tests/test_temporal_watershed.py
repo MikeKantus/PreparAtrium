@@ -8,7 +8,7 @@ from scipy import ndimage as ndi
 from skimage.draw import disk
 from PySide6.QtWidgets import QApplication
 
-from preparatrium.core.segmentation_tools import temporal_watershed
+from preparatrium.core.processing.segmentation import temporal_watershed
 from preparatrium.gui.movitrack_mask_editor import MaskEditorDialog
 
 

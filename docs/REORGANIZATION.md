@@ -16,7 +16,8 @@ tests (`tests/test_baseline.py`, bit-identical outputs).
 | 3.1 | Clean up: archive unused code, delete caches, `.gitignore`, requirements split, no pip install | `f8b6c79` |
 | 3.2 | Photosynthesis added to `legacy/photosynthesis/` (unchanged) | `b4f23c9` |
 | 3.2b | Example data moved to `examples/` | `bf8e6e6` |
-| 3.3 | Package skeleton: `core/`, `gui/` → `preparatrium/core/`, `preparatrium/gui/` | see git log |
+| 3.3 | Package skeleton: `core/`, `gui/` → `preparatrium/core/`, `preparatrium/gui/` | `de91627` |
+| 3.4 | Existing `core/` modules split into `io/`, `processing/`, `drift/`, `kymograph/`, `movitrack/`, `polymers/` | see git log |
 
 ---
 
@@ -324,6 +325,13 @@ modules.)
 - All imports rewritten from `core.` / `gui.` to `preparatrium.core.` / `preparatrium.gui.` (also imports inside functions and monkeypatch target strings in tests). Relative imports in `kymo_panel.py`, `kymo_manager.py` made absolute.
 - `preparatrium/paths.py`: `PROJECT_ROOT`, `TEMPLATES_DIR`. `AFMLoaderWidget._templates_dir` uses it so templates stay in `<repo>/Templates` (before, the path was computed from the file location, which changed).
 - `pyproject.toml`: package found at the repository root, `testpaths = ["tests"]`.
+- Tests: identical baseline; both entry points start.
+
+### 3.4 Existing core modules → back-end folders
+- Split (functions copied verbatim with their comments, in original order; each new file imports only what it uses): `afm_filters`, `masked_flatten`, `drift_tools`, `msd_tools`, `polymer_tools`, `polymer_track`, `session_name`, `ui_utils` — exactly as in the core/ table above.
+- Renamed whole (`git mv`): `segmentation_tools` → `processing/segmentation.py`, `preloader_hsafm` → `io/jpk_folder.py`, `particle_drift` → `drift/particle_tracking.py`, `drift_model` → `drift/model.py`, `drift_pipeline` → `drift/pipeline.py`, `kymo_tools` → `kymograph/extract.py`, `particle_vectors` → `movitrack/particle_vectors.py`, `video_annotations` → `annotations.py`.
+- The Qt parts of `session_name` (QSettings dialogs) and `ui_utils` (`WrappedLabel`, `frame_to_qimage_safe`) moved to `preparatrium/gui/widgets/`. `preparatrium/core` has no Qt import any more (new check in `tests/test_structure.py`).
+- No function was renamed. Imports updated everywhere (also in tests; three tests that used the `session_name` module object now use `core.session` / `gui.widgets.file_dialogs`).
 - Tests: identical baseline; both entry points start.
 
 ## Original questions (answered above)

@@ -8,20 +8,23 @@ if ROOT not in sys.path:
 import numpy as np
 import pytest
 
-from preparatrium.core.polymer_track import (
+from preparatrium.core.polymers.segment_motion import (
     analyze_selected_polymer,
-    centerline_of,
     motion_decomposition,
     quiver_vectors,
     segment_displacements,
     segment_masks,
     segment_msd,
-    select_component,
     split_centerline,
-    track_selected_object,
     track_segments,
 )
-from preparatrium.core.polymer_tools import draw_centerline_mask, polyline_length
+from preparatrium.core.polymers.object_tracking import (
+    centerline_of,
+    select_component,
+    track_selected_object,
+)
+from preparatrium.core.polymers.skeleton import draw_centerline_mask
+from preparatrium.core.polymers.measurements import polyline_length
 
 T, H, W = 25, 96, 96
 GAP = (12, 14)

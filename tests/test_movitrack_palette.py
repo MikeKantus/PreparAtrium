@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 from PySide6.QtWidgets import QApplication
 
-from preparatrium.core.video_annotations import COLOR_PALETTES
+from preparatrium.core.annotations import COLOR_PALETTES
 from preparatrium.gui.movitrack_mask_editor import MaskEditorDialog
 from preparatrium.gui.movitrack_window import MoviTrackWindow
 

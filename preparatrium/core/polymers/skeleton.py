@@ -1,16 +1,15 @@
-﻿"""Polymer detection and profile measurement (ported from Size-o-Matic, napari-free).
+﻿"""Polymer centerlines from skeletons: masks, cut/join, branches, detection.
 
-All coordinates are (y, x) in pixels. Lengths/widths are converted to nm by the callers.
+Moved unchanged from preparatrium.core.polymer_tools during the reorganization.
 """
 import networkx as nx
 import numpy as np
-from scipy.ndimage import distance_transform_edt, map_coordinates, binary_dilation
+from scipy.ndimage import distance_transform_edt, binary_dilation
 from scipy.ndimage import label as ndi_label
-from scipy.ndimage import gaussian_filter1d
-from scipy.optimize import curve_fit
 from skimage.draw import line as skline
 from skimage.measure import label, regionprops
 from skimage.morphology import binary_closing, disk, skeletonize
+from preparatrium.core.polymers.measurements import polyline_length
 
 
 def draw_centerline_mask(shape, centerline, width=2):
@@ -43,14 +42,6 @@ def join_mask_endpoints(mask, c1, c2):
     out = mask.copy()
     out[np.clip(rr, 0, H - 1), np.clip(cc, 0, W - 1)] = True
     return binary_closing(out, disk(2))
-
-
-def polyline_length(centerline, px_x=1.0, px_y=1.0):
-    pts = np.asarray(centerline, dtype=float)
-    if len(pts) < 2:
-        return 0.0
-    d = np.diff(pts, axis=0)
-    return float(np.sum(np.hypot(d[:, 0] * px_y, d[:, 1] * px_x)))
 
 
 def _skeleton_graph(coords):
@@ -169,11 +160,6 @@ def detect_polymers_from_skeleton(mask, min_length_px=50, min_width_px=2, max_pa
     return results
 
 
-def sample_along(image, centerline, order=1):
-    pts = np.asarray(centerline, dtype=float)
-    return map_coordinates(np.asarray(image, dtype=float), [pts[:, 0], pts[:, 1]],
-                           order=order, mode="nearest")
-
 def clean_centerline(centerline):
     """Sort centerline points by geodesic order and smooth them."""
     pts = np.asarray(centerline, float)
@@ -194,131 +180,3 @@ def clean_centerline(centerline):
         return pts_smooth
 
     return pts
-
-def measure_diameter(image, centerline, max_width=40, n_samples=200):
-    """Half-maximum width (px) of the perpendicular profile at every centerline point."""
-    pts = np.asarray(centerline, dtype=float)
-    N = len(pts)
-    diam = np.full(N, np.nan)
-    if N < 2:
-        return diam
-    tang = np.gradient(pts, axis=0)
-    s = np.linspace(-max_width / 2.0, max_width / 2.0, n_samples)
-    for i in range(N):
-        ty, tx = tang[i]
-        norm = np.hypot(ty, tx)
-        if norm == 0:
-            continue
-        py, px = -tx / norm, ty / norm
-        prof = map_coordinates(image, [pts[i, 0] + py * s, pts[i, 1] + px * s],
-                               order=1, mode="nearest")
-        vmin, vmax = prof.min(), prof.max()
-        if vmax <= vmin:
-            continue
-        idx = np.where(prof >= vmin + 0.5 * (vmax - vmin))[0]
-        if idx.size:
-            diam[i] = abs(s[idx[-1]] - s[idx[0]])
-    return diam
-
-
-def cross_section(image, p0, p1, n_samples=None):
-    """Height profile along the segment p0->p1 ((y,x) points).
-
-    Returns (distance_px, values, fwhm_px, peak_to_base).
-    """
-    p0 = np.asarray(p0, dtype=float)
-    p1 = np.asarray(p1, dtype=float)
-    length = float(np.hypot(*(p1 - p0)))
-    n = n_samples or max(2, int(np.ceil(length)) + 1)
-    t = np.linspace(0.0, 1.0, n)
-    pts = p0[None, :] + t[:, None] * (p1 - p0)[None, :]
-    vals = sample_along(image, pts)
-    dist = t * length
-    base, peak = float(vals.min()), float(vals.max())
-    fwhm = np.nan
-    if peak > base:
-        idx = np.where(vals >= base + 0.5 * (peak - base))[0]
-        fwhm = float(dist[idx[-1]] - dist[idx[0]])
-    return dist, vals, fwhm, peak - base
-
-def _resample_physical(centerline_px, px_x, px_y, n_min=8):
-    """Smoothed centerline in physical units resampled at uniform arc spacing.
-
-    Returns (xy (N, 2) in x, y order, ds) or (None, None) if too short.
-    """
-    pts = np.asarray(centerline_px, float)
-    if len(pts) < 3:
-        return None, None
-    xy = np.column_stack([pts[:, 1] * px_x, pts[:, 0] * px_y])
-    seg = np.hypot(*np.diff(xy, axis=0).T)
-    s = np.r_[0.0, np.cumsum(seg)]
-    total = s[-1]
-    if total <= 0:
-        return None, None
-    ds = min(2.0 * 0.5 * (px_x + px_y), total / n_min)
-    n = int(total / ds) + 1
-    if n < n_min:
-        return None, None
-    s_new = np.linspace(0, total, n)
-    xy_r = np.column_stack([np.interp(s_new, s, xy[:, 0]), np.interp(s_new, s, xy[:, 1])])
-    xy_r = gaussian_filter1d(xy_r, sigma=1.5, axis=0, mode="nearest")
-    return xy_r, total / (n - 1)
-
-
-def _fit_persistence(theta, ds):
-    """Fit <cos(theta(s) - theta(s+L))> = exp(-L / Lp) (2D worm-like chain)."""
-    n = len(theta)
-    max_k = max(3, n // 2)
-    ks = np.arange(1, max_k)
-    C = np.array([np.mean(np.cos(theta[:-k] - theta[k:])) for k in ks])
-    s = ks * ds
-    try:
-        popt, _ = curve_fit(lambda x, Lp: np.exp(-x / Lp), s, C,
-                            p0=[max(s[-1], ds)], bounds=(ds * 1e-2, ds * 1e6))
-        return float(popt[0])
-    except Exception:
-        return np.nan
-
-
-def persistence_stats(centerline_px, px_x=1.0, px_y=1.0):
-    """Shape statistics of one centerline, in the units of px_x / px_y.
-
-    Lp         persistence length from the tangent correlation of the whole chain
-    Lp_min/max min and max of the local Lp over sliding windows (1/3 of the chain)
-    circularity 4*pi*A / P^2 of the polygon closed by joining start and end (0..1)
-    end_to_end, tortuosity (contour length / end-to-end distance)
-    """
-    nan = float("nan")
-    out = dict(Lp=nan, Lp_min=nan, Lp_max=nan, circularity=nan,
-               end_to_end=nan, tortuosity=nan)
-    xy, ds = _resample_physical(centerline_px, px_x, px_y)
-    if xy is None:
-        return out
-    d = np.gradient(xy, axis=0)
-    theta = np.arctan2(d[:, 1], d[:, 0])
-    n = len(theta)
-
-    out["Lp"] = _fit_persistence(theta, ds)
-
-    n_w = max(10, n // 3)
-    if n >= n_w:
-        stride = max(1, n_w // 3)
-        local = [_fit_persistence(theta[i:i + n_w], ds)
-                 for i in range(0, n - n_w + 1, stride)]
-        local = [v for v in local if np.isfinite(v)]
-        if local:
-            out["Lp_min"], out["Lp_max"] = float(min(local)), float(max(local))
-
-    contour = ds * (n - 1)
-    chord = float(np.hypot(*(xy[-1] - xy[0])))
-    x, y = xy[:, 0], xy[:, 1]
-    area = 0.5 * abs(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1)))
-    perim = contour + chord
-    out["circularity"] = float(min(1.0, 4.0 * np.pi * area / perim ** 2)) if perim > 0 else nan
-    out["end_to_end"] = chord
-    out["tortuosity"] = contour / chord if chord > 0 else nan
-    return out
-
-
-def persistence_length(centerline_px, px_x, px_y):
-    return persistence_stats(centerline_px, px_x, px_y)["Lp"]

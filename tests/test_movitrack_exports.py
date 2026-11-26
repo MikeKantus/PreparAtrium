@@ -15,7 +15,8 @@ from PySide6.QtCore import QSettings
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication, QFileDialog
 
-from preparatrium.core import session_name
+from preparatrium.core import session as session_name
+from preparatrium.gui.widgets import file_dialogs
 from preparatrium.gui.movitrack_mask_editor import MaskEditorDialog
 from preparatrium.gui.movitrack_window import MoviTrackWindow
 
@@ -24,7 +25,7 @@ from preparatrium.gui.movitrack_window import MoviTrackWindow
 def editor(tmp_path, monkeypatch):
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(
-        session_name, "_settings",
+        file_dialogs, "_settings",
         lambda: QSettings(str(tmp_path / "settings.ini"), QSettings.IniFormat),
     )
     monkeypatch.setattr(session_name, "_name", "")
@@ -75,7 +76,7 @@ def test_session_name_takes_precedence_and_cancel_does_not_change_directory(
     session_name.set_session_name("custom name")
     destination = tmp_path / "previous"
     destination.mkdir()
-    session_name.remember_dir("movitrack_profiles", str(destination))
+    file_dialogs.remember_dir("movitrack_profiles", str(destination))
     starts = []
 
     def cancel(parent, caption, start, file_filter):
@@ -86,7 +87,7 @@ def test_session_name_takes_precedence_and_cancel_does_not_change_directory(
     editor.saved = [{"uid": 1}]
     editor._export_csv()
     assert starts == [str(destination / "custom name_profiles.csv")]
-    assert session_name.last_dir("movitrack_profiles") == str(destination)
+    assert file_dialogs.last_dir("movitrack_profiles") == str(destination)
 
 
 def test_movitrack_passes_source_filename_to_mask_editor(monkeypatch):
@@ -123,7 +124,7 @@ def test_movitrack_passes_source_filename_to_mask_editor(monkeypatch):
 @pytest.mark.parametrize("session", ["", "custom"])
 def test_particle_vectors_export_source_path_and_real_data(tmp_path, monkeypatch, session):
     app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(session_name, "_settings",
+    monkeypatch.setattr(file_dialogs, "_settings",
                         lambda: QSettings(str(tmp_path / "settings.ini"), QSettings.IniFormat))
     monkeypatch.setattr(session_name, "_name", session)
     source = tmp_path / "input.video.tif"
@@ -132,7 +133,7 @@ def test_particle_vectors_export_source_path_and_real_data(tmp_path, monkeypatch
     masks[0, 10, 5:18] = True
     masks[1, 11, 7:20] = True
     window = MoviTrackWindow(stack, meta={"source_files": [str(source)], "pixel_size_nm": 2})
-    from preparatrium.core.particle_vectors import SkeletonDetectionParams
+    from preparatrium.core.movitrack.particle_vectors import SkeletonDetectionParams
     window._skeleton_params = SkeletonDetectionParams(1, 1, True)
     window._set_custom_mask(masks)
     window.compute_particle_vectors()
@@ -167,12 +168,12 @@ def test_particle_vectors_export_source_path_and_real_data(tmp_path, monkeypatch
 @pytest.mark.parametrize("extension", [".png", ".csv"])
 def test_particle_export_uses_selected_extension_and_remembered_directory(tmp_path, monkeypatch, extension):
     app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(session_name, "_settings",
+    monkeypatch.setattr(file_dialogs, "_settings",
                         lambda: QSettings(str(tmp_path / "settings.ini"), QSettings.IniFormat))
     monkeypatch.setattr(session_name, "_name", "")
     destination = tmp_path / "exports"
     destination.mkdir()
-    session_name.remember_dir("movitrack_particle_combined", str(destination))
+    file_dialogs.remember_dir("movitrack_particle_combined", str(destination))
     window = MoviTrackWindow(np.zeros((2, 8, 8), dtype=np.uint8),
                              meta={"source_filename": str(tmp_path / "input.video.tif")})
     window.vector_data = np.zeros((1, 8))
@@ -196,7 +197,7 @@ def test_particle_export_uses_selected_extension_and_remembered_directory(tmp_pa
 
 def test_particle_export_reports_png_failure(tmp_path, monkeypatch):
     app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(session_name, "_settings",
+    monkeypatch.setattr(file_dialogs, "_settings",
                         lambda: QSettings(str(tmp_path / "settings.ini"), QSettings.IniFormat))
     monkeypatch.setattr(session_name, "_name", "")
     window = MoviTrackWindow(np.zeros((2, 8, 8), dtype=np.uint8))

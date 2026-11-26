@@ -7,7 +7,7 @@ if ROOT not in sys.path:
 
 import pytest
 
-from preparatrium.core.session_name import last_dir, remember_dir
+from preparatrium.gui.widgets.file_dialogs import last_dir, remember_dir
 
 
 def test_remember_dir_from_file_and_folder(tmp_path):
@@ -33,7 +33,7 @@ def test_last_dir_unknown_or_deleted_returns_empty(tmp_path):
 
 def test_open_dialog_helpers_exist_and_signatures():
     import inspect
-    from preparatrium.core import session_name
+    from preparatrium.gui.widgets import file_dialogs as session_name
     for name in ("open_dialog", "open_files_dialog", "save_dialog", "folder_dialog"):
         fn = getattr(session_name, name)
         params = list(inspect.signature(fn).parameters)

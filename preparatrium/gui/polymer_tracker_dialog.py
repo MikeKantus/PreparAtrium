@@ -15,8 +15,14 @@ from PySide6.QtWidgets import (
     QSlider, QSpinBox, QVBoxLayout, QWidget, QGroupBox,
 )
 
-from preparatrium.core.polymer_track import analyze_selected_polymer, segment_displacements, select_component, centerline_of, split_centerline
-from preparatrium.core.session_name import get_session_name, default_filename, save_dialog
+from preparatrium.core.polymers.segment_motion import (
+    analyze_selected_polymer,
+    segment_displacements,
+    split_centerline,
+)
+from preparatrium.core.polymers.object_tracking import select_component, centerline_of
+from preparatrium.core.session import get_session_name, default_filename
+from preparatrium.gui.widgets.file_dialogs import save_dialog
 from preparatrium.gui.styles.app_theme import section_title
 from scipy.ndimage import label as nd_label
 

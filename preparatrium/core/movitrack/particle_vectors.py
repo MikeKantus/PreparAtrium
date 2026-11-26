@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
-from preparatrium.core.polymer_tools import detect_polymers_from_skeleton
+from preparatrium.core.polymers.skeleton import detect_polymers_from_skeleton
 
 
 def resample_polyline(points, n):

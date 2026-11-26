@@ -7,7 +7,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtCore import Qt, QPointF
 
-from preparatrium.core.ui_utils import frame_to_qimage_safe
+from preparatrium.gui.widgets.qimage import frame_to_qimage_safe
 
 
 class KymoCanvas(QWidget):

@@ -23,9 +23,10 @@ from PySide6.QtWidgets import (
 )
 
 from preparatrium.gui.styles.app_theme import section_title
-from preparatrium.core.session_name import get_session_name, default_filename, save_dialog, open_dialog
-from preparatrium.core.video_annotations import COLOR_PALETTES
-from preparatrium.core.particle_vectors import SkeletonDetectionParams, particle_vector_map_with_tracks
+from preparatrium.core.session import get_session_name, default_filename
+from preparatrium.gui.widgets.file_dialogs import save_dialog, open_dialog
+from preparatrium.core.annotations import COLOR_PALETTES
+from preparatrium.core.movitrack.particle_vectors import SkeletonDetectionParams, particle_vector_map_with_tracks
 
 VECTOR_STEP = 20
 GRID_PRESETS = {"32 x 32": (32, 32), "64 x 64": (64, 64)}

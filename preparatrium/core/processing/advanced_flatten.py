@@ -1,12 +1,10 @@
-"""Mask-aware flattening, following the TopoStats / Gwyddion workflow.
+"""Advanced flatten: plane + row model fitted outside an object mask (Gwyddion / TopoStats style).
 
-TopoStats: tilt removal and row (median) alignment computed on the background only, re-run with the
-object mask, then the background is zeroed. Gwyddion: "Plane level", "Polynomial background" and
-"Align rows" with "exclude marked region". The model is estimated from background pixels but is
-subtracted from the whole frame, so objects stay continuous with their surroundings.
+Moved unchanged from preparatrium.core.masked_flatten during the reorganization.
 """
 import numpy as np
 from scipy import ndimage as ndi
+
 
 ROW_METHODS = ["Median", "Median + slope", "None"]
 
@@ -99,40 +97,3 @@ def masked_flatten(frame, mask, plane_order=1, row_method="Median", grow=3, pass
             work = work - row_model(work, bg, row_method)
     work = work - np.median(work[bg])
     return work.astype(np.float32)
-
-
-def masked_fft_clean(frame, mask, grow=3, k=6.0, dc_radius=3):
-    """Suppress isolated Fourier peaks (scan-line / periodic noise) without touching the low frequencies.
-
-    Peaks are spectrum bins that stand out from the local median of the log-spectrum; their magnitude is
-    reduced to that local level and the phase is kept. Objects are replaced by the background median only
-    for estimating the spectrum; the correction is applied to the real frame.
-    """
-    frame = np.nan_to_num(np.asarray(frame, dtype=np.float64))
-    bg = background_mask(mask, grow)
-    fill = frame.copy()
-    fill[~bg] = np.median(frame[bg])
-    window = np.outer(np.hanning(frame.shape[0]), np.hanning(frame.shape[1]))
-    mean = fill.mean()
-
-    def spectrum(a):
-        return np.fft.fftshift(np.fft.fft2(a))
-
-    S = spectrum((fill - mean) * window)
-    logp = np.log1p(np.abs(S))
-    resid = logp - ndi.median_filter(logp, size=9, mode="nearest")
-    s = _mad_sigma(resid) or 1.0
-    H, W = frame.shape
-    yy, xx = np.mgrid[:H, :W]
-    far = np.hypot(yy - H // 2, xx - W // 2) > dc_radius
-    peaks = (resid > k * s) & far
-    if not peaks.any():
-        return frame.astype(np.float32)
-
-    # Attenuation ratio from the windowed spectrum (dimensionless), applied to the real frame's spectrum
-    F = spectrum(frame - frame.mean())
-    local = np.expm1(ndi.median_filter(logp, size=9, mode="nearest"))
-    scale = np.ones(S.shape)
-    scale[peaks] = np.minimum(1.0, local[peaks] / np.maximum(np.abs(S)[peaks], 1e-12))
-    cleaned = np.real(np.fft.ifft2(np.fft.ifftshift(F * scale))) + frame.mean()
-    return cleaned.astype(np.float32)

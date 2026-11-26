@@ -22,19 +22,20 @@ from PySide6.QtCore import Qt, QEvent
 
 from scipy.ndimage import shift as nd_shift
 
-from preparatrium.core.ui_utils import WrappedLabel, frame_to_qimage_safe
-from preparatrium.core.video_annotations import annotate_frame, COLOR_PALETTES
-from preparatrium.core.session_name import get_session_name, default_filename, save_dialog, open_dialog
+from preparatrium.gui.widgets.wrapped_label import WrappedLabel
+from preparatrium.gui.widgets.qimage import frame_to_qimage_safe
+from preparatrium.core.annotations import annotate_frame, COLOR_PALETTES
+from preparatrium.core.session import get_session_name, default_filename
+from preparatrium.gui.widgets.file_dialogs import save_dialog, open_dialog
 from preparatrium.gui.styles.app_theme import section_title
-from preparatrium.core.drift_tools import (
-    sample_mask_otsu,
-    clean_mask,
+from preparatrium.core.drift.masks import sample_mask_otsu, clean_mask
+from preparatrium.core.drift.canvas import (
     propagate_mask,
-    ecc_align_first_global,
     align_with_auto_canvas,
     crop_to_union_area,
 )
-from preparatrium.core.drift_pipeline import DriftPipeline
+from preparatrium.core.drift.ecc import ecc_align_first_global
+from preparatrium.core.drift.pipeline import DriftPipeline
 
 
 # ============================================================
@@ -630,7 +631,7 @@ class DriftWindow(QWidget):
         # Convert safely to QImage using frame_to_qimage_safe when available.
         try:
             # Use the local helper only as a fallback.
-            from preparatrium.core.ui_utils import frame_to_qimage_safe
+            from preparatrium.gui.widgets.qimage import frame_to_qimage_safe
             qimg = frame_to_qimage_safe(frame)
         except Exception:
             # Simple fallback: ensure uint8 and contiguous storage.
@@ -993,7 +994,7 @@ class DriftWindow(QWidget):
             self.status_label.setText("Load a video first")
             return
 
-        from preparatrium.core.drift_pipeline import DriftPipeline
+        from preparatrium.core.drift.pipeline import DriftPipeline
         self.tm_drifts = None
         pipeline = DriftPipeline(self.current_stack)
 
@@ -1022,7 +1023,7 @@ class DriftWindow(QWidget):
         self.status_label.setText("Aligning drift (Template Matching)...")
         self.progress.setValue(0)
 
-        from preparatrium.core.drift_pipeline import DriftPipeline
+        from preparatrium.core.drift.pipeline import DriftPipeline
         pipeline = DriftPipeline(self.current_stack)
 
         aligned, masks, drifts, conf = pipeline.run_tm_global(self.current_stack)
@@ -1049,7 +1050,7 @@ class DriftWindow(QWidget):
             self.status_label.setText("Load a video first")
             return
 
-        from preparatrium.core.drift_pipeline import DriftPipeline
+        from preparatrium.core.drift.pipeline import DriftPipeline
         pipeline = DriftPipeline(self.current_stack)
 
         aligned, masks, drifts, conf = pipeline.run_tm_sequential(self.current_stack)

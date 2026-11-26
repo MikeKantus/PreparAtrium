@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 from preparatrium.core.analyticum import (
     KIND_MSD, KIND_MSD_TRACKS, KIND_VECTORS, load_many, stats_table, summarize,
 )
-from preparatrium.core.session_name import save_dialog, open_files_dialog
+from preparatrium.gui.widgets.file_dialogs import save_dialog, open_files_dialog
 from preparatrium.gui.styles.app_theme import section_title
 
 QUANTITIES = {

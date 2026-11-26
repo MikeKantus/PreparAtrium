@@ -2,7 +2,7 @@
 # Fixed-size Qt kymograph workspace backed by the MVC components.
 import threading
 import numpy as np
-from preparatrium.core.session_name import folder_dialog
+from preparatrium.gui.widgets.file_dialogs import folder_dialog
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (

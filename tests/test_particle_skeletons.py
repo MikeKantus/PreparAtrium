@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog
 
-from preparatrium.core import particle_vectors
+from preparatrium.core.movitrack import particle_vectors
 from preparatrium.gui.movitrack_mask_editor import MaskEditorDialog
 from preparatrium.gui.movitrack_window import MoviTrackWindow, _particle_skeleton_figure
 

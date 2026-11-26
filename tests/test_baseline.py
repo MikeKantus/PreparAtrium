@@ -432,7 +432,7 @@ def test_drift_trim(qapp, drift_input):
 
 
 def test_drift_ecc_final_core(drift_input):
-    from preparatrium.core.drift_tools import ecc_align_final, ecc_transforms_to_drifts
+    from preparatrium.core.drift.ecc import ecc_align_final, ecc_transforms_to_drifts
     frames = drift_input[0][:10].astype(np.float32)
     aligned, masks, transforms = ecc_align_final(frames, None)
     check("drift_ecc_final__aligned", aligned)
@@ -515,7 +515,7 @@ def test_kymograph_extract(kymo_model):
 
 
 def test_kymograph_core_subpixel(jpk_loader):
-    from preparatrium.core.kymo_tools import extract_kymograph
+    from preparatrium.core.kymograph.extract import extract_kymograph
     kymo, x, t = extract_kymograph(jpk_loader.current_stack, LINE, dict(jpk_loader.meta),
                                    radius_px=1, subpixel=True)
     check("kymo_core_subpixel", {"kymo": kymo, "x": x, "t": t})
@@ -663,7 +663,8 @@ def test_msd_tracking_and_tracers(qapp):
 
 
 def test_msd_core():
-    from preparatrium.core.msd_tools import extract_objects, link_objects, analyze
+    from preparatrium.core.movitrack.tracking import extract_objects, link_objects
+    from preparatrium.core.movitrack.msd import analyze
     masks = blob_stack() > 0
     dets = [extract_objects(m, 20, 5) for m in masks]
     tracks = link_objects(dets, 15.0, 3)
@@ -676,8 +677,13 @@ def test_msd_core():
 #                   6. Polymers
 # ==================================================================
 def test_polymer_core_measurements():
-    from preparatrium.core.polymer_tools import (detect_polymers_from_skeleton, measure_diameter,
-                                    persistence_stats, polyline_length, sample_along)
+    from preparatrium.core.polymers.skeleton import detect_polymers_from_skeleton
+    from preparatrium.core.polymers.measurements import (
+        measure_diameter,
+        polyline_length,
+        sample_along,
+    )
+    from preparatrium.core.polymers.persistence import persistence_stats
     frames, masks = polymer_stack()
     found = detect_polymers_from_skeleton(masks[0], min_length_px=10, min_width_px=1)
     check("polymer_detect", found)
@@ -689,7 +695,7 @@ def test_polymer_core_measurements():
 
 
 def test_polymer_track_end_to_end():
-    from preparatrium.core.polymer_track import analyze_selected_polymer
+    from preparatrium.core.polymers.segment_motion import analyze_selected_polymer
     frames, masks = polymer_stack()
     res = analyze_selected_polymer(frames, masks, masks[0], seed_frame=0, n_segments=5,
                                    px_x=2.0, px_y=2.0, dt=0.5)

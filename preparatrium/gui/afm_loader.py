@@ -36,21 +36,36 @@ from AFMReader.asd import load_asd
 from preparatrium.gui.movitrack_window import MoviTrackWindow
 from AFMReader.spm import load_spm
 from PySide6.QtCore import Qt, QTimer, QSize, QEvent
-from preparatrium.core.ui_utils import WrappedLabel, frame_to_qimage_safe
+from preparatrium.gui.widgets.wrapped_label import WrappedLabel
+from preparatrium.gui.widgets.qimage import frame_to_qimage_safe
 from preparatrium.paths import TEMPLATES_DIR
 from preparatrium.gui.styles.app_theme import section_title
-from preparatrium.core.preloader_hsafm import preload_hsafm_folder
-from preparatrium.core.afm_filters import (
-    smooth_filter, despike_outliers, line_level, median_filter, plane_fit_subtract, smooth_filter,
-)
-from preparatrium.core.video_annotations import annotate_frame, get_display_range, COLOR_PALETTES
-from preparatrium.core.afm_filters import remove_lines
-from preparatrium.core.masked_flatten import masked_flatten, masked_fft_clean, ROW_METHODS
-from preparatrium.core.segmentation_tools import (
+from preparatrium.core.io.jpk_folder import preload_hsafm_folder
+from preparatrium.core.processing.smoothing import smooth_filter, smooth_filter
+from preparatrium.core.processing.despike import despike_outliers
+from preparatrium.core.processing.line_level import line_level
+from preparatrium.core.processing.median import median_filter
+from preparatrium.core.processing.plane_level import plane_fit_subtract
+from preparatrium.core.annotations import annotate_frame, get_display_range, COLOR_PALETTES
+from preparatrium.core.processing.remove_lines import remove_lines
+from preparatrium.core.processing.advanced_flatten import masked_flatten, ROW_METHODS
+from preparatrium.core.processing.fft_clean import masked_fft_clean
+from preparatrium.core.processing.segmentation import (
     METHODS as SEG_METHODS, BACKGROUNDS as SEG_BACKGROUNDS,
     DEFAULT_PARAMS as SEG_DEFAULTS, segment_frame,
 )
-from preparatrium.core.session_name import get_session_name, set_session_name, default_filename, name_from_path, save_dialog, open_dialog, open_files_dialog, folder_dialog
+from preparatrium.core.session import (
+    get_session_name,
+    set_session_name,
+    default_filename,
+    name_from_path,
+)
+from preparatrium.gui.widgets.file_dialogs import (
+    save_dialog,
+    open_dialog,
+    open_files_dialog,
+    folder_dialog,
+)
 
 from playnano.processing.filters import (
     remove_plane,
