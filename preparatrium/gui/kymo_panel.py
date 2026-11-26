@@ -24,8 +24,8 @@ from PySide6.QtWidgets import (
 
 from preparatrium.gui.kymo_analyzer import KymoAnalyzer
 from preparatrium.gui.kymo_canvas import KymoCanvas
-from preparatrium.gui.kymo_controller import KymoController
-from preparatrium.gui.kymo_model import KymoModel
+from preparatrium.core.kymograph.controller import KymoController
+from preparatrium.core.kymograph.model import KymoModel
 from preparatrium.gui.kymo_manager import KymoManager
 from preparatrium.gui.polymer_dialog import PolymerDetectionDialog
 from preparatrium.gui.styles.app_theme import section_title

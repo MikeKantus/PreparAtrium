@@ -22,7 +22,8 @@ tests (`tests/test_baseline.py`, bit-identical outputs).
 | 3.5b | Loader back end, part 2: stack assembly on file selection → `core/io/stack_loading.py` | `cccd442` |
 | 3.5c | Loader back end, part 3: filters, templates, grayscale → `core/processing/` | `0d59032` |
 | 3.5d | Loader back end, part 4: saving → `core/export/` | `c9b303a` |
-| 3.6 | Drift back end → `core/drift/`, `core/export/`, `core/io/video.py` | see git log |
+| 3.6 | Drift back end → `core/drift/`, `core/export/`, `core/io/video.py` | `2ee8ae0` |
+| 3.7 | Kymograph model and controller → `core/kymograph/` | see git log |
 
 ---
 
@@ -409,6 +410,21 @@ Most drift computation was already in core (now `core/drift/`). Moved from `gui/
 - The crop after ECC stays in the panel inside its `try/except ValueError`, exactly as before (so only crop errors show the "no valid frame coverage" message).
 - `finish_optical_flow` itself stays in the panel (decision 4).
 - New baseline test (recorded before this step): drift *Load video* with sidecar, transparent PNG frames and overlay video of an ECC export.
+
+### 3.7 Kymographs
+- `gui/kymo_model.py` → `core/kymograph/model.py` and `gui/kymo_controller.py` → `core/kymograph/controller.py` (`git mv`; no Qt in either). `KymoModel` / `KymoController` keep their methods and state (decision 5).
+- Heavy methods became functions; the methods call them with the same values:
+
+| Old | New |
+|---|---|
+| optional-skimage fallbacks, `_order_centerline_points`, body of `KymoModel.detect_polymers` | `core/kymograph/polymer_detection.py` `detect_polymers(raw_img, ..., polymers)` (appends to the model's list, as before) |
+| `KymoController.detect_polymer_edges`, `_select_segment_with_templates` | `core/kymograph/edges.py` `detect_polymer_edges`, `select_segment_with_templates` |
+| `detect_slope_segments`, `compute_fit_for_segment`, `compute_disassembly_rate`, `classify_phase` | `core/kymograph/rates.py` |
+| `apply_brightness_contrast` | `core/kymograph/smoothing.py` `brightness_contrast` |
+
+- Not extracted: `KymoModel.build_panorama` and `KymoController._compute_smoothing` keep caches on the object between calls; they stay methods (deviation from the proposal, to avoid changing that state handling).
+- Both definitions of `manual_pick_profile` stay (B11).
+- `gui/kymo_analyzer.py` and `gui/kymo_manager.py` (matplotlib drawing / window) stay in the GUI.
 
 ## Original questions (answered above)
 

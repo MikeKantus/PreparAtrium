@@ -6,7 +6,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.widgets import Button, Slider, TextBox, RectangleSelector, RadioButtons
 
-from preparatrium.gui.kymo_controller import KymoController
+from preparatrium.core.kymograph.controller import KymoController
 from preparatrium.gui.kymo_analyzer import KymoAnalyzer
 from datetime import datetime
 

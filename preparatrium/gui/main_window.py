@@ -8,7 +8,7 @@ from PySide6.QtCore import Qt, QPropertyAnimation, QEasingCurve
 
 from preparatrium.gui.afm_loader import AFMLoaderWidget
 from preparatrium.gui.drift_panel import DriftWindow
-from preparatrium.gui.kymo_model import KymoModel
+from preparatrium.core.kymograph.model import KymoModel
 from preparatrium.gui.kymo_canvas import KymoCanvas
 from preparatrium.gui.kymo_panel import KymoPanel# asegúrate de tener este archivo
 from PySide6.QtGui import QPainter

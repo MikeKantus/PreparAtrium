@@ -2,8 +2,11 @@
 # Controller for handling kymograph data, including loading, smoothing, and visualization.
 import numpy as np
 from scipy.ndimage import gaussian_filter, median_filter
-from skimage.filters import threshold_otsu
-from scipy import stats
+from preparatrium.core.kymograph.edges import detect_polymer_edges, select_segment_with_templates
+from preparatrium.core.kymograph.rates import (
+    detect_slope_segments, compute_fit_for_segment, compute_disassembly_rate, classify_phase,
+)
+from preparatrium.core.kymograph.smoothing import brightness_contrast
 
 
 class KymoController:
@@ -89,25 +92,7 @@ class KymoController:
     # BRIGHTNESS / CONTRAST
     # -------------------------
     def apply_brightness_contrast(self, img):
-        if img is None:
-            return None
-
-        img = img.astype(float)
-        if img is None or img.size == 0:
-            return img
-        mn = img.min()
-        mx = img.max()
-        if mx <= mn:
-            return img
-
-        img_n = (img - mn) / (mx - mn)
-        img_z = img_n * self.z_max
-
-        midpoint = self.z_max / 2
-        out = (img_z - midpoint) * self.contrast + midpoint + self.brightness
-        out = np.clip(out, 0, self.z_max)
-
-        return out / self.z_max
+        return brightness_contrast(img, self.brightness, self.contrast, self.z_max)
 
     # -------------------------
     # SMOOTHING
@@ -177,189 +162,28 @@ class KymoController:
     # POLYMER EDGE DETECTION (gradient + templates)
     # -------------------------
     def detect_polymer_edges(self):
-        img = self.kymo_roi
-        if img is None:
-            return None, None, None, None
-
-        H, W = img.shape
-
-        # X-gradient to enhance edges
-        grad = np.abs(np.gradient(img, axis=1))
-        img_use = grad
-
-        ys = []
-        xs_left = []
-        xs_right = []
-
-        first_valid_y = None
-
-        for y in range(H):
-            row = img_use[y, :].copy()
-
-            # 1) Apply Z threshold on the smoothed image
-            base_row = self.kymo_roi[y, :]
-            mask_z = base_row >= self.z_threshold
-            row = np.where(mask_z, row, 0.0)
-
-            if np.all(row == 0):
-                continue
-
-            # 2) Otsu on thresholded row
-            try:
-                t = threshold_otsu(row[row > 0])
-            except Exception:
-                continue
-
-            mask = row > t
-            idx = np.where(mask)[0]
-
-            if len(idx) == 0:
-                continue
-
-            # 3) Connected segments
-            segments = []
-            start = idx[0]
-            for i in range(1, len(idx)):
-                if idx[i] != idx[i - 1] + 1:
-                    segments.append((start, idx[i - 1]))
-                    start = idx[i]
-            segments.append((start, idx[-1]))
-
-            seg_lengths = [(b - a) for (a, b) in segments]
-            max_len = max(seg_lengths)
-
-            # 4) Length filtering (edge_sensitivity)
-            threshold_len = (1 - self.edge_sensitivity) * max_len
-            candidates = [seg for seg in segments if (seg[1] - seg[0]) >= threshold_len]
-
-            if not candidates:
-                continue
-
-            if first_valid_y is None:
-                first_valid_y = y
-
-            # 5) Template matching if available
-            best = self._select_segment_with_templates(candidates, y)
-            if best is None:
-                best = candidates[0]
-
-            xs_left.append(best[0])
-            xs_right.append(best[1])
-            ys.append(y)
-
-        if not ys:
-            return None, None, None, None
-
-        ys = np.array(ys)
-        xs_left = np.array(xs_left)
-        xs_right = np.array(xs_right)
-
-        # 6) Trim to start at first valid row
-        if first_valid_y is not None:
-            mask_valid = ys >= first_valid_y
-            ys = ys[mask_valid]
-            xs_left = xs_left[mask_valid]
-            xs_right = xs_right[mask_valid]
-
-        if len(ys) == 0:
-            return None, None, None, None
-
-        # Use segment center as robust measurement
-        values = (xs_left + xs_right) / 2.0 * self.pixel_size
-
-        return ys, xs_left, xs_right, values
+        return detect_polymer_edges(self.kymo_roi, self.z_threshold, self.edge_sensitivity, self.pixel_size,
+                                    self._select_segment_with_templates)
 
 
     def _select_segment_with_templates(self, segments, y):
-        if not self.profiles:
-            return None
-
-        best_seg = None
-        best_dist = 1e9
-
-        for seg in segments:
-            a, b = seg
-            x_mid = (a + b) / 2.0
-
-            for profile in self.profiles:
-                ys = profile.get("ys", None)
-                xs = profile.get("xs", None)
-                if ys is None or xs is None or len(ys) == 0:
-                    continue
-
-                idx = np.argmin(np.abs(ys - y))
-                x_template = xs[idx]
-
-                dist = abs(x_mid - x_template)
-                if dist < best_dist:
-                    best_dist = dist
-                    best_seg = seg
-
-        return best_seg
+        return select_segment_with_templates(segments, y, self.profiles)
 
     # -------------------------
     # SLOPE DETECTION
     # -------------------------
     def detect_slope_segments(self, ys, values, min_len=5, slope_threshold=-0.02):
-        if ys is None or values is None or len(ys) < 2:
-            return []
-
-        slopes = np.diff(values)
-        segments = []
-        start = None
-
-        for i in range(len(slopes)):
-            if slopes[i] < slope_threshold:
-                if start is None:
-                    start = i
-            else:
-                if start is not None:
-                    if i - start >= min_len:
-                        segments.append((start, i))
-                    start = None
-
-        if start is not None and (len(slopes) - start) >= min_len:
-            segments.append((start, len(slopes) - 1))
-
-        return segments
+        return detect_slope_segments(ys, values, min_len, slope_threshold)
 
     # -------------------------
     # LINEAR FIT
     # -------------------------
     def compute_fit_for_segment(self, ys, values, i0, i1):
-        if ys is None or values is None:
-            return None
-        if i1 <= i0:
-            return None
-
-        t_sel = ys[i0:i1 + 1] * self.time_per_frame
-        v_sel = values[i0:i1 + 1]
-        if len(t_sel) < 2:
-            return None
-
-        slope, intercept, r, p, stderr = stats.linregress(t_sel, v_sel)
-        return slope, intercept, r, p, stderr
+        return compute_fit_for_segment(ys, values, i0, i1, self.time_per_frame)
 
     def compute_disassembly_rate(self, frame_indices, lengths_nm):
         """Fit length versus time and return the rate in nm/s."""
-        if frame_indices is None or lengths_nm is None:
-            return None
-        frame_indices = np.asarray(frame_indices, dtype=float)
-        lengths_nm = np.asarray(lengths_nm, dtype=float)
-        if frame_indices.size < 2 or frame_indices.shape != lengths_nm.shape:
-            return None
-        if self.time_per_frame <= 0:
-            return None
-        slope, intercept, r, p, stderr = stats.linregress(
-            frame_indices * self.time_per_frame, lengths_nm
-        )
-        return {
-            "rate_nm_s": float(slope),
-            "intercept_nm": float(intercept),
-            "r_value": float(r),
-            "p_value": float(p),
-            "stderr_nm_s": float(stderr),
-        }
+        return compute_disassembly_rate(frame_indices, lengths_nm, self.time_per_frame)
 
     def manual_pick_profile(self, p0, p1):
         """Convert a user-picked line in physical coordinates to kymograph pixels."""
@@ -388,12 +212,7 @@ class KymoController:
     # PHASE CLASSIFICATION
     # -------------------------
     def classify_phase(self, slope, growth_thr=0.02, shrink_thr=-0.02):
-        if slope >= growth_thr:
-            return "growth"
-        elif slope <= shrink_thr:
-            return "catastrophe"
-        else:
-            return "pause"
+        return classify_phase(slope, growth_thr, shrink_thr)
 
     # -------------------------
     # MANUAL PICKING (reused for templates)

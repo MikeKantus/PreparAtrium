@@ -496,7 +496,7 @@ def test_exported_video_reload_keeps_calibration(qapp, data, tmp_path, monkeypat
 # ==================================================================
 @pytest.fixture
 def kymo_model(jpk_loader):
-    from preparatrium.gui.kymo_model import KymoModel
+    from preparatrium.core.kymograph.model import KymoModel
     return KymoModel(jpk_loader.current_stack, dict(jpk_loader.meta))
 
 
@@ -531,7 +531,7 @@ def test_kymograph_panorama_and_polymers(kymo_model):
 @pytest.fixture
 def kymo_controller(kymo_model):
     from preparatrium.gui.kymo_analyzer import KymoAnalyzer
-    from preparatrium.gui.kymo_controller import KymoController
+    from preparatrium.core.kymograph.controller import KymoController
     ctrl = KymoController(KymoAnalyzer(None, None))
     kymo = kymo_model.generate_kymograph(LINE, radius_px=1)["kymo"]
     ctrl.load_kymo_array(kymo, pixel_size=kymo_model.pixel_size_nm, time_per_frame=0.5)
@@ -574,14 +574,14 @@ def _meta_1sp5():
 @pytest.mark.xfail(reason="B02: kymograph falls back to 1 nm/px when pixel_size_nm is missing",
                    strict=True)
 def test_kymograph_pixel_size_from_scan_range():
-    from preparatrium.gui.kymo_model import KymoModel
+    from preparatrium.core.kymograph.model import KymoModel
     meta = _meta_1sp5()
     model = KymoModel(np.zeros((3, 128, 128), np.float32), meta)
     assert model.pixel_size_nm == pytest.approx(meta["x_range_nm"] / meta["x_pixels"])
 
 
 def test_kymograph_1sp5_meta_characterization():
-    from preparatrium.gui.kymo_model import KymoModel
+    from preparatrium.core.kymograph.model import KymoModel
     stack = np.random.default_rng(1).random((6, 128, 128)).astype(np.float32)
     model = KymoModel(stack, _meta_1sp5())
     r = model.generate_kymograph(LINE)
