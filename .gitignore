@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.DS_Store
+# Written by the AFM loader into the working directory (bug B22)
+movitrack_settings.json

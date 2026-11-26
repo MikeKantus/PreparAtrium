@@ -1,0 +1,23 @@
+# Runtime dependencies of PreparAtrium.
+# Exact versions used to record the test baseline: requirements-lock.txt
+playNano
+PySide6
+numpy
+scipy
+matplotlib
+h5py
+pillow
+tifffile
+imageio
+pyqtgraph
+scikit-image
+pandas
+sympy
+pyyaml
+rich
+# 0.0.8 changed load_asd's return type; the loader expects 0.0.7 (bug B27)
+AFMReader==0.0.7
+tqdm
+networkx
+# One OpenCV package only (bug B14). playNano requires the headless build.
+opencv-python-headless

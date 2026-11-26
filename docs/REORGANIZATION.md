@@ -1,0 +1,322 @@
+# Reorganization of PreparAtrium
+
+Branch: `laura_organize`. Goal: same results, clearer structure. Back end (`preparatrium/core/`, no Qt)
+does analysis and file I/O; front end (`preparatrium/gui/`) only shows widgets and calls the back end.
+No bug is fixed in this work (see [BUGS.md](BUGS.md)); every step is checked against the baseline
+tests (`tests/test_baseline.py`, bit-identical outputs).
+
+## Status
+
+| Step | What | Commit |
+|---|---|---|
+| 0 | Inventory (report in chat) | – |
+| 1 | Baseline tests | `1239ac6` |
+| – | Bug documentation (B01–B27) | `7f7ede7` |
+| 2 | Proposed structure (below) — approved 2026-11-26 | – |
+| 3.1 | Clean up: archive unused code, delete caches, `.gitignore`, requirements split, no pip install | see git log |
+
+---
+
+## Step 2 proposal: target layout
+
+```
+run_preparatrium.py            # entry point only (no pip install)
+run_analyticum.py              # second entry point (Analyticum), same rules
+requirements.txt               # runtime, one OpenCV package, AFMReader==0.0.7 pinned (B27)
+requirements-dev.txt           # pytest, black, flake8
+requirements-lock.txt          # exact versions the baseline was recorded with (pip freeze)
+Templates/                     # unchanged location: the app saves user templates here
+preparatrium/
+  core/                        # BACK END - no Qt imports
+    io/
+      metadata.py              # alias table, resolve/normalize, z-scale json, per-frame json, stack-info extension
+      jpk.py                   # JPK TIFF tag parsing (scan, cantilever, feedback)
+      jpk_folder.py            # HS-AFM folder preloader (playNano) - was core/preloader_hsafm.py
+      jpk_qi.py                # QI height calibration + TIFF/JSON cache
+      asd.py                   # ASD load, stack-wide Z offset, TIFF/JSON cache
+      spm_stp.py               # STP/SPM conversion to TIFF/JSON
+      tiff.py                  # TIFF + sidecar metadata, natural sort, stack building
+      video.py                 # AVI/MP4 frame reading (loader + drift), sidecar lookup
+      folder_cache.py          # folder conversion dispatch (single click / double click paths, as-is)
+      stack_loading.py         # read selected files -> stack + meta (zero shift, Z range, FPS derivation)
+    processing/
+      plane_level.py  line_level.py  median.py  despike.py  smoothing.py  remove_lines.py
+      basic_filters.py         # "Apply filters" loop (playNano plane/line, histogram, polynomial)
+      advanced_pipeline.py     # "Advanced filters" loop (plane/line/median/despike/smooth)
+      advanced_flatten.py      # masked plane + row model - was core/masked_flatten.py (part)
+      fft_clean.py             # masked FFT clean - was core/masked_flatten.py (part)
+      segmentation.py          # was core/segmentation_tools.py
+      templates.py             # template operations table, apply_template, JSON load/save
+      grayscale.py             # Z display range recomputation
+      stack_ops.py             # apply_to_stack
+    drift/
+      masks.py                 # Otsu sample mask + clean (drift versions)
+      ecc.py                   # ECC global/sequential/final, transforms -> drifts
+      template_matching.py     # template search, global/sequential TM, raw drift
+      particle_tracking.py     # was core/particle_drift.py
+      canvas.py                # optimal canvas, auto-canvas alignment, crops, mask propagation
+      model.py                 # DriftModel
+      pipeline.py              # DriftPipeline + the per-button sequences now inside DriftWindow
+      optical_flow.py          # crop + 0-255 rescale from finish_optical_flow (B01, unreachable; see Q4)
+    kymograph/
+      extract.py               # was core/kymo_tools.py
+      model.py                 # KymoModel (no Qt; kept as a class, methods unchanged)
+      polymer_detection.py     # KymoModel.detect_polymers body + fallbacks, centerline ordering
+      panorama.py              # KymoModel.build_panorama body
+      controller.py            # KymoController (no Qt; thin class, state unchanged)
+      edges.py                 # detect_polymer_edges, template segment selection
+      rates.py                 # slope segments, segment fit, disassembly rate, phase classification
+      smoothing.py             # kymograph smoothing + brightness/contrast
+    movitrack/
+      frames.py                # uint8 conversion, Z range from meta, calibration (_pixel_size_nm)
+      masks.py                 # Otsu mask + clean (MoviTrack versions, differ from drift ones)
+      heatmap.py               # residence map
+      vector_field.py          # Farneback flow, motion_vector_grid, per-step averaging
+      particle_vectors.py      # was core/particle_vectors.py
+      tracking.py              # objects, linking, joining, flow tracers, common drift (msd_tools part)
+      msd.py                   # MSD, fit, motion type, analyze (msd_tools part)
+      export.py                # CSV rows for heatmap / vectors / particle vectors
+    polymers/
+      skeleton.py              # centerline masks, cut/join, skeleton graph, branches, detection
+      measurements.py          # length, sampling, diameter, cross section
+      persistence.py           # persistence length / stats
+      object_tracking.py       # polymer_track: component selection, object tracking (part 1)
+      segment_motion.py        # polymer_track: segments, displacements, decomposition, MSD (part 2)
+    analyticum.py              # unchanged
+    session.py                 # session name + default file names (pure part of session_name.py)
+    annotations.py             # was core/video_annotations.py (cv2 rendering of frames)
+    export/
+      video.py                 # AVI writing + export metadata dict (loader + drift save)
+      frames.py                # single frame + metadata frame export
+  gui/                         # FRONT END - widgets only
+    main_window.py
+    widgets/   vertical_button.py, wrapped_label.py, qimage.py (frame_to_qimage_safe, numpy_to_qimage),
+               file_dialogs.py (QSettings-remembering dialogs from session_name.py)
+    styles/    app_theme.py
+    assets/    Preparatrium_bg.png, Preparatrium_icon.png
+    loader/    loader_panel.py (AFMLoaderWidget: builds UI, wires signals)
+               file_browser.py, filters_panel.py, templates_panel.py, preview.py, playback.py,
+               metadata_panel.py, video_panel.py, save_panel.py
+    drift/     drift_panel.py (DriftWindow), drift_preview.py, drift_export.py, plot_window.py
+    kymograph/ kymo_panel.py, kymo_canvas.py, kymo_analyzer.py (matplotlib), kymo_manager.py (matplotlib window, flagged)
+    movitrack/ movitrack_window.py, movitrack_exports.py, mask_editor.py (+ split), msd_panel.py, roi_picker.py
+    polymers/  polymer_dialog.py, polymer_tracker_dialog.py
+    analyticum/analyticum_window.py
+legacy/
+  README.md
+  photosynthesis/              # Laura's Photosynthesis project, unchanged, not imported
+archive/                       # everything unused, kept but not imported (see table)
+examples/                      # example data, moved from the repository root (see table)
+tests/
+docs/   ARCHITECTURE.md, REORGANIZATION.md, BUGS.md, bugs/
+.github/ISSUE_TEMPLATE/bug_report.md
+```
+
+### How the big GUI classes are split (step 10)
+
+`AFMLoaderWidget`, `DriftWindow`, `MoviTrackWindow` and `MaskEditorDialog` are each one QWidget whose
+methods share `self.<widget>` attributes. To split them without changing behaviour, each topic becomes a
+**mixin class in its own file** (e.g. `FiltersPanelMixin` with the filter methods) and the widget class
+inherits from all of them. Method bodies, attribute names and signal wiring stay exactly the same, so
+`loader.combo_level`, `loader.apply_filters()` etc. keep working. `__init__` (UI construction, ~800
+lines in the loader) is split into `_build_<section>()` methods in the same files, called in the same
+order.
+
+### How back-end code leaves the widgets (steps 5-9)
+
+The computation inside a GUI method moves to a plain function in `core/`; the method keeps reading the
+widgets and calls the function with the same values, in the same order, with the same dtypes. Example:
+
+```python
+# gui/loader/filters_panel.py
+def apply_advanced_pipeline(self, base_stack):
+    ...
+    stack = advanced_pipeline(base_stack, plane=self.chk_plane_level.isChecked(), ...)  # core
+    self.processed_stack = stack.astype(np.float32)
+```
+
+Where a GUI method mixes computation with status messages and early `return`s (e.g.
+`on_list_selection_changed`, `_apply_template`), the core function returns the result plus the message,
+and the method shows it - same text, same order. Bugs inside moved code move with it unchanged.
+
+---
+
+## Old -> new table
+
+### Entry points, setup
+
+| Old | New | Notes |
+|---|---|---|
+| `run_preparatrium.py` | `run_preparatrium.py` | `pip install` + terminal clear removed (B15); imports `preparatrium.gui...` |
+| `run_analyticum.py` | `run_analyticum.py` | same |
+| `Requirements.txt` | `requirements.txt`, `requirements-dev.txt`, `requirements-lock.txt` | one OpenCV (`opencv-python-headless`, B14), `AFMReader==0.0.7` (B27) |
+| `pyproject.toml` | `pyproject.toml` | package `preparatrium` from repo root instead of `src/`; pytest `pythonpath = ["."]` |
+| – | `.gitignore` | `__pycache__/`, `.venv/`, `*.pyc`, `.DS_Store`, `movitrack_settings.json` |
+
+### core/
+
+| Old | New | Renames |
+|---|---|---|
+| `core/afm_filters.py` `plane_fit_subtract`, `_poly_design_matrix` | `core/processing/plane_level.py` | – |
+| `core/afm_filters.py` `line_level` | `core/processing/line_level.py` | – |
+| `core/afm_filters.py` `smooth_filter` | `core/processing/smoothing.py` | – |
+| `core/afm_filters.py` `median_filter` | `core/processing/median.py` | – |
+| `core/afm_filters.py` `despike_outliers` | `core/processing/despike.py` | – |
+| `core/afm_filters.py` `remove_lines` | `core/processing/remove_lines.py` | – |
+| `core/afm_filters.py` `apply_to_stack` | `core/processing/stack_ops.py` | – |
+| `core/masked_flatten.py` `ROW_METHODS`, `_mad_sigma`, `_design`, `polynomial_background`, `_fill_nan`, `row_model`, `background_mask`, `masked_flatten` | `core/processing/advanced_flatten.py` | – |
+| `core/masked_flatten.py` `masked_fft_clean` | `core/processing/fft_clean.py` | – |
+| `core/segmentation_tools.py` | `core/processing/segmentation.py` | – |
+| `core/preloader_hsafm.py` | `core/io/jpk_folder.py` | – |
+| `core/drift_tools.py` `sample_mask_otsu`, `clean_mask` | `core/drift/masks.py` | – |
+| `core/drift_tools.py` `blur_frame`, `ecc_multiscale`, `ecc_align_first_global`, `ecc_align_first_sequential`, `ecc_align_final`, `ecc_transforms_to_drifts` | `core/drift/ecc.py` | – |
+| `core/drift_tools.py` `find_best_template`, `match_template_in_window`, `drift_template_matching`, `template_matching_sequential`, `pick_best_reference`, `template_matching_global`, `compute_raw_drift` | `core/drift/template_matching.py` | – |
+| `core/drift_tools.py` `align_with_auto_canvas`, `_largest_true_rectangle`, `crop_to_union_area`, `crop_to_used_area`, `propagate_mask`, `compute_optimal_canvas` | `core/drift/canvas.py` | – |
+| `core/particle_drift.py` | `core/drift/particle_tracking.py` | – |
+| `core/drift_model.py` | `core/drift/model.py` | – |
+| `core/drift_pipeline.py` | `core/drift/pipeline.py` | – |
+| `core/kymo_tools.py` | `core/kymograph/extract.py` | – |
+| `core/msd_tools.py` `BIG`, `make_track`, `extract_objects`, `link_objects`, `join_tracks`, `flow_tracers`, `common_drift` | `core/movitrack/tracking.py` | – |
+| `core/msd_tools.py` `track_msd`, `fit_msd`, `motion_type`, `analyze` | `core/movitrack/msd.py` | – |
+| `core/particle_vectors.py` | `core/movitrack/particle_vectors.py` | – |
+| `core/polymer_tools.py` `draw_centerline_mask`, `cut_mask_along_centerline`, `join_mask_endpoints`, `_skeleton_graph`, `_find_branches`, `detect_polymers_from_skeleton`, `clean_centerline` | `core/polymers/skeleton.py` | – |
+| `core/polymer_tools.py` `polyline_length`, `sample_along`, `measure_diameter`, `cross_section` | `core/polymers/measurements.py` | – |
+| `core/polymer_tools.py` `_resample_physical`, `_fit_persistence`, `persistence_stats`, `persistence_length` | `core/polymers/persistence.py` | – |
+| `core/polymer_track.py` `select_component`, `_gap_runs`, `track_selected_object`, `centerline_of` | `core/polymers/object_tracking.py` | – |
+| `core/polymer_track.py` `split_centerline`, `segment_masks`, `track_segments`, `segment_displacements`, `_fit_similarity`, `motion_decomposition`, `segment_msd`, `quiver_vectors`, `analyze_selected_polymer` | `core/polymers/segment_motion.py` | – |
+| `core/analyticum.py` | `core/analyticum.py` | – |
+| `core/video_annotations.py` | `core/annotations.py` | – |
+| `core/session_name.py` `get_session_name`, `set_session_name`, `name_from_path`, `default_filename` | `core/session.py` | – |
+| `core/session_name.py` `_settings`, `last_dir`, `remember_dir`, `*_dialog` (Qt) | `gui/widgets/file_dialogs.py` | – |
+| `core/ui_utils.py` `WrappedLabel` (Qt) | `gui/widgets/wrapped_label.py` | – |
+| `core/ui_utils.py` `frame_to_qimage_safe` (Qt) | `gui/widgets/qimage.py` | – |
+| `core/ui_utils.py` `extend_meta_with_stack_info` | `core/io/metadata.py` | – |
+
+Old module paths (`core.afm_filters`, …) are **not** kept as compatibility shims; every import is
+updated. (Tell me if Miguel has scripts outside the repo that import them - then I add thin re-export
+modules.)
+
+### Back end extracted from gui/afm_loader.py (step 5)
+
+| Old (`gui/afm_loader.py`) | New | Renames |
+|---|---|---|
+| `_natural_path_key` | `core/io/tiff.py` | `natural_path_key` |
+| `_persist_z_scale_metadata` | `core/io/metadata.py` | `persist_z_scale_metadata` |
+| `_zero_baseline_per_frame` | `core/io/stack_loading.py` | `zero_baseline_per_frame` |
+| `_zero_asd_z_offset`, `_find_asd_cache`, `_read_asd_cache`, `_load_and_cache_asd` | `core/io/asd.py` | drop leading `_` |
+| `normalize_meta_with_aliases`, `meta_aliases` table (in `__init__`), `resolve_meta_value` | `core/io/metadata.py` | `META_ALIASES`; method kept as one-line wrapper |
+| `_read_metadata_jpk` (JPK/QI tags + json/tif routing) | `core/io/metadata.py` `read_metadata` + `core/io/jpk.py` tag helpers | method kept as wrapper |
+| `_is_metadata_frame`, `_parse_metadata_frame`, `update_metadata_json` | `core/io/metadata.py` | – |
+| `load_tiff_with_metadata`, `build_stack_from_tiffs` | `core/io/tiff.py` | method kept as wrapper |
+| `_read_file_to_frames` (ASD/QI/TIFF/JPK routes, incl. the calls to undefined methods, B03) | `core/io/stack_loading.py` `read_file_to_frames` + `core/io/jpk_qi.py` | method kept as wrapper |
+| STP branch of `preview_folder_contents` | `core/io/spm_stp.py` | – |
+| format dispatch in `preview_folder_contents`, `_preprocess_folder_if_needed` (incl. `random.choice`, B08) | `core/io/folder_cache.py` | – |
+| stack assembly, zero shift, Z range, FPS derivation in `on_list_selection_changed` (incl. B04, B10) | `core/io/stack_loading.py` `assemble_stack` | – |
+| video reading in `load_video` | `core/io/video.py` | – |
+| filter loop in `apply_filters` | `core/processing/basic_filters.py` | – |
+| filter loop in `apply_advanced_pipeline` | `core/processing/advanced_pipeline.py` | – |
+| `_apply_template` body, `template_operations` table, template JSON read/write | `core/processing/templates.py` | – |
+| `_recompute_grayscale_max` computation | `core/processing/grayscale.py` | – |
+| AVI/metadata writing in `save_metadata_and_video`, `save_frame_and_metadata`, `_make_metadata_frame` | `core/export/video.py`, `core/export/frames.py` | – |
+| everything else (widgets, preview, playback, colorbar, histogram plot, line picking, dialogs) | `gui/loader/*.py` mixins | – |
+
+### Back end extracted from other GUI files (steps 6-9)
+
+| Old | New |
+|---|---|
+| `gui/drift_panel.py` `read_avi_frames` | `core/io/video.py` |
+| `gui/drift_panel.py` mask + ECC + propagate + crop sequences in `align_initial_ecc`, `align_initial_ecc_sequential`, `accept_preview`, `apply_trim` | `core/drift/pipeline.py` |
+| `gui/drift_panel.py` crop + rescale in `finish_optical_flow` | `core/drift/optical_flow.py` (see Q4) |
+| `gui/drift_panel.py` writing in `save_fine_aligned_video`, `_save_alpha_frames`, `_json_default` | `core/export/video.py` |
+| `gui/drift_panel.py` `PlotWindow` | `gui/drift/plot_window.py` |
+| `gui/kymo_model.py` (whole file, no Qt) | `core/kymograph/model.py`, `polymer_detection.py`, `panorama.py` |
+| `gui/kymo_controller.py` (whole file, no Qt) | `core/kymograph/controller.py`, `edges.py`, `rates.py`, `smoothing.py` |
+| `gui/movitrack_window.py` `_to_uint8`, `_meta_z_range`, `_skeleton_params_from_meta`, `_pixel_size_nm` | `core/movitrack/frames.py` |
+| `gui/movitrack_window.py` `sample_mask_otsu`, `clean_mask` | `core/movitrack/masks.py` |
+| `gui/movitrack_window.py` `motion_vector_grid`, `_farneback`, averaging in `compute_vectors` | `core/movitrack/vector_field.py` |
+| `gui/movitrack_window.py` residence computation in `compute_heatmap`, `_panorama`, `_static_mask` math | `core/movitrack/heatmap.py` |
+| `gui/movitrack_window.py` CSV writing in `export_*` | `core/movitrack/export.py` |
+| `gui/movitrack_mask_editor.py` `_display_range`, measurement in `_measure`, CSV in `_export_csv` | `core/polymers/measurements.py`, `core/movitrack/export.py` |
+| `gui/polymer_tracker_dialog.py` `_get_component_by_label`, `_pixel_size_nm` (duplicate), CSV in `export_csvs` | `core/polymers/object_tracking.py`, `core/movitrack/frames.py` (kept as separate function, not merged), `core/movitrack/export.py` |
+
+### GUI files
+
+| Old | New |
+|---|---|
+| `gui/main_window.py` `MainWindow` / `VerticalButton` | `gui/main_window.py` / `gui/widgets/vertical_button.py` |
+| `gui/afm_loader.py` `AFMLoaderWidget` (+ alias `AFMLoaderWindow`) | `gui/loader/loader_panel.py` + mixins in `gui/loader/` |
+| `gui/drift_panel.py` `DriftWindow` | `gui/drift/drift_panel.py` + `drift_preview.py`, `drift_export.py` |
+| `gui/kymo_panel.py`, `gui/kymo_canvas.py` | `gui/kymograph/` |
+| `gui/kymo_analyzer.py`, `gui/kymo_manager.py` | `gui/kymograph/` (matplotlib, not Qt - flagged, left as is) |
+| `gui/movitrack_window.py` `MoviTrackWindow` | `gui/movitrack/movitrack_window.py` + `movitrack_exports.py` |
+| `gui/movitrack_mask_editor.py` `MaskEditorDialog`, `RoiPickerDialog` | `gui/movitrack/mask_editor.py` (+ mixins), `gui/movitrack/roi_picker.py` |
+| `gui/movitrack_msd_panel.py` | `gui/movitrack/msd_panel.py` |
+| `gui/polymer_dialog.py`, `gui/polymer_tracker_dialog.py` | `gui/polymers/` |
+| `gui/analyticum_window.py` | `gui/analyticum/analyticum_window.py` |
+| `gui/styles/app_theme.py` | `gui/styles/app_theme.py` |
+| `gui/assets/Preparatrium_bg.png`, `Preparatrium_icon.png` | `gui/assets/` |
+
+### Archive (unused, kept, never imported)
+
+| Old | New |
+|---|---|
+| `Working_version/` (incl. its `.pyc`) | `archive/Working_version/` (pyc deleted) |
+| `Old codes/` | `archive/old_codes/` |
+| `core/afm_data.py`, `core/jpk_metadata_extraction.py`, `core/nanolocz_bridge.py` | `archive/unused/core/` |
+| `export/io_h5.py` (empty) | deleted (empty file) |
+| `gui/main.py` (tkinter launcher), `gui/metadata_reader.py`, `gui/AFMImage.py`, `gui/Metadata_.py`, `gui/Size-o-matic`, `gui/preparatrium_drift.py`, `gui/styles/temple_style.py` (syntax error), `gui/PreparAtrium.code-workspace` | `archive/unused/gui/` |
+| `gui/02_Extract_Channels_Full_Metadata.py` | `archive/unused/gui/` (identical copy of the Photosynthesis script) |
+| `Minimalistic reader.py`, `t_msd.py` (manual script; its scenario is now `test_msd_tracking_and_tracers`) | `archive/unused/` |
+| `src/preparatrium/` (hello-world stub), `tests/test_app.py` (its test), `tests/dvefb we.json` | `archive/unused/` |
+| `gui/assets/Preparatrium_bg.jpg`, `Preparatrium_bg1.png`, `Preparatrium_bg2.png` | `archive/unused/assets/` |
+| all `__pycache__/` | deleted |
+
+### Example data
+
+| Old | New |
+|---|---|
+| `1-SP5-5/` | `examples/jpk_hsafm_1-SP5-5/` |
+| `.test/` | `examples/jpk_series_small/` (contains `Other files/` with `.asd`, `.stp`) |
+| `.qi test/` | `examples/jpk_qi/` |
+| `.asd files/` | `examples/asd/` |
+| `save test/` | `examples/video_with_metadata/` |
+| `X.avi` | `examples/video/X.avi` |
+| `Exp003 DNA train … .csv/.png` | `examples/analyticum/` |
+| `Templates/Template_Operations.json` | stays (`Templates/` is where the app saves templates) |
+
+---
+
+## Decisions (approved by Laura, 2026-11-26)
+
+1. Example data moves to `examples/`.
+2. Package `preparatrium/core` + `preparatrium/gui`; `src/` archived.
+3. Big widgets split into mixin classes.
+4. Dead methods that are bug evidence (B01, B11, B25) stay in place; the optical-flow crop/rescale moves to `core/drift/optical_flow.py`.
+5. `KymoModel` / `KymoController` keep their class form in `core/kymograph/`; heavy methods become functions.
+
+## Step log
+
+### 3.1 Clean up
+- Moved to `archive/`: `Working_version/`, `Old codes/` (→ `archive/old_codes/`), the unused modules listed in the archive table, `src/` stub with `tests/test_app.py`, unused background images.
+- Deleted: all committed `__pycache__/` and `.pyc`, the empty `export/io_h5.py`.
+- `Requirements.txt` → `requirements.txt` (runtime; only `opencv-python-headless`; `AFMReader==0.0.7`), `requirements-dev.txt` (pytest, black, flake8), `requirements-lock.txt` (`pip freeze` of the baseline environment).
+- `.gitignore` added.
+- `run_preparatrium.py`, `run_analyticum.py`: removed the `pip install` on every launch and the terminal clear (B15).
+- `pyproject.toml`: pytest `pythonpath` `src` → `.`.
+- Tests: 159 passed, 25 xfailed (identical baseline). Both entry points start headless.
+
+## Original questions (answered above)
+
+1. **Example data move:** OK to move the data folders into `examples/` with the names above (git
+   records them as renames; no file content changes)? Or keep them at the root?
+2. **Package folder:** `preparatrium/core` + `preparatrium/gui` (imports become `preparatrium.core...`),
+   as in your outline. `src/` is archived. OK?
+3. **Mixins for splitting the big widgets** (see above) instead of separate sub-widget objects - chosen
+   because it changes no behaviour. OK?
+4. **Dead code inside live classes:** `DriftWindow.finish_optical_flow` (B01), the first
+   `KymoController.manual_pick_profile` (B11) and the first `AFMLoaderWidget.closeEvent` (B25) are never
+   used. Proposal: keep them in place (they are bug evidence; removing them is part of the fix), and only
+   move the optical-flow crop/rescale into `core/drift/optical_flow.py`. Or should they go to `archive/`?
+5. **KymoModel / KymoController** keep their class form in `core/kymograph/` (they hold state; turning
+   them into pure functions would mean rewriting them). Their heavy methods become plain functions
+   (`edges.py`, `rates.py`, ...) that the class methods call. OK?

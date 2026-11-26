@@ -3,7 +3,7 @@
 **Severity:** Low
 **Area:** setup
 **Labels:** bug, setup, low
-**Status:** Open, not fixed (found during reorganization, 2026-11-26)
+**Status:** Fixed in reorganization step 3.1 (commit "Clean up: archive unused code, tidy requirements, no pip install on launch")
 **Where:** `run_preparatrium.py`, `run_analyticum.py` (`ensure_dependencies`)
 
 ## What happens
