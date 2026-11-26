@@ -13,7 +13,8 @@ tests (`tests/test_baseline.py`, bit-identical outputs).
 | 1 | Baseline tests | `1239ac6` |
 | – | Bug documentation (B01–B27) | `7f7ede7` |
 | 2 | Proposed structure (below) — approved 2026-11-26 | – |
-| 3.1 | Clean up: archive unused code, delete caches, `.gitignore`, requirements split, no pip install | see git log |
+| 3.1 | Clean up: archive unused code, delete caches, `.gitignore`, requirements split, no pip install | `f8b6c79` |
+| 3.2 | Photosynthesis added to `legacy/photosynthesis/` (unchanged) | see git log |
 
 ---
 
@@ -304,6 +305,12 @@ modules.)
 - `run_preparatrium.py`, `run_analyticum.py`: removed the `pip install` on every launch and the terminal clear (B15).
 - `pyproject.toml`: pytest `pythonpath` `src` → `.`.
 - Tests: 159 passed, 25 xfailed (identical baseline). Both entry points start headless.
+
+### 3.2 Photosynthesis as reference
+- Laura's `Photosynthesis-main/` (11 files: FIJI/Jython scripts, Python JPK extraction scripts, README) moved unchanged to `legacy/photosynthesis/` (SHA-256 of every file checked before/after).
+- `legacy/README.md` explains what it is and that nothing imports it.
+- `tests/test_structure.py`: fails if app code imports from `legacy/` or `archive/`.
+- `archive/unused/gui/02_Extract_Channels_Full_Metadata.py` is an identical copy of `legacy/photosynthesis/02_Extract_Channels_Full_Metadata.py`.
 
 ## Original questions (answered above)
 
