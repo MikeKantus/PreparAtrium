@@ -35,54 +35,20 @@ from preparatrium.core.drift.canvas import (
     crop_to_union_area,
 )
 from preparatrium.core.drift.ecc import ecc_align_first_global
-from preparatrium.core.drift.pipeline import DriftPipeline
+from preparatrium.core.drift.pipeline import DriftPipeline, initial_ecc_global
+from preparatrium.core.drift.optical_flow import crop_to_mask_union, rescale_to_uint8
+from preparatrium.core.export.render import display_uint8
+from preparatrium.core.export.video import open_xvid_writer, write_export_metadata, write_alpha_png, json_default
+from preparatrium.core.io.video import read_avi_frames
+from preparatrium.gui.widgets.qimage import numpy_to_qimage_copy
 
 
 # ============================================================
 #                   BASIC UTILITIES
 # ============================================================
 
-def read_avi_frames(path):
-    cap = cv2.VideoCapture(path)
-    frames = []
-    while True:
-        ret, frame = cap.read()
-        if not ret:
-            break
-        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        frames.append(gray)
-    cap.release()
-    return np.array(frames)
 
 
-def numpy_to_qimage(frame):
-    """
-    Safely convert a 2D NumPy array (grayscale) to QImage.
-    Use arr.strides[0] as bytes_per_line, ensure contiguity, and return a copy.
-    """
-    import numpy as np
-    from PySide6.QtGui import QImage
-
-    arr = np.asarray(frame)
-    if arr.ndim != 2:
-        raise ValueError("numpy_to_qimage: frame must be 2D grayscale")
-
-    # Normalize unless the array is already uint8.
-    if arr.dtype != np.uint8:
-        a = arr.astype(np.float32)
-        a = a - np.nanmin(a)
-        rng = np.nanmax(a)
-        if rng == 0 or np.isnan(rng):
-            rng = 1.0
-        arr = (a / rng * 255.0).astype(np.uint8)
-
-    if not arr.flags['C_CONTIGUOUS']:
-        arr = np.ascontiguousarray(arr)
-
-    h, w = arr.shape
-    bytes_per_line = arr.strides[0]
-    qimg = QImage(arr.data, w, h, bytes_per_line, QImage.Format_Grayscale8)
-    return qimg.copy()
 
 # ============================================================
 #                   DRIFT PLOT WINDOW
@@ -685,36 +651,7 @@ class DriftWindow(QWidget):
 
     def _raw_frame(self, frame, index, target_size=None, valid_mask=None):
         """Return a normalized BGR frame without any overlays."""
-        arr = np.asarray(frame, dtype=float)
-        if arr.ndim != 2:
-            raise ValueError("Frame must be 2D grayscale")
-        
-        finite = np.isfinite(arr)
-        metadata = self.meta or {}
-        display_min = metadata.get("z_display_min_nm")
-        display_max = metadata.get("z_display_max_nm")
-        try:
-            low = float(display_min)
-            high = float(display_max)
-            use_global_z_scale = np.isfinite(low) and np.isfinite(high) and high > low
-        except (TypeError, ValueError):
-            use_global_z_scale = False
-        if not use_global_z_scale and finite.any():
-            low, high = np.percentile(arr[finite], [0.5, 99.5])
-            if high <= low:
-                low, high = float(np.min(arr[finite])), float(np.max(arr[finite]))
-        elif not use_global_z_scale:
-            low, high = 0.0, 1.0
-        if high <= low:
-            high = low + 1.0
-        
-        image = np.nan_to_num(arr, nan=low, posinf=high, neginf=low)
-        image = np.clip((image - low) * 255.0 / (high - low), 0, 255).astype(np.uint8)
-        
-        if valid_mask is not None:
-            valid = np.asarray(valid_mask, dtype=bool)
-            if valid.shape == image.shape:
-                image[~valid] = 0
+        image = display_uint8(frame, self.meta, valid_mask)
         
         native_h, native_w = image.shape
         palette = COLOR_PALETTES.get(self.combo_color_palette.currentText())
@@ -760,12 +697,7 @@ class DriftWindow(QWidget):
             layout = {}
             bgr = self._annotate_frame(frame, index, (1024, 1024), layout_out=layout,
                                        valid_mask=masks[index])
-            alpha = np.full(bgr.shape[:2], 255, dtype=np.uint8)
-            x, y, w, h = layout["img_x"], layout["img_y"], layout["img_w"], layout["img_h"]
-            m = cv2.resize(masks[index].astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST)
-            alpha[y:y + h, x:x + w] = m * 255
-            if not cv2.imwrite(str(folder / f"frame_{index:05d}.png"), np.dstack((bgr, alpha))):
-                raise OSError(f"Could not write frame {index} to {folder}")
+            write_alpha_png(folder, index, bgr, masks[index], layout)
 
     def _refresh_annotation_previews(self, *_):
         self.update_current_frame()
@@ -932,26 +864,8 @@ class DriftWindow(QWidget):
         self.progress.setValue(0)
         self.tm_drifts = None
 
-        # 1. Mask from first ORIGINAL frame
-        mask0 = sample_mask_otsu(self.current_stack[0])
-        mask0 = clean_mask(mask0)
-
-        # 2. No drift yet → drift is zero
-        zero_drifts = np.zeros((len(self.current_stack), 2), dtype=float)
-
-        # 3. ECC alignment with mask (MoviTrack pattern)
-        ecc_frames, ecc_masks_raw, ecc_transforms, H_pad, W_pad = ecc_align_first_global(
-            self.current_stack, np.stack([mask0]*len(self.current_stack), axis=0)
-        )
-
-        # 4. Propagate mask through ECC transforms
-        mask_ecc = propagate_mask(
-            mask0,
-            zero_drifts,
-            ecc_transforms,
-            H_pad=H_pad,
-            W_pad=W_pad
-        )
+        # 1.-4. Otsu mask of the first frame, ECC alignment, mask propagation
+        ecc_frames, ecc_masks_raw = initial_ecc_global(self.current_stack)
 
         # 5. Auto-crop to the area valid in every frame
         valid_masks = ecc_masks_raw
@@ -980,7 +894,7 @@ class DriftWindow(QWidget):
         try:
             qimg = frame_to_qimage_safe(frame)
         except Exception:
-            qimg = numpy_to_qimage(frame)
+            qimg = numpy_to_qimage_copy(frame)
 
         pix = QPixmap.fromImage(qimg)
         if hasattr(self, "label_initial_ecc") and self.label_initial_ecc is not None:
@@ -1095,7 +1009,7 @@ class DriftWindow(QWidget):
         try:
             qimg = frame_to_qimage_safe(display)
         except Exception:
-            qimg = numpy_to_qimage(display)
+            qimg = numpy_to_qimage_copy(display)
 
         pix = QPixmap.fromImage(qimg)
 
@@ -1123,30 +1037,14 @@ class DriftWindow(QWidget):
 
         # Union masks and crop once.
         try:
-            mask_union = np.max(self.drift_masks, axis=0)
-            ys, xs = np.where(mask_union > 0)
-            if len(ys) > 0 and len(xs) > 0:
-                ymin, ymax = ys.min(), ys.max()
-                xmin, xmax = xs.min(), xs.max()
-                self.drift_frames = self.drift_frames[:, ymin:ymax+1, xmin:xmax+1]
-                self.drift_masks = self.drift_masks[:, ymin:ymax+1, xmin:xmax+1]
+            self.drift_frames, self.drift_masks = crop_to_mask_union(self.drift_frames, self.drift_masks)
         except Exception:
             # Continue without cropping if mask processing fails.
             pass
 
         # Normalize to uint8 and ensure contiguous storage.
         try:
-            arr = np.asarray(self.drift_frames)
-            if arr.dtype != np.uint8:
-                a = arr.astype(np.float32)
-                a = a - np.nanmin(a)
-                rng = np.nanmax(a)
-                if rng == 0 or np.isnan(rng):
-                    rng = 1.0
-                arr = (a / rng * 255.0).astype(np.uint8)
-            if not arr.flags['C_CONTIGUOUS']:
-                arr = np.ascontiguousarray(arr)
-            self.drift_frames = arr
+            self.drift_frames = rescale_to_uint8(self.drift_frames)
         except Exception:
             # Leave frames unchanged and rely on the display fallback.
             pass
@@ -1166,7 +1064,7 @@ class DriftWindow(QWidget):
                 try:
                     qimg = frame_to_qimage_safe(frame)
                 except Exception:
-                    qimg = numpy_to_qimage(frame.astype(np.uint8))
+                    qimg = numpy_to_qimage_copy(frame.astype(np.uint8))
                 pix = QPixmap.fromImage(qimg)
                 if hasattr(self, "label_drift") and self.label_drift is not None:
                     target_w = max(1, self.label_drift.width())
@@ -1468,13 +1366,7 @@ class DriftWindow(QWidget):
 
         # --- Write raw video (without overlays) ---
         raw_path = video_path.with_name(video_path.stem + "_raw.avi")
-        raw_writer = cv2.VideoWriter(
-            str(raw_path),
-            cv2.VideoWriter_fourcc(*"XVID"),
-            fps,
-            (width, height),
-            True  # Always write RGB frames
-        )
+        raw_writer = open_xvid_writer(raw_path, fps, (width, height))
 
         if not raw_writer.isOpened():
             self.status_label.setText("Could not open video writer for raw AVI")
@@ -1490,13 +1382,7 @@ class DriftWindow(QWidget):
         
         # --- Write video with all overlays ---
         overlay_path = video_path.with_name(video_path.stem + "_with_overlays.avi")
-        overlay_writer = cv2.VideoWriter(
-            str(overlay_path),
-            cv2.VideoWriter_fourcc(*"XVID"),
-            fps,
-            (width, height),
-            True  # Always write RGB frames
-        )
+        overlay_writer = open_xvid_writer(overlay_path, fps, (width, height))
 
         if not overlay_writer.isOpened():
             self.status_label.setText("Could not open video writer for overlay AVI")
@@ -1555,8 +1441,7 @@ class DriftWindow(QWidget):
         }
 
         try:
-            with metadata_path.open("w", encoding="utf-8") as metadata_file:
-                json.dump(export_metadata, metadata_file, indent=2, default=self._json_default)
+            write_export_metadata(metadata_path, export_metadata)
         except Exception as error:
             self.status_label.setText(f"Videos saved, but metadata failed: {error}")
             return
@@ -1567,11 +1452,7 @@ class DriftWindow(QWidget):
 
     @staticmethod
     def _json_default(value):
-        if isinstance(value, np.generic):
-            return value.item()
-        if isinstance(value, np.ndarray):
-            return value.tolist()
-        raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
+        return json_default(value)
     
 # ============================================================
 #                   MAIN ENTRY POINT

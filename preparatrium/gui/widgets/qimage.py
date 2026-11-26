@@ -69,3 +69,34 @@ def numpy_to_qimage(frame):
     h, w = arr.shape
     bytes_per_line = w
     return QImage(arr.data, w, h, bytes_per_line, QImage.Format_Grayscale8)
+
+
+# Drift panel version (was gui/drift_panel.py numpy_to_qimage): strides-aware, returns a copy
+def numpy_to_qimage_copy(frame):
+    """
+    Safely convert a 2D NumPy array (grayscale) to QImage.
+    Use arr.strides[0] as bytes_per_line, ensure contiguity, and return a copy.
+    """
+    import numpy as np
+    from PySide6.QtGui import QImage
+
+    arr = np.asarray(frame)
+    if arr.ndim != 2:
+        raise ValueError("numpy_to_qimage: frame must be 2D grayscale")
+
+    # Normalize unless the array is already uint8.
+    if arr.dtype != np.uint8:
+        a = arr.astype(np.float32)
+        a = a - np.nanmin(a)
+        rng = np.nanmax(a)
+        if rng == 0 or np.isnan(rng):
+            rng = 1.0
+        arr = (a / rng * 255.0).astype(np.uint8)
+
+    if not arr.flags['C_CONTIGUOUS']:
+        arr = np.ascontiguousarray(arr)
+
+    h, w = arr.shape
+    bytes_per_line = arr.strides[0]
+    qimg = QImage(arr.data, w, h, bytes_per_line, QImage.Format_Grayscale8)
+    return qimg.copy()

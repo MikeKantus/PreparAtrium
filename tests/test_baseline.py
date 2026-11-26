@@ -828,3 +828,28 @@ def test_loader_save_video_and_frame(qapp, data, tmp_path, monkeypatch):
     check("loader_save__raw_decoded", _decode_avi(out / "clip_raw.avi"))
     check("loader_save__overlay_decoded", _decode_avi(out / "clip_with_overlays.avi"))
     check("loader_save__frame_png", cv2.imread(str(out / "frame.png"), cv2.IMREAD_UNCHANGED))
+
+
+def test_drift_load_video_and_alpha_export(qapp, data, drift_input, tmp_path, monkeypatch):
+    """Drift panel: load AVI with metadata; transparent PNG frames of the export (step 3.6)."""
+    import cv2
+    folder = data("avi_sidecar")
+    video = sorted(folder.glob("*.avi"))[0]
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: (str(video), ""))
+    win = make_drift(*drift_input)
+    win.load_video()
+    check("drift_load_video", {"frames": win.frames, "meta": win.meta, "status": win.status_label.text()})
+
+    win = make_drift(*drift_input)
+    win.align_initial_ecc()
+    win.accept_preview()
+    win.current_masks = np.ones(win.current_stack.shape, dtype=bool)
+    win.current_masks[:, :3, :] = False  # force the transparent-padding path
+    out = tmp_path / "exp" / "ecc.avi"
+    out.parent.mkdir()
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(out), ""))
+    win.save_fine_aligned_video()
+    pngs = sorted((out.parent / "ecc_with_overlays_alpha_png").glob("*.png"))
+    check("drift_alpha_png", {"names": [p.name for p in pngs],
+                              "frames": np.asarray([cv2.imread(str(p), cv2.IMREAD_UNCHANGED) for p in pngs])})
+    check("drift_ecc_export_overlay_decoded", _decode_avi(out.with_name("ecc_with_overlays.avi")))

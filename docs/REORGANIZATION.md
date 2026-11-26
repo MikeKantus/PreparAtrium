@@ -21,7 +21,8 @@ tests (`tests/test_baseline.py`, bit-identical outputs).
 | 3.5a | Loader back end, part 1: file reading, metadata, folder conversion → `core/io/` | `33bf7ec` |
 | 3.5b | Loader back end, part 2: stack assembly on file selection → `core/io/stack_loading.py` | `cccd442` |
 | 3.5c | Loader back end, part 3: filters, templates, grayscale → `core/processing/` | `0d59032` |
-| 3.5d | Loader back end, part 4: saving → `core/export/` | see git log |
+| 3.5d | Loader back end, part 4: saving → `core/export/` | `c9b303a` |
+| 3.6 | Drift back end → `core/drift/`, `core/export/`, `core/io/video.py` | see git log |
 
 ---
 
@@ -391,7 +392,23 @@ From `AFMLoaderWidget.on_list_selection_changed` to `core/io/stack_loading.py` (
 - `core/export/video.py`: `write_metadata_json` (JSON of `save_metadata_and_video`), `write_avi(path, fourcc, fps, size, frames)` (the two XVID writers; frames are rendered by the GUI and passed as a generator, so each frame is still rendered and written one after the other).
 - `core/export/frames.py`: `write_frame_image`, `frame_metadata`, `write_frame_metadata` (from `save_frame_and_metadata`).
 - New baseline test (recorded before this step): loader video + frame export (file names, both metadata JSON files, decoded raw and overlay videos, saved PNG).
-- `gui/afm_loader.py` is now 2,720 lines of widget code; it is split into sub-widgets in step 3.10.
+- `gui/afm_loader.py` is now 2,584 lines of widget code; it is split into sub-widgets in step 3.10.
+
+### 3.6 Drift
+Most drift computation was already in core (now `core/drift/`). Moved from `gui/drift_panel.py`:
+
+| Old (drift_panel) | New | Rename |
+|---|---|---|
+| `read_avi_frames` | `core/io/video.py` | – |
+| `numpy_to_qimage` (Qt; differs from the loader's) | `gui/widgets/qimage.py` | `numpy_to_qimage_copy` |
+| mask + ECC + mask propagation in `DriftWindow.align_initial_ecc` | `core/drift/pipeline.py` `initial_ecc_global(stack)` | new function |
+| crop and 0–255 rescale in `finish_optical_flow` (B01, unreachable) | `core/drift/optical_flow.py` `crop_to_mask_union`, `rescale_to_uint8` | new functions |
+| display scaling in `_raw_frame` | `core/export/render.py` `display_uint8(frame, meta, valid_mask)` | new function |
+| XVID writer, export JSON, `_json_default`, alpha PNG in `save_fine_aligned_video` / `_save_alpha_frames` | `core/export/video.py` `open_xvid_writer`, `write_export_metadata`, `json_default`, `write_alpha_png` | new functions |
+
+- The crop after ECC stays in the panel inside its `try/except ValueError`, exactly as before (so only crop errors show the "no valid frame coverage" message).
+- `finish_optical_flow` itself stays in the panel (decision 4).
+- New baseline test (recorded before this step): drift *Load video* with sidecar, transparent PNG frames and overlay video of an ECC export.
 
 ## Original questions (answered above)
 

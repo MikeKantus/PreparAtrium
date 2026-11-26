@@ -109,3 +109,17 @@ def build_video_meta(metadata, templates, path, stack, numeric_metadata, fps, x_
     if y_range is not None:
         meta["y_range_nm"] = y_range
     return meta
+
+
+# Drift panel video reader (was gui/drift_panel.py read_avi_frames)
+def read_avi_frames(path):
+    cap = cv2.VideoCapture(path)
+    frames = []
+    while True:
+        ret, frame = cap.read()
+        if not ret:
+            break
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        frames.append(gray)
+    cap.release()
+    return np.array(frames)

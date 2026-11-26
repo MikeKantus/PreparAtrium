@@ -55,3 +55,33 @@ class DriftPipeline:
         model = DriftModel(drifts, confidence)
         return model.interpolate(), model.detect_segments()
 
+
+def initial_ecc_global(stack):
+    """'Align ECC (first pass)' of the drift panel up to (not including) the crop.
+
+    Moved from gui/drift_panel.py DriftWindow.align_initial_ecc (code unchanged).
+    Returns (ecc_frames, ecc_masks_raw) on the padded canvas.
+    """
+    # 1. Mask from first ORIGINAL frame
+    mask0 = sample_mask_otsu(stack[0])
+    mask0 = clean_mask(mask0)
+
+    # 2. No drift yet → drift is zero
+    zero_drifts = np.zeros((len(stack), 2), dtype=float)
+
+    # 3. ECC alignment with mask (MoviTrack pattern)
+    ecc_frames, ecc_masks_raw, ecc_transforms, H_pad, W_pad = ecc_align_first_global(
+        stack, np.stack([mask0]*len(stack), axis=0)
+    )
+
+    # 4. Propagate mask through ECC transforms
+    mask_ecc = propagate_mask(
+        mask0,
+        zero_drifts,
+        ecc_transforms,
+        H_pad=H_pad,
+        W_pad=W_pad
+    )
+
+    # The propagated mask is not used further (as in the panel); the raw ECC masks are returned.
+    return ecc_frames, ecc_masks_raw
