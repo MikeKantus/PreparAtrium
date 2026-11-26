@@ -50,3 +50,22 @@ def frame_to_qimage_safe(frame, percentile_clip=(0.5, 99.5)):
 
     qimg = QImage(arr.data, w, h, bytes_per_line, QImage.Format_Grayscale8)
     return qimg.copy()
+
+
+def numpy_to_qimage(frame):
+    if frame is None:
+        return QImage()
+    arr = np.asarray(frame)
+    if arr.ndim != 2:
+        raise ValueError("Frame must be 2D")
+    if arr.dtype != np.uint8:
+        f = arr.astype(np.float32)
+        f = f - np.nanmin(f)
+        rng = np.nanmax(f)
+        if rng == 0:
+            rng = 1.0
+        f = (f / rng * 255.0).astype(np.uint8)
+        arr = f
+    h, w = arr.shape
+    bytes_per_line = w
+    return QImage(arr.data, w, h, bytes_per_line, QImage.Format_Grayscale8)

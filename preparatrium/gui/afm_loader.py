@@ -3,6 +3,7 @@
 
 import os
 import io
+import copy
 import json
 import time
 import re
@@ -39,6 +40,19 @@ from PySide6.QtCore import Qt, QTimer, QSize, QEvent
 from preparatrium.gui.widgets.wrapped_label import WrappedLabel
 from preparatrium.gui.widgets.qimage import frame_to_qimage_safe
 from preparatrium.paths import TEMPLATES_DIR
+from preparatrium.core.io.metadata import META_ALIASES, resolve_meta_value
+from preparatrium.core.io.jpk import read_metadata_jpk
+from preparatrium.core.io.tiff import load_tiff_with_metadata, natural_path_key
+from preparatrium.core.io.asd import find_asd_cache
+from preparatrium.core.io.jpk_qi import convert_qi_folder
+from preparatrium.core.io.asd import convert_asd_folder
+from preparatrium.core.io.spm_stp import convert_stp_folder
+from preparatrium.core.io.stack_loading import read_file_to_frames, zero_baseline_per_frame
+from preparatrium.core.io.folder_cache import preprocess_folder_if_needed
+from preparatrium.core.io.video import (
+    find_video_sidecar, read_video_sidecar, read_video_frames, parse_video_calibration, build_video_meta,
+)
+from preparatrium.gui.widgets.qimage import numpy_to_qimage
 from preparatrium.gui.styles.app_theme import section_title
 from preparatrium.core.io.jpk_folder import preload_hsafm_folder
 from preparatrium.core.processing.smoothing import smooth_filter, smooth_filter
@@ -83,143 +97,20 @@ except Exception as e:
     HAS_PLAYNANO = False
     print("DEBUG: PlayNano CANNOT be imported", e)
 
-def numpy_to_qimage(frame):
-    if frame is None:
-        return QImage()
-    arr = np.asarray(frame)
-    if arr.ndim != 2:
-        raise ValueError("Frame must be 2D")
-    if arr.dtype != np.uint8:
-        f = arr.astype(np.float32)
-        f = f - np.nanmin(f)
-        rng = np.nanmax(f)
-        if rng == 0:
-            rng = 1.0
-        f = (f / rng * 255.0).astype(np.uint8)
-        arr = f
-    h, w = arr.shape
-    bytes_per_line = w
-    return QImage(arr.data, w, h, bytes_per_line, QImage.Format_Grayscale8)
 
 
-def _natural_path_key(path):
-    """Sort frame files consistently, including numeric portions of their names."""
-    return [int(part) if part.isdigit() else part.lower() for part in re.split(r"(\d+)", os.path.basename(path))]
-
-def _persist_z_scale_metadata(metadata, frames, json_path):
-    """Add physical Z limits from converted frames and persist them in the sidecar JSON."""
-    values = np.asarray(frames, dtype=float)
-    values = values[np.isfinite(values)]
-    if values.size:
-        metadata["z_scale_min_nm"] = float(np.min(values))
-        metadata["z_scale_max_nm"] = float(np.max(values))
-    with open(json_path, "w", encoding="utf-8") as metadata_file:
-        json.dump(metadata, metadata_file, indent=2)
-    return metadata
 
 
-def _zero_baseline_per_frame(frames):
-    """Shift each finite frame independently so its minimum height is zero."""
-    normalized = np.asarray(frames, dtype=np.float32).copy()
-    for frame in normalized:
-        finite = np.isfinite(frame)
-        if finite.any():
-            frame[finite] -= np.min(frame[finite])
-    return normalized
 
 
-def _zero_asd_z_offset(frames, metadata):
-    """Remove one ASD stack-wide Z offset and record its actual height range."""
-    normalized = np.asarray(frames, dtype=np.float32).copy()
-    finite = np.isfinite(normalized)
-    if finite.any():
-        z_min = float(np.min(normalized[finite]))
-        z_max = float(np.max(normalized[finite]))
-        normalized[finite] -= z_min
-        height_range = z_max - z_min
-    else:
-        z_min = height_range = 0.0
-    metadata.update({
-        "_source_format": "asd",
-        "asd_z_offset_corrected": True,
-        "asd_z_offset_nm": z_min,
-        "z_scale_min_nm": 0.0,
-        "z_scale_max_nm": height_range,
-        "z_display_min_nm": 0.0,
-        "z_display_max_nm": height_range,
-        "z_max_height_nm": height_range,
-    })
-    return normalized, metadata
 
 
-def _find_asd_cache(path):
-    """Find an ASD sidecar JSON and its existing frame TIFFs without reading image data."""
-    base = os.path.splitext(path)[0]
-    json_path = base + ".json"
-    if not os.path.isfile(json_path):
-        return None
-    prefix = os.path.basename(base) + "_frame"
-    folder = os.path.dirname(path)
-    tif_paths = sorted(
-        (os.path.join(folder, name) for name in os.listdir(folder)
-         if name.startswith(prefix) and name.lower().endswith(".tif")),
-        key=_natural_path_key,
-    )
-    if not tif_paths:
-        return None
-    with open(json_path, "r", encoding="utf-8") as f:
-        metadata = dict(json.load(f))
-    metadata["_source_format"] = "asd"
-    return metadata, tif_paths
 
 
-def _read_asd_cache(path):
-    """Return cached ASD frames and metadata when a JSON and any matching TIFF exist."""
-    cache = _find_asd_cache(path)
-    if cache is None:
-        return None
-    metadata, tif_paths = cache
-    frames = [np.asarray(tifffile.imread(tif_path), dtype=np.float32) for tif_path in tif_paths]
-    stack = np.stack(frames, axis=0)
-    return stack, metadata, tif_paths
 
 
-def _load_and_cache_asd(path):
-    """Load an ASD file, remove its stack-wide Z offset, and refresh its TIFF cache."""
-    result = load_asd(path, channel="TP")
-    frames = result[0]
-    metadata = dict(result[2] or {})
-    frames, metadata = _zero_asd_z_offset(frames, metadata)
-    if "x_range_nm" not in metadata and "x_nm" in metadata:
-        metadata["x_range_nm"] = float(metadata["x_nm"])
-    if "y_range_nm" not in metadata and "y_nm" in metadata:
-        metadata["y_range_nm"] = float(metadata["y_nm"])
-    if "pixel_size_nm" not in metadata and "x_range_nm" in metadata and metadata.get("x_pixels"):
-        metadata["pixel_size_nm"] = metadata["x_range_nm"] / metadata["x_pixels"]
-    if "real_fps" not in metadata and metadata.get("frame_time"):
-        metadata["real_fps"] = 1000.0 / metadata["frame_time"]
-    metadata.setdefault("channel1", "TP")
 
-    base = os.path.splitext(path)[0]
-    with open(base + ".json", "w", encoding="utf-8") as f:
-        json.dump(metadata, f, indent=2)
-    if frames.ndim == 2:
-        frames = frames[np.newaxis, ...]
-    tif_paths = []
-    for i, frame in enumerate(frames):
-        tif_path = f"{base}_frame{i:04d}.tif"
-        tifffile.imwrite(tif_path, frame.astype(np.float32))
-        tif_paths.append(tif_path)
-    return tif_paths, metadata
     
-def normalize_meta_with_aliases(meta, aliases):
-    normalized = {}
-    for key, alias_list in aliases.items():
-        for alias in alias_list:
-            if alias in meta:
-                normalized[key] = meta[alias]
-                break
-    return normalized
 
 class AFMLoaderWidget(QWidget):
     # Any new preview (filters, accept, reload...) drops the live object mask
@@ -255,17 +146,7 @@ class AFMLoaderWidget(QWidget):
         self.current_frame = 0
         self.thumbnail_cache = {}
         # Metadata equivalences between formats
-        self.meta_aliases = {
-            "num_imgs": ["num_imgs", "n_frames", "frames", "frame_count"],
-            "pixel_size_nm": ["pixel_size_nm", "px_size_nm", "nm_per_pixel", "pixel_nm"],
-            "x_range_nm": ["x_range_nm", "scan_size_x_nm", "range_x_nm", "x_nm"],
-            "y_range_nm": ["y_range_nm", "scan_size_y_nm", "range_y_nm", "y_nm"],
-            "frame_rate": ["frame_rate", "line_rate_hz", "scan_rate_hz"],
-            "real_fps": ["FPS", "real_fps", "fps"],
-            "x_pixels": ["x_pixels", "x_num_pix", "width_px"],
-            "y_pixels": ["y_pixels", "y_num_pix", "height_px"],
-            "channel": ["channel", "mode", "signal"]
-        }
+        self.meta_aliases = copy.deepcopy(META_ALIASES)
 
         # --- Fonts ---
         self.btn_font = QFont()
@@ -1060,72 +941,25 @@ class AFMLoaderWidget(QWidget):
         if not path:
             return
 
-        base = os.path.splitext(path)[0]
-        sidecar = next((p for p in (base + "_metadata.json", base + ".json")
-                        if os.path.isfile(p)), None)
+        sidecar = find_video_sidecar(path)
         metadata = {}
         if sidecar:
             try:
-                with open(sidecar, encoding="utf-8") as fh:
-                    metadata = json.load(fh)
-                if not isinstance(metadata, dict):
-                    raise ValueError("metadata must be a JSON object")
-                if "source_metadata" in metadata:
-                    metadata = metadata["source_metadata"]
-                    if not isinstance(metadata, dict):
-                        raise ValueError("source_metadata must be a JSON object")
+                metadata = read_video_sidecar(sidecar)
             except (OSError, ValueError) as exc:
                 self.status_label.setText(f"Could not load video metadata: {exc}")
                 QMessageBox.warning(self, "Video metadata", f"Could not load video metadata: {exc}")
                 return
 
-        cap = cv2.VideoCapture(path)
         try:
-            if not cap.isOpened():
-                raise ValueError("Could not open video")
-            fps = cap.get(cv2.CAP_PROP_FPS)
-            frames = []
-            while True:
-                ok, frame = cap.read()
-                if not ok:
-                    break
-                frames.append(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY))
-            if not frames:
-                raise ValueError("Video contains no readable frames")
-            stack = np.stack(frames).astype(np.float32)
+            stack, fps = read_video_frames(path)
         except (ValueError, cv2.error) as exc:
             self.status_label.setText(f"Could not load video: {exc}")
             QMessageBox.warning(self, "Load video", f"Could not load video: {exc}")
             return
-        finally:
-            cap.release()
 
         try:
-            x_range = self.resolve_meta_value(metadata, "x_range_nm")
-            y_range = self.resolve_meta_value(metadata, "y_range_nm")
-            pixel_size = self.resolve_meta_value(metadata, "pixel_size_nm")
-            source_width = self.resolve_meta_value(metadata, "x_pixels")
-            source_height = self.resolve_meta_value(metadata, "y_pixels")
-            numeric_metadata = {}
-            for key in ("real_fps", "frame_rate"):
-                value = self.resolve_meta_value(metadata, key)
-                if value is not None:
-                    value = float(value)
-                    if not np.isfinite(value) or value <= 0:
-                        raise ValueError(f"{key} must be positive and finite")
-                    numeric_metadata[key] = value
-            if x_range is None and pixel_size is not None and source_width:
-                x_range = float(pixel_size) * float(source_width)
-            if y_range is None and pixel_size is not None and source_height:
-                y_range = float(pixel_size) * float(source_height)
-            if x_range is not None:
-                x_range = float(x_range)
-                if not np.isfinite(x_range) or x_range <= 0:
-                    raise ValueError("X range must be positive and finite")
-            if y_range is not None:
-                y_range = float(y_range)
-                if not np.isfinite(y_range) or y_range <= 0:
-                    raise ValueError("Y range must be positive and finite")
+            x_range, y_range, numeric_metadata = parse_video_calibration(metadata, self.resolve_meta_value)
         except (TypeError, ValueError) as exc:
             self.status_label.setText(f"Could not load video metadata: {exc}")
             QMessageBox.warning(self, "Video metadata", f"Could not load video metadata: {exc}")
@@ -1133,38 +967,8 @@ class AFMLoaderWidget(QWidget):
 
         self._timer.stop()
         templates = self.meta.get("processing_templates", {})
-        self.meta = dict(metadata)
-        self.meta["video_source_metadata"] = dict(metadata)
-        self.meta["processing_templates"] = templates
-        self.meta["processing_history"] = []
-        self.meta["_source_format"] = "video"
-        self.meta["video_intensity_only"] = True
-        self.meta["source_filename"] = path
-        self.meta["source_files"] = [path]
-        self.meta["num_imgs"] = len(stack)
-        self.meta["total_frames"] = len(stack)
-        self.meta["y_pixels"], self.meta["x_pixels"] = stack.shape[1:]
-        # Encoded video pixels are display intensities, not recoverable AFM heights.
-        for key in list(self.meta):
-            if key.startswith("z_"):
-                del self.meta[key]
-        self.meta["z_display_min_nm"] = 0.0
-        self.meta["z_display_max_nm"] = 255.0
-        self.meta["z_auto_display_max_nm"] = 255.0
-        for key in ("real_fps", "frame_rate"):
-            for alias in self.meta_aliases[key]:
-                self.meta.pop(alias, None)
-            if key in numeric_metadata:
-                self.meta[key] = numeric_metadata[key]
-        if "real_fps" not in self.meta and np.isfinite(fps) and fps > 0:
-            self.meta["real_fps"] = float(fps)
-        for alias in self.meta_aliases["pixel_size_nm"]:
-            self.meta.pop(alias, None)
-        if x_range is not None:
-            self.meta["x_range_nm"] = x_range
-            self.meta["pixel_size_nm"] = x_range / stack.shape[2]
-        if y_range is not None:
-            self.meta["y_range_nm"] = y_range
+        self.meta = build_video_meta(metadata, templates, path, stack, numeric_metadata, fps,
+                                     x_range, y_range, self.meta_aliases)
         self.original_stack = stack
         self.current_stack = stack.copy()
         self.processed_stack = None
@@ -1272,41 +1076,7 @@ class AFMLoaderWidget(QWidget):
         # --- JPK-QI-IMAGE ---
         qi_files = [f for f in os.listdir(path) if f.lower().endswith(".jpk-qi-image")]
         if qi_files:
-            generated_tiffs = []
-
-            for fname in qi_files:
-                full = os.path.join(path, fname)
-                base = os.path.splitext(full)[0]
-                out_json = base + ".json"
-
-                # 1) Check if TIFFs and JSON already exist
-                tiffs = [
-                    os.path.join(path, f)
-                    for f in os.listdir(path)
-                    if f == os.path.basename(base) + ".tif"
-                ]
-
-                if os.path.exists(out_json) and tiffs:
-                    try:
-                        with open(out_json, "r") as jf:
-                            cache_ok = bool(json.load(jf).get("qi_height_calibrated"))
-                    except Exception:
-                        cache_ok = False
-                    if cache_ok:
-                        generated_tiffs.extend(tiffs)
-                        continue
-
-                # 2) Convert using _read_file_to_frames
-                try:
-                    frames, meta = self._read_file_to_frames(full)
-                except Exception as e:
-                    print(f"Error preprocessing {fname}: {e}")
-                    continue
-
-                # 3) Save generated TIFFs (one per QI)
-                tif_path = base + ".tif"
-                tifffile.imwrite(tif_path, frames[0].astype(np.float32))
-                generated_tiffs.append(tif_path)
+            generated_tiffs = convert_qi_folder(path, qi_files, self._read_file_to_frames)
 
             # 4) Show TIFFs in the bottom panel
             self._populate_from_file_list(generated_tiffs)
@@ -1316,19 +1086,7 @@ class AFMLoaderWidget(QWidget):
         # --- ASD ---
         asd_files = [f for f in os.listdir(path) if f.lower().endswith(".asd")]
         if asd_files:
-            generated_tiffs = []
-
-            for fname in asd_files:
-                full = os.path.join(path, fname)
-                cached = _find_asd_cache(full)
-                if cached is not None:
-                    generated_tiffs.extend(cached[1])
-                    continue
-
-                # 3) Load ASD, remove its Z offset, and refresh the TIFF cache.
-                tiffs, meta = _load_and_cache_asd(full)
-                print(f"Debug: real_fps = {meta.get('real_fps', 'N/A')}")
-                generated_tiffs.extend(tiffs)
+            generated_tiffs = convert_asd_folder(path, asd_files)
 
             self._populate_from_file_list(generated_tiffs)
             self.status_label.setText(f"Preview folder: {os.path.basename(path)}")
@@ -1337,46 +1095,7 @@ class AFMLoaderWidget(QWidget):
         # 3) STP
         stp_files = [f for f in os.listdir(path) if f.lower().endswith((".stp", ".spm", ".stm"))]
         if stp_files:
-            generated_tiffs = []
-            for fname in stp_files:
-                full = os.path.join(path, fname)
-                base = os.path.splitext(full)[0]
-                out_json = base + ".json"
-
-                if os.path.exists(out_json):
-                    with open(out_json, "r", encoding="utf-8") as metadata_file:
-                        meta = json.load(metadata_file)
-                    tiffs = sorted([
-                        os.path.join(path, f)
-                        for f in os.listdir(path)
-                        if f.startswith(os.path.basename(base) + "_frame") and f.lower().endswith(".tif")
-                    ])
-                    if len(tiffs) == 1:
-                        if "z_scale_max_nm" not in meta:
-                            meta = _persist_z_scale_metadata(meta, tifffile.imread(tiffs[0]), out_json)
-                        generated_tiffs.extend(tiffs)
-                        continue
-
-                image, px_nm = load_spm(full, channel="Height")
-                frames = image[np.newaxis, :]
-
-                meta = {
-                    "pixel_size_nm": px_nm,
-                    "x_pixels": frames.shape[2],
-                    "y_pixels": frames.shape[1],
-                    "x_range_nm": frames.shape[2] * px_nm,
-                    "y_range_nm": frames.shape[1] * px_nm,
-                    "frame_rate": None,
-                    "channel": "Height",
-                    "num_imgs": frames.shape[0]
-                }
-                meta = _persist_z_scale_metadata(meta, frames, out_json)
-
-                for i, frame in enumerate(frames):
-                    tif_path = f"{base}_frame{i}.tif"
-                    if not os.path.exists(tif_path):
-                        tifffile.imwrite(tif_path, frame.astype(np.float32))
-                    generated_tiffs.append(tif_path)
+            generated_tiffs = convert_stp_folder(path, stp_files)
 
             self._populate_from_file_list(generated_tiffs)
             self.status_label.setText(f"Preview folder: {os.path.basename(path)}")
@@ -1399,78 +1118,7 @@ class AFMLoaderWidget(QWidget):
         self.status_label.setText(f"Preview folder: {os.path.basename(path)}")
 
     def _preprocess_folder_if_needed(self, folder):
-        supported = [
-            f for f in os.listdir(folder)
-            if f.lower().endswith((".asd", ".jpk-qi-image", ".jpk"))
-        ]
-
-        if not supported:
-            return
-
-        # Refresh ASD TIFFs created by older versions that retained the Z offset.
-        asd_files = [f for f in supported if f.lower().endswith(".asd")]
-        if asd_files:
-            for fname in asd_files:
-                full_path = os.path.join(folder, fname)
-                if _find_asd_cache(full_path) is None:
-                    _load_and_cache_asd(full_path)
-            return
-
-        import random
-        sample = random.choice(supported)
-        sample_path = os.path.join(folder, sample)
-        base = os.path.splitext(sample_path)[0]
-
-        json_path = base + ".json"
-
-        # --- TIFF según tipo ---
-        if sample.lower().endswith(".asd"):
-            tif_path = base + "_frame0000.tif"
-
-        elif sample.lower().endswith(".jpk-qi-image"):
-            tif_path = base + ".tif"
-
-            # ⭐ Additional check for qi:
-            # If JSON exists and there is AT LEAST ONE TIFF in the folder → folder already preprocessed
-            any_tiff = any(
-                f.lower().endswith(".tif")
-                for f in os.listdir(folder)
-            )
-
-            # Caches without the calibration flag hold wrong heights → regenerate
-            cache_ok = False
-            if os.path.exists(json_path) and any_tiff:
-                try:
-                    with open(json_path, "r") as f:
-                        cache_ok = bool(json.load(f).get("qi_height_calibrated"))
-                except Exception:
-                    cache_ok = False
-
-            if cache_ok:
-                print("Folder already preprocessed (QI).")
-                return
-
-        else:  # .jpk
-            tif_path = None
-
-        # --- Standard detection ---
-        if sample.lower().endswith(".jpk"):
-            already_converted = os.path.exists(json_path)
-        else:
-            already_converted = os.path.exists(json_path) and os.path.exists(tif_path)
-
-        if already_converted:
-            print("Folder already preprocessed.")
-            return
-
-        print("Folder NOT preprocessed. Converting all supported files...")
-
-        for fname in supported:
-            full_path = os.path.join(folder, fname)
-            try:
-                frames, meta = self._read_file_to_frames(full_path)
-            except Exception as e:
-                print(f"Error preprocessing {fname}: {e}")
+        preprocess_folder_if_needed(folder, self._read_file_to_frames)
 
     def enter_folder(self, item):
         path = item.data(Qt.UserRole)
@@ -1735,275 +1383,24 @@ class AFMLoaderWidget(QWidget):
         """
         Devuelve el valor del metadato 'key' buscando en todas sus equivalencias.
         """
-        aliases = self.meta_aliases.get(key, [key])
-        for name in aliases:
-            if name in dict:
-                return dict[name]
-        return None
+        return resolve_meta_value(dict, key, self.meta_aliases)
     
     def _read_metadata_jpk(self, path):
         """
         Read metadata from generated JPK, ASD, STP/SPM, and TIFF files.
         Always returns a dictionary.
         """
-        meta = {}
+        return read_metadata_jpk(path)
 
-        path_lower = path.lower()
-        base = os.path.splitext(path)[0]
-        json_path = base + ".json"
-       
 
-        # 1) If associated JSON exists → use it directly
-        if os.path.exists(json_path):
-            try:
-                with open(json_path, "r") as f:
-                    return json.load(f)
-            except Exception as e:
-                print("DEBUG error reading JSON:", e)
-
-        # 2) STP/SPM → generated JSON in preview_folder_contents
-        if path_lower.endswith((".stp", ".spm", ".stm")):
-            return {}
-
-        # 3) ASD → generated JSON in preview_folder_contents
-        if path_lower.endswith(".asd"):
-            return {}
-
-        # 4) Normal TIFF → try to read global JSON
-        if path_lower.endswith(".tif"):
-            out_json = base + ".json"
-            if os.path.exists(out_json):
-                try:
-                    with open(out_json, "r") as f:
-                        return json.load(f)
-                except Exception as e:
-                    print("DEBUG error reading JSON:", e)
-                    return {}
-            frame_match = re.match(r"^(.*)_frame\d+$", base, re.IGNORECASE)
-            if frame_match and os.path.exists(frame_match.group(1) + ".asd"):
-                global_json = frame_match.group(1) + ".json"
-                if os.path.exists(global_json):
-                    try:
-                        with open(global_json, "r") as f:
-                            return json.load(f)
-                    except Exception as e:
-                        print("DEBUG error reading ASD JSON:", e)
-            return {}
-
-        # 5) JPK and JPK-QI-IMAGE → original full logic
-        if path_lower.endswith(".jpk") or path_lower.endswith(".jpk-qi-image"):
-            scan_fields = {
-                "x_origin_nm": 32832,
-                "y_origin_nm": 32833,
-                "x_range_nm": 32834,
-                "y_range_nm": 32835,
-                "x_pixels": 32838,
-                "y_pixels": 32839,
-                "frame_rate": 32841,
-            }
-
-            cantilever_keys = {
-                "amplitude",
-                "calibration-environment",
-                "cantilever-id",
-                "cantilever-name",
-                "defined",
-                "frequency",
-                "geometry",
-                "qFactor",
-                "sensitivity",
-                "spring-constant",
-            }
-
-            feedback_keys = {
-                "setpoint-feedback-settings.relative-setpoint"
-            }
-            
-
-            def extract_scan(tags):
-                scan = {}
-                for key, code in scan_fields.items():
-                    value = tags.get(code)
-                    if value is None:
-                        continue
-                    try:
-                        if "nm" in key:
-                            val = float(value)
-                            scan[key] = val * 1e9 if val < 1 else val
-                        elif "pixels" in key:
-                            scan[key] = int(value)
-                        else:
-                            scan[key] = float(value)
-                    except Exception:
-                        pass
-                return scan
-
-            def extract_cantilever_and_feedback(text):
-                cantilever = {}
-                feedback = {}
-                for line in text.splitlines():
-                    if ":" not in line:
-                        continue
-                    key, value = line.split(":", 1)
-                    key = key.strip()
-                    value = value.strip()
-                    if key.startswith("cantilever-calibration-info."):
-                        short = key.replace("cantilever-calibration-info.", "")
-                        if short in cantilever_keys:
-                            cantilever[short] = value
-                    if key.startswith("feedback-mode.setpoint-feedback-settings."):
-                        short = key.replace("feedback-mode.setpoint-feedback-settings.", "")
-                        full_key = f"setpoint-feedback-settings.{short}"
-                        if full_key in feedback_keys:
-                            feedback[full_key] = value
-                return cantilever, feedback
-
-            try:
-                with tifffile.TiffFile(path) as tif:
-                    scan = {}
-                    cantilever = {}
-                    feedback = {}
-
-                    for page in tif.pages:
-                        tags = {tag.code: tag.value for tag in page.tags.values()}
-
-                        if not scan:
-                            scan = extract_scan(tags)
-
-                        for value in tags.values():
-                            if isinstance(value, str) and "cantilever-calibration-info" in value:
-                                c, f = extract_cantilever_and_feedback(value)
-                                cantilever.update(c)
-                                feedback.update(f)
-
-                    meta.update(scan)
-                    meta.update(cantilever)
-                    meta.update(feedback)
-
-                    if "channel" not in meta and "channel1" in meta:
-                        meta["channel"] = meta["channel1"]
-                    elif "channel" not in meta and "channel1" not in meta:
-                        meta["channel"] = None
-
-                    # --- Convert Z only if it comes from JPK-QI-IMAGE ---
-                    if path_lower.endswith(".jpk-qi-image"):
-                        if "z_piezo_extension" in meta:
-                            ext = float(meta["z_piezo_extension"])
-                            gain = float(meta.get("z_piezo_gain", 1.0))
-
-                            # Convert to nm once
-                            ext_nm = ext * 1e9
-
-                            # Store extension but DO NOT override display range
-                            meta["z_piezo_extension"] = ext_nm
-                            print("DEBUG QI META:", meta)
-                            print("DEBUG Z PIEZO EXTENSION (nm):", ext_nm)
-                            print("DEBUG Z PIEZO GAIN:", gain)
-
-                    print("DEBUG META AFTER QI PROCESS:", meta)
-
-                    return meta
-
-            except Exception:
-                return {}
-
-        # 6) Other formats → no metadata
-        return {}
-
-    def _is_metadata_frame(self, frame):
-        # If the first bytes are ASCII → it's metadata
-        flat = frame.ravel()
-        return all(32 <= v <= 126 for v in flat[:20])
-
-    def _parse_metadata_frame(self, frame):
-        flat = frame.ravel()
-
-        # Read until finding a byte 0 (end of JSON)
-        end = np.where(flat == 0)[0]
-        if len(end) > 0:
-            end = end[0]
-        else:
-            end = len(flat)
-
-        meta_bytes = bytes(flat[:end])
-        try:
-            meta_json = meta_bytes.decode("utf-8")
-            return json.loads(meta_json)
-        except:
-            return {}
-    def build_stack_from_tiffs(self, selected_tiffs):
-        frames = []
-        metas = []
-
-        for tiff_path in selected_tiffs:
-            frame, meta = self.load_tiff_with_metadata(tiff_path)
-            frames.append(frame)
-            metas.append(meta)
-
-        stack = np.stack(frames)
-        return stack, metas
     def load_tiff_with_metadata(self, tiff_path):
-        frame = tifffile.imread(tiff_path)
-
-        base = os.path.splitext(tiff_path)[0]
-
-
-        # --- Possible original files ---
-        jpk_path = base + ".jpk"
-        qi_path  = base + ".jpk-qi-image"
-        asd_path = base + ".asd"
-
-        # --- JSON global ---
-        json_path = base + ".json"
-
-        # 1) If JSON exists → use it
-        if os.path.exists(json_path):
-            with open(json_path, "r") as f:
-                meta = json.load(f)
-
-        # 2) If JPK file exists → read JPK metadata (original)
-        elif os.path.exists(jpk_path):
-            meta = self._read_metadata_jpk(jpk_path)
-
-        # 3) If JPK-QI-IMAGE file exists → read JPK metadata
-        elif os.path.exists(qi_path):
-            meta = self._read_metadata_jpk(qi_path)
-
-        # 4) If ASD file exists → read ASD metadata
-        elif os.path.exists(asd_path):
-            meta = self._read_metadata_jpk(asd_path)
-
-        # 5) If nothing exists → empty
-        else:
-            meta = {}
-
-        meta = dict(meta or {})
-
-        # --- Mark source format ---
-        if os.path.isfile(jpk_path):
-            meta["_source_format"] = "jpk"
-        elif os.path.isfile(qi_path):
-            meta["_source_format"] = "jpk"
-        elif os.path.isfile(asd_path):
-            meta["_source_format"] = "asd"
-
-        return frame, meta
+        return load_tiff_with_metadata(tiff_path, self._read_metadata_jpk)
 
 
     def _read_file_to_frames(self, p):
         ext = os.path.splitext(p)[1].lower()
 
-        # ------------------------------------------------------------
-        # Special routes that are maintained
-        # ------------------------------------------------------------
-        if ext == ".asd":
-            cached = _read_asd_cache(p)
-            if cached is not None:
-                return cached[0], cached[1]
-            result = load_asd(p, channel="TP")
-            frames, meta = _zero_asd_z_offset(result[0], dict(result[2] or {}))
-            return frames, meta
-
+        # Routes to loader methods that are not defined (bug B03); kept unchanged.
         if ext in (".stp", ".spm", ".stm"):
             return self._load_stp_spm(p)
 
@@ -2013,124 +1410,10 @@ class AFMLoaderWidget(QWidget):
         if ext == ".avi":
             return self._load_avi(p)
 
-        # ------------------------------------------------------------
-        # SPECIAL ROUTE FOR .jpk-qi-image → convert to TIFF + JSON
-        # ------------------------------------------------------------
-        if p.lower().endswith(".jpk-qi-image"):
-            base = os.path.splitext(p)[0]
-            out_json = base + ".json"
-            tif_name = os.path.basename(base) + ".tif"
-            tif_path = os.path.join(os.path.dirname(p), tif_name)
-
-            # ------------------------------------------------------------
-            # If TIFF and JSON already exist → do not reprocess
-            # ------------------------------------------------------------
-            if os.path.exists(tif_path) and os.path.exists(out_json):
-                with open(out_json, "r") as f:
-                    meta = json.load(f)
-                # Caches written before the calibration fix hold wrong heights
-                if meta.get("qi_height_calibrated"):
-                    frame = tifffile.imread(tif_path)
-                    return np.array([frame]), meta
-
-            # ------------------------------------------------------------
-            # Read metadata from the original .jpk-qi-image file
-            # ------------------------------------------------------------
-            meta = self._read_metadata_jpk(p)
-            # ------------------------------------------------------------
-            # Use the "Height" channel with its own linear calibration:
-            # height_m = raw * multiplier + offset  (JPK tags 33076/33077)
-            # ------------------------------------------------------------
-            with tifffile.TiffFile(p) as tif:
-                def _slot(pg):
-                    for mult, off in ((33076, 33077), (33028, 33029), (33004, 33005)):
-                        if mult in pg.tags and off in pg.tags:
-                            m, o = pg.tags[mult].value, pg.tags[off].value
-                            if isinstance(m, (int, float)) and isinstance(o, (int, float)):
-                                return float(m), float(o)
-                    return None
-
-                candidates = [pg for pg in tif.pages
-                              if pg.dtype.kind in "iu" and pg.dtype.itemsize >= 2 and _slot(pg)]
-                named = [pg for pg in candidates
-                         if pg.tags.get(32848) is not None and str(pg.tags[32848].value) == "height"]
-                best_page = (named or candidates or [None])[0]
-                if best_page is None:
-                    raise ValueError("No calibrated height channel found in QI file")
-
-                raw = best_page.asarray().astype(np.float64)
-                mult, off = _slot(best_page)
-                frame_nm = (raw * mult + off) * 1e9
-                # Relative height: lowest point at 0 nm
-                frame = (frame_nm - np.nanmin(frame_nm)).astype(np.float32)
-                meta["qi_height_calibrated"] = True
-                print("DEBUG QI HEIGHT RANGE (nm):", float(np.nanmin(frame)), float(np.nanmax(frame)))
-
-
-                
-            # ------------------------------------------------------------
-            # Save TIFF without _frameXXXX
-            # ------------------------------------------------------------
-            tifffile.imwrite(tif_path, frame.astype(np.float32))
-
-            # ------------------------------------------------------------
-            # Save JSON with complete metadata
-            # ------------------------------------------------------------
-            with open(out_json, "w") as f:
-                json.dump(meta, f, indent=2)
-
-            return np.array([frame]), meta
-
-        # ------------------------------------------------------------
-        # MINIMALIST UNIFIED ROUTE FOR TIFF / JPK
-        # ------------------------------------------------------------
-        if ext in (".tif", ".jpk"):
-            frame = tifffile.imread(p)
-            meta = self._read_metadata_jpk(p)
-            return np.array([frame]), meta
-       
-        # ------------------------------------------------------------
-        # Unsupported format
-        # ------------------------------------------------------------
-        raise ValueError("Unsupported file format")
+        return read_file_to_frames(p, self._read_metadata_jpk)
 
             
-    def _make_thumbnail(self, frame, thumb_w=260, thumb_h=260):
-        """
-        Create a safe thumbnail from any type of frame.
-        Uses frame_to_qimage_safe to normalize and copy data.
-        """
-        try:
-            # Ensure we work with a copy and manageable type
-            img = np.asarray(frame)
-            qimg = frame_to_qimage_safe(img)
-            pix = QPixmap.fromImage(qimg)
-            pix = pix.scaled(thumb_w, thumb_h, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-            return pix
-        except Exception:
-            return QPixmap(thumb_w, thumb_h)
 
-    def update_metadata_json(self, path, extra_meta, read_metadata_func):
-        base = os.path.splitext(path)[0]
-        frame_json = base + ".json"
-        global_json = base.split("_frame")[0] + ".json"
-
-        # 1) Read COMPLETE metadata from the original file (ASD/JPK)
-        # Always read the original global JSON from the ASD
-        if os.path.exists(global_json):
-            with open(global_json, "r") as f:
-                original_meta = json.load(f)
-        else:
-            original_meta = {}
-        # 2) Merge complete metadata + per-frame metadata
-        merged = {**original_meta, **extra_meta}
-
-        # 3) Save per-frame JSON with ALL metadata
-        with open(frame_json, "w") as f:
-            json.dump(merged, f, indent=4)
-
-        # 4) Keep global JSON intact (do not touch it)
-        return merged
 
     def update_metadata_panel(self):
         # Update the metadata panel with current metadata values
@@ -2205,14 +1488,6 @@ class AFMLoaderWidget(QWidget):
             self.current_file_or_folder = folder
             self.populate_parent_combo(folder)
 
-    def populate_list(self):
-        self.list_files.clearSelection()
-        if self.original_stack is None:
-            return
-        n = len(self.original_stack)
-        self.spin_frame.setMaximum(max(0, n - 1))
-        self.slider_time.setMaximum(max(0, n - 1))
-        self.current_frame = 0
 
     def populate_parent_combo(self, folder):
         """
@@ -2312,7 +1587,7 @@ class AFMLoaderWidget(QWidget):
 
         sel_paths = sorted(
             (it.data(Qt.UserRole) for it in selected_items if it.data(Qt.UserRole)),
-            key=_natural_path_key,
+            key=natural_path_key,
         )
         if not sel_paths:
             self.status_label.setText("No valid files selected.")
@@ -2332,7 +1607,7 @@ class AFMLoaderWidget(QWidget):
                     raise ValueError(f"Invalid TIFF shape: {img.shape}")
     
                 if (file_meta or {}).get("_source_format") == "jpk":
-                    img = _zero_baseline_per_frame(img)
+                    img = zero_baseline_per_frame(img)
     
                 all_frames.append(img)
                 file_metas.append(file_meta or {})
@@ -2631,15 +1906,6 @@ class AFMLoaderWidget(QWidget):
             self.update_preview()
         self.status_label.setText("Basic filters applied using PlayNano filters.py.")
 
-    def _after_basic_filters(self, basic_stack):
-        if basic_stack is None or not isinstance(basic_stack, np.ndarray):
-            self.status_label.setText("Basic filter error: invalid stack")
-            return
-
-        self.processed_stack = basic_stack
-        self.current_frame = 0
-        self.update_preview()
-        self.populate_list()
 
     def accept_preview(self):
         if self.processed_stack is None:
@@ -2676,14 +1942,6 @@ class AFMLoaderWidget(QWidget):
         self.meta["processing_history"] = []
         self.list_history.clear()
 
-    def _on_processing_finished(self, stack):
-        self.processed_stack = stack
-        self.progress.setVisible(False)
-        self.populate_list()
-        self.update_preview()
-        #self.update_histogram()
-        self.update_metadata_panel()
-        self.status_label.setText("Filters applied")
     def _update_smooth_controls(self, *_):
         method = self.combo_smooth.currentText()
         self.spin_smooth_sigma.setEnabled(method == "Gaussian smooth")
@@ -3313,19 +2571,6 @@ class AFMLoaderWidget(QWidget):
             return
         self.status_label.setText(f"Saved frame {idx + 1} and metadata to {path}")
 
-    def _make_metadata_frame(self, height, width):
-        meta_json = json.dumps(self.meta)
-        meta_bytes = meta_json.encode("utf-8")
-
-        frame = np.zeros((height, width), dtype=np.uint8)
-
-        # Write bytes in the first pixels
-        flat = frame.ravel()
-        for i, b in enumerate(meta_bytes):
-            if i < flat.size:
-                flat[i] = b
-
-        return frame
     def _add_template_operation(self):
             label = self.cb_template_op.currentText()
             op, params = self.template_operations[label]

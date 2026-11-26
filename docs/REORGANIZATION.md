@@ -17,7 +17,8 @@ tests (`tests/test_baseline.py`, bit-identical outputs).
 | 3.2 | Photosynthesis added to `legacy/photosynthesis/` (unchanged) | `b4f23c9` |
 | 3.2b | Example data moved to `examples/` | `bf8e6e6` |
 | 3.3 | Package skeleton: `core/`, `gui/` → `preparatrium/core/`, `preparatrium/gui/` | `de91627` |
-| 3.4 | Existing `core/` modules split into `io/`, `processing/`, `drift/`, `kymograph/`, `movitrack/`, `polymers/` | see git log |
+| 3.4 | Existing `core/` modules split into `io/`, `processing/`, `drift/`, `kymograph/`, `movitrack/`, `polymers/` | `2aa64c3` |
+| 3.5a | Loader back end, part 1: file reading, metadata, folder conversion → `core/io/` | see git log |
 
 ---
 
@@ -333,6 +334,31 @@ modules.)
 - The Qt parts of `session_name` (QSettings dialogs) and `ui_utils` (`WrappedLabel`, `frame_to_qimage_safe`) moved to `preparatrium/gui/widgets/`. `preparatrium/core` has no Qt import any more (new check in `tests/test_structure.py`).
 - No function was renamed. Imports updated everywhere (also in tests; three tests that used the `session_name` module object now use `core.session` / `gui.widgets.file_dialogs`).
 - Tests: identical baseline; both entry points start.
+
+### 3.5a Loader back end: file reading (`core/io/`)
+Moved from `gui/afm_loader.py` (code unchanged; `self.X(...)` calls inside became parameters so the call chain is the same):
+
+| Old (afm_loader) | New | Rename |
+|---|---|---|
+| `_natural_path_key` | `core/io/tiff.py` | `natural_path_key` |
+| `load_tiff_with_metadata` (method) | `core/io/tiff.py` `load_tiff_with_metadata(tiff_path, read_metadata)` | – |
+| `_read_metadata_jpk` (method) | `core/io/jpk.py` `read_metadata_jpk(path)` | – |
+| `meta_aliases` (in `__init__`), `resolve_meta_value` (method) | `core/io/metadata.py` `META_ALIASES`, `resolve_meta_value(meta, key, alias_table)` | – |
+| `_persist_z_scale_metadata` | `core/io/metadata.py` | `persist_z_scale_metadata` |
+| `_zero_asd_z_offset`, `_find_asd_cache`, `_read_asd_cache`, `_load_and_cache_asd` | `core/io/asd.py` | leading `_` dropped |
+| ASD loop in `preview_folder_contents` | `core/io/asd.py` `convert_asd_folder` | new function |
+| QI block of `_read_file_to_frames`; QI loop in `preview_folder_contents` | `core/io/jpk_qi.py` `read_qi_file`, `convert_qi_folder` | new functions |
+| STP loop in `preview_folder_contents` | `core/io/spm_stp.py` `convert_stp_folder` | new function |
+| `_zero_baseline_per_frame`; `_read_file_to_frames` (ASD/QI/TIFF/JPK routes) | `core/io/stack_loading.py` `zero_baseline_per_frame`, `read_file_to_frames(p, read_metadata)` | `_` dropped |
+| `_preprocess_folder_if_needed` | `core/io/folder_cache.py` `preprocess_folder_if_needed(folder, read_file_to_frames)` | – |
+| sidecar, frame reading, calibration check, metadata build in `load_video` | `core/io/video.py` `find_video_sidecar`, `read_video_sidecar`, `read_video_frames`, `parse_video_calibration`, `build_video_meta` | new functions |
+| `numpy_to_qimage` (Qt) | `gui/widgets/qimage.py` | – |
+
+- The widget methods keep their names and signatures and call the core functions (`resolve_meta_value`, `_read_metadata_jpk`, `load_tiff_with_metadata`, `_read_file_to_frames`, `_preprocess_folder_if_needed`).
+- `_read_file_to_frames` keeps the `.stp/.spm/.stm`, `.h5/.hdf5`, `.avi` routes to the undefined `self._load_*` methods in the widget, so B03 behaves as before.
+- Archived (never called): `normalize_meta_with_aliases` and the methods `_is_metadata_frame`, `_parse_metadata_frame`, `build_stack_from_tiffs`, `update_metadata_json`, `_make_metadata_frame`, `_make_thumbnail`, `_after_basic_filters`, `_on_processing_finished`, `populate_list` → `archive/unused/gui/afm_loader_unused_methods.py`.
+- Only timing difference: in `load_video`, the video file is now closed before the warning dialog appears (was after).
+- New baseline tests, recorded on the code *before* this step: STP folder with an existing cache, double-click conversion of QI and ASD folders. Tests: identical baseline; both entry points start.
 
 ## Original questions (answered above)
 

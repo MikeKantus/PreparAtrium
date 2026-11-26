@@ -718,3 +718,28 @@ def test_analyticum_stats(data):
     from preparatrium.core.analyticum import load_many, stats_table
     loaded, errors = load_many(sorted(str(p) for p in data("analyticum_csv").glob("*.csv")))
     check("analyticum_stats", {"rows": stats_table(loaded), "errors": errors})
+
+
+# ==================================================================
+#                   Added in step 3.5a (recorded on the code before 3.5a)
+# ==================================================================
+def test_stp_folder_with_cache(qapp, data):
+    """STP branch of the single-click conversion, using an existing cache (B26 blocks the raw path)."""
+    import tifffile
+    folder = data("stp", "raw")
+    stp = sorted(folder.glob("*.stp"))[0]
+    base = stp.with_suffix("")
+    (folder / (base.name + ".json")).write_text(json.dumps({"pixel_size_nm": 2.0, "channel": "Height"}))
+    tifffile.imwrite(str(folder / (base.name + "_frame0.tif")),
+                     np.arange(64, dtype=np.float32).reshape(8, 8))
+    loader = make_loader(qapp)
+    open_and_load(loader, folder)
+    snapshot("stp_folder_with_cache", loader, folder)
+
+
+@pytest.mark.parametrize("name", ["qi", "asd_small"])
+def test_enter_folder_converts(qapp, data, name):
+    folder = data(name, "raw")
+    loader = make_loader(qapp)
+    loader.enter_folder(folder_item(folder))
+    check(f"enter_folder_{name}", {"files": list_names(loader), "written": folder_digest(folder)})

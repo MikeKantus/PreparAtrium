@@ -2,6 +2,7 @@
 
 Moved unchanged from preparatrium.core.ui_utils during the reorganization.
 """
+import json
 import numpy as np
 
 
@@ -72,3 +73,38 @@ def extend_meta_with_stack_info(meta, stack, drift=None, ecc_transforms=None):
         extended["ecc_transforms"] = [m.tolist() for m in ecc_transforms]
 
     return extended
+
+
+# Metadata equivalences between formats (was AFMLoaderWidget.meta_aliases)
+META_ALIASES = {
+    "num_imgs": ["num_imgs", "n_frames", "frames", "frame_count"],
+    "pixel_size_nm": ["pixel_size_nm", "px_size_nm", "nm_per_pixel", "pixel_nm"],
+    "x_range_nm": ["x_range_nm", "scan_size_x_nm", "range_x_nm", "x_nm"],
+    "y_range_nm": ["y_range_nm", "scan_size_y_nm", "range_y_nm", "y_nm"],
+    "frame_rate": ["frame_rate", "line_rate_hz", "scan_rate_hz"],
+    "real_fps": ["FPS", "real_fps", "fps"],
+    "x_pixels": ["x_pixels", "x_num_pix", "width_px"],
+    "y_pixels": ["y_pixels", "y_num_pix", "height_px"],
+    "channel": ["channel", "mode", "signal"]
+}
+
+
+def resolve_meta_value(meta, key, alias_table=META_ALIASES):
+    """Value of metadata `key`, looking through all its equivalent names."""
+    aliases = alias_table.get(key, [key])
+    for name in aliases:
+        if name in meta:
+            return meta[name]
+    return None
+
+
+def persist_z_scale_metadata(metadata, frames, json_path):
+    """Add physical Z limits from converted frames and persist them in the sidecar JSON."""
+    values = np.asarray(frames, dtype=float)
+    values = values[np.isfinite(values)]
+    if values.size:
+        metadata["z_scale_min_nm"] = float(np.min(values))
+        metadata["z_scale_max_nm"] = float(np.max(values))
+    with open(json_path, "w", encoding="utf-8") as metadata_file:
+        json.dump(metadata, metadata_file, indent=2)
+    return metadata

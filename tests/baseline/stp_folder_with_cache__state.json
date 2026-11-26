@@ -1,0 +1,24 @@
+{
+ "kind": "json",
+ "value": {
+  "files": [
+   "Exp 005 Z-SP6 1-200 10PC EtOH-H2O HOPG Ex-Cell-LED  UV OFF-2025 Image 7.05.13-14.04.04.870_frame0.tif"
+  ],
+  "history": [],
+  "meta": {
+   "channel": "Height",
+   "pixel_size_nm": 2.0,
+   "processing_history": [],
+   "source_files": [
+    "<TMP>/data/stp_raw/Exp 005 Z-SP6 1-200 10PC EtOH-H2O HOPG Ex-Cell-LED  UV OFF-2025 Image 7.05.13-14.04.04.870_frame0.tif"
+   ],
+   "source_name": "Exp 005 Z-SP6 1-200 10PC EtOH-H2O HOPG Ex-Cell-LED  UV OFF-2025 Image 7.05.13-14.04.04.870_frame0",
+   "total_frames": 1,
+   "z_auto_display_max_nm": 63.0,
+   "z_display_max_nm": 63.0,
+   "z_display_min_nm": 0.0,
+   "z_max_height_nm": 63.0
+  },
+  "status": "Loaded 1 frames from 1 selected files"
+ }
+}
