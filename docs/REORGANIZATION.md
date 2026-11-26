@@ -11,7 +11,7 @@ tests (`tests/test_baseline.py`, bit-identical outputs).
 |---|---|---|
 | 0 | Inventory (report in chat) | – |
 | 1 | Baseline tests | `1239ac6` |
-| – | Bug documentation (B01–B27) | `7f7ede7` |
+| – | Bug documentation (B01–B27; B28, B29 added in 3.8) | `7f7ede7` |
 | 2 | Proposed structure (below) — approved 2026-11-26 | – |
 | 3.1 | Clean up: archive unused code, delete caches, `.gitignore`, requirements split, no pip install | `f8b6c79` |
 | 3.2 | Photosynthesis added to `legacy/photosynthesis/` (unchanged) | `b4f23c9` |
@@ -23,11 +23,25 @@ tests (`tests/test_baseline.py`, bit-identical outputs).
 | 3.5c | Loader back end, part 3: filters, templates, grayscale → `core/processing/` | `0d59032` |
 | 3.5d | Loader back end, part 4: saving → `core/export/` | `c9b303a` |
 | 3.6 | Drift back end → `core/drift/`, `core/export/`, `core/io/video.py` | `2ee8ae0` |
-| 3.7 | Kymograph model and controller → `core/kymograph/` | see git log |
+| 3.7 | Kymograph model and controller → `core/kymograph/` | `bf6a99e` |
+| 3.8 | MoviTrack back end → `core/movitrack/` (+ B28, B29) | `6475377` |
+| 3.9 | Polymer tracker summary → `core/polymers/` | `995ee05` |
+| 3.10a | GUI files into `gui/loader`, `drift`, `kymograph`, `movitrack`, `polymers`, `analyticum` | `f899999` |
+| 3.10b | `AFMLoaderWidget` split into mixins; test harness releases GUI objects (B29) | `cffe1b7` |
+| 3.10c | `DriftWindow` split into mixins | `5591263` |
+| 3.10d | `MoviTrackWindow`, `MaskEditorDialog` split into mixins | `a5cf7ec` |
+| 3.10e | `MainWindow`, `KymoManager`, `PolymerTrackerDialog` split | `ad602ba` |
+| 3.10f | Unused GUI imports removed; bug docs point to new locations | `5bba07f` |
+| 3.11a | `print` → `logging` | `4623814` |
+| 3.11b | Comments and docstrings translated to English | `8c0f3b9` |
+| final | ARCHITECTURE.md, README.md, this file | see git log |
 
 ---
 
 ## Step 2 proposal: target layout
+
+(The plan that was approved. What was actually built, and where it differs: see the old → new tables and
+"Deviations from the step-2 proposal" below, and [ARCHITECTURE.md](ARCHITECTURE.md).)
 
 ```
 run_preparatrium.py            # entry point only (no pip install)
@@ -206,65 +220,85 @@ Old module paths (`core.afm_filters`, …) are **not** kept as compatibility shi
 updated. (Tell me if Miguel has scripts outside the repo that import them - then I add thin re-export
 modules.)
 
-### Back end extracted from gui/afm_loader.py (step 5)
+### Back end extracted from gui/afm_loader.py (steps 3.5a–d, as built)
 
 | Old (`gui/afm_loader.py`) | New | Renames |
 |---|---|---|
 | `_natural_path_key` | `core/io/tiff.py` | `natural_path_key` |
+| `load_tiff_with_metadata` | `core/io/tiff.py` `load_tiff_with_metadata(tiff_path, read_metadata)` | method kept as wrapper |
+| `_read_metadata_jpk` | `core/io/jpk.py` `read_metadata_jpk(path)` | method kept as wrapper |
+| `meta_aliases` (in `__init__`), `resolve_meta_value` | `core/io/metadata.py` `META_ALIASES`, `resolve_meta_value(meta, key, alias_table)` | method kept as wrapper |
 | `_persist_z_scale_metadata` | `core/io/metadata.py` | `persist_z_scale_metadata` |
-| `_zero_baseline_per_frame` | `core/io/stack_loading.py` | `zero_baseline_per_frame` |
-| `_zero_asd_z_offset`, `_find_asd_cache`, `_read_asd_cache`, `_load_and_cache_asd` | `core/io/asd.py` | drop leading `_` |
-| `normalize_meta_with_aliases`, `meta_aliases` table (in `__init__`), `resolve_meta_value` | `core/io/metadata.py` | `META_ALIASES`; method kept as one-line wrapper |
-| `_read_metadata_jpk` (JPK/QI tags + json/tif routing) | `core/io/metadata.py` `read_metadata` + `core/io/jpk.py` tag helpers | method kept as wrapper |
-| `_is_metadata_frame`, `_parse_metadata_frame`, `update_metadata_json` | `core/io/metadata.py` | – |
-| `load_tiff_with_metadata`, `build_stack_from_tiffs` | `core/io/tiff.py` | method kept as wrapper |
-| `_read_file_to_frames` (ASD/QI/TIFF/JPK routes, incl. the calls to undefined methods, B03) | `core/io/stack_loading.py` `read_file_to_frames` + `core/io/jpk_qi.py` | method kept as wrapper |
-| STP branch of `preview_folder_contents` | `core/io/spm_stp.py` | – |
-| format dispatch in `preview_folder_contents`, `_preprocess_folder_if_needed` (incl. `random.choice`, B08) | `core/io/folder_cache.py` | – |
-| stack assembly, zero shift, Z range, FPS derivation in `on_list_selection_changed` (incl. B04, B10) | `core/io/stack_loading.py` `assemble_stack` | – |
-| video reading in `load_video` | `core/io/video.py` | – |
-| filter loop in `apply_filters` | `core/processing/basic_filters.py` | – |
-| filter loop in `apply_advanced_pipeline` | `core/processing/advanced_pipeline.py` | – |
-| `_apply_template` body, `template_operations` table, template JSON read/write | `core/processing/templates.py` | – |
-| `_recompute_grayscale_max` computation | `core/processing/grayscale.py` | – |
-| AVI/metadata writing in `save_metadata_and_video`, `save_frame_and_metadata`, `_make_metadata_frame` | `core/export/video.py`, `core/export/frames.py` | – |
-| everything else (widgets, preview, playback, colorbar, histogram plot, line picking, dialogs) | `gui/loader/*.py` mixins | – |
+| `_zero_asd_z_offset`, `_find_asd_cache`, `_read_asd_cache`, `_load_and_cache_asd`; ASD loop of `preview_folder_contents` | `core/io/asd.py` (+ `convert_asd_folder`) | leading `_` dropped |
+| QI block of `_read_file_to_frames`; QI loop of `preview_folder_contents` | `core/io/jpk_qi.py` `read_qi_file`, `convert_qi_folder` | new functions |
+| STP loop of `preview_folder_contents` | `core/io/spm_stp.py` `convert_stp_folder` | new function |
+| `_zero_baseline_per_frame`, `_read_file_to_frames` (incl. the calls to undefined methods, B03) | `core/io/stack_loading.py` `zero_baseline_per_frame`, `read_file_to_frames(p, read_metadata)` | method kept as wrapper |
+| `_preprocess_folder_if_needed` (incl. `random.choice`, B08) | `core/io/folder_cache.py` `preprocess_folder_if_needed(folder, read_file_to_frames)` | method kept as wrapper |
+| stack assembly in `on_list_selection_changed` (incl. B04, B10) | `core/io/stack_loading.py` `prepare_file_frames`, `combine_frames`, `derive_real_fps`, `normalize_z`, `z_range_metadata` | new functions |
+| sidecar / frames / calibration / metadata in `load_video` | `core/io/video.py` `find_video_sidecar`, `read_video_sidecar`, `read_video_frames`, `parse_video_calibration`, `build_video_meta` | new functions |
+| frame loop of `apply_filters` | `core/processing/basic_filters.py` `apply_basic_filters` | – |
+| `line_options` + frame loop of `apply_advanced_pipeline` | `core/processing/advanced_pipeline.py` `LINE_OPTIONS`, `apply_advanced_pipeline` | – |
+| percentile clip of `on_histogram_slider_changed` | `core/processing/histogram.py` `histogram_clip_stack` | – |
+| frame loop of `_apply_remove_lines` | `core/processing/remove_lines.py` `remove_lines_in_frames` | – |
+| `template_operations`, `_apply_template` loop (B18/B19), template JSON | `core/processing/templates.py` `TEMPLATE_OPERATIONS`, `apply_template`, `write_template`, `read_template` | – |
+| statistics of `_recompute_grayscale_max` | `core/processing/grayscale.py` `grayscale_metadata` | – |
+| JSON / AVI writing of `save_metadata_and_video`; `save_frame_and_metadata` | `core/export/video.py` `write_metadata_json`, `write_avi`; `core/export/frames.py` `write_frame_image`, `frame_metadata`, `write_frame_metadata` | – |
+| `numpy_to_qimage` (Qt) | `gui/widgets/qimage.py` | – |
+| never called: `normalize_meta_with_aliases`, `_is_metadata_frame`, `_parse_metadata_frame`, `build_stack_from_tiffs`, `update_metadata_json`, `_make_metadata_frame`, `_make_thumbnail`, `_after_basic_filters`, `_on_processing_finished`, `populate_list` | `archive/unused/gui/afm_loader_unused_methods.py` | – |
 
-### Back end extracted from other GUI files (steps 6-9)
+### Back end extracted from other GUI files (steps 3.6–3.9, as built)
 
 | Old | New |
 |---|---|
 | `gui/drift_panel.py` `read_avi_frames` | `core/io/video.py` |
-| `gui/drift_panel.py` mask + ECC + propagate + crop sequences in `align_initial_ecc`, `align_initial_ecc_sequential`, `accept_preview`, `apply_trim` | `core/drift/pipeline.py` |
-| `gui/drift_panel.py` crop + rescale in `finish_optical_flow` | `core/drift/optical_flow.py` (see Q4) |
-| `gui/drift_panel.py` writing in `save_fine_aligned_video`, `_save_alpha_frames`, `_json_default` | `core/export/video.py` |
-| `gui/drift_panel.py` `PlotWindow` | `gui/drift/plot_window.py` |
-| `gui/kymo_model.py` (whole file, no Qt) | `core/kymograph/model.py`, `polymer_detection.py`, `panorama.py` |
-| `gui/kymo_controller.py` (whole file, no Qt) | `core/kymograph/controller.py`, `edges.py`, `rates.py`, `smoothing.py` |
-| `gui/movitrack_window.py` `_to_uint8`, `_meta_z_range`, `_skeleton_params_from_meta`, `_pixel_size_nm` | `core/movitrack/frames.py` |
+| `gui/drift_panel.py` `numpy_to_qimage` | `gui/widgets/qimage.py` `numpy_to_qimage_copy` |
+| `gui/drift_panel.py` mask + ECC + propagation in `align_initial_ecc` | `core/drift/pipeline.py` `initial_ecc_global` |
+| `gui/drift_panel.py` crop + rescale in `finish_optical_flow` (B01) | `core/drift/optical_flow.py` `crop_to_mask_union`, `rescale_to_uint8` |
+| `gui/drift_panel.py` display scaling in `_raw_frame` | `core/export/render.py` `display_uint8` |
+| `gui/drift_panel.py` XVID writers, export JSON, `_json_default`, alpha PNG | `core/export/video.py` `open_xvid_writer`, `write_export_metadata`, `json_default`, `write_alpha_png` |
+| `gui/kymo_model.py` (no Qt) | `core/kymograph/model.py` (`KymoModel`), `polymer_detection.py` (`detect_polymers`, fallbacks, centerline ordering) |
+| `gui/kymo_controller.py` (no Qt) | `core/kymograph/controller.py` (`KymoController`), `edges.py`, `rates.py`, `smoothing.py` (`brightness_contrast`) |
+| `gui/movitrack_window.py` `_to_uint8`, `_meta_z_range`, `_skeleton_params_from_meta`, `_pixel_size_nm`; mask editor `_display_range` | `core/movitrack/frames.py` `to_uint8`, `meta_z_range`, `skeleton_params_from_meta`, `pixel_size_nm`, `display_range` |
 | `gui/movitrack_window.py` `sample_mask_otsu`, `clean_mask` | `core/movitrack/masks.py` |
-| `gui/movitrack_window.py` `motion_vector_grid`, `_farneback`, averaging in `compute_vectors` | `core/movitrack/vector_field.py` |
-| `gui/movitrack_window.py` residence computation in `compute_heatmap`, `_panorama`, `_static_mask` math | `core/movitrack/heatmap.py` |
-| `gui/movitrack_window.py` CSV writing in `export_*` | `core/movitrack/export.py` |
-| `gui/movitrack_mask_editor.py` `_display_range`, measurement in `_measure`, CSV in `_export_csv` | `core/polymers/measurements.py`, `core/movitrack/export.py` |
-| `gui/polymer_tracker_dialog.py` `_get_component_by_label`, `_pixel_size_nm` (duplicate), CSV in `export_csvs` | `core/polymers/object_tracking.py`, `core/movitrack/frames.py` (identical code, merged in step 3.8), `core/movitrack/export.py` |
+| `gui/movitrack_window.py` `motion_vector_grid`, `_farneback`, step averaging, vector table, mask labels | `core/movitrack/vector_field.py` |
+| `gui/movitrack_window.py` residence map, `_panorama` | `core/movitrack/heatmap.py` `residence_map`, `panorama` |
+| CSV / `.npz` / AVI writing of MoviTrack window, mask editor, MSD panel, polymer tracker | `core/movitrack/export.py` |
+| mask editor item measurement | `core/polymers/measurements.py` `measure_item` |
+| `gui/polymer_tracker_dialog.py` `_get_component_by_label`; `_pixel_size_nm` (identical copy, merged) | `core/polymers/object_tracking.py` `get_component_by_label`; `core/movitrack/frames.py` `pixel_size_nm` |
+| mean step in `PolymerTrackerDialog.run` | `core/polymers/segment_motion.py` `mean_translation_step` |
 
-### GUI files
+### GUI files (steps 3.10a–f, as built)
 
 | Old | New |
 |---|---|
-| `gui/main_window.py` `MainWindow` / `VerticalButton` | `gui/main_window.py` / `gui/widgets/vertical_button.py` |
-| `gui/afm_loader.py` `AFMLoaderWidget` (+ alias `AFMLoaderWindow`) | `gui/loader/loader_panel.py` + mixins in `gui/loader/` |
-| `gui/drift_panel.py` `DriftWindow` | `gui/drift/drift_panel.py` + `drift_preview.py`, `drift_export.py` |
-| `gui/kymo_panel.py`, `gui/kymo_canvas.py` | `gui/kymograph/` |
-| `gui/kymo_analyzer.py`, `gui/kymo_manager.py` | `gui/kymograph/` (matplotlib, not Qt - flagged, left as is) |
-| `gui/movitrack_window.py` `MoviTrackWindow` | `gui/movitrack/movitrack_window.py` + `movitrack_exports.py` |
-| `gui/movitrack_mask_editor.py` `MaskEditorDialog`, `RoiPickerDialog` | `gui/movitrack/mask_editor.py` (+ mixins), `gui/movitrack/roi_picker.py` |
+| `gui/main_window.py` `MainWindow` | `gui/main_window.py` + `gui/panel_switching.py` (`PanelSwitchingMixin`) |
+| `gui/main_window.py` `VerticalButton` | `gui/widgets/vertical_button.py` |
+| `gui/afm_loader.py` `AFMLoaderWidget` (+ alias `AFMLoaderWindow`) | `gui/loader/loader_panel.py` + mixins `file_browser.py`, `file_selection.py`, `metadata_panel.py`, `video_panel.py`, `filters_panel.py`, `advanced_tools.py`, `preview.py`, `playback.py`, `save_panel.py`, `templates_panel.py` |
+| `gui/drift_panel.py` `DriftWindow` | `gui/drift/drift_panel.py` + mixins `drift_loading.py`, `drift_preview.py`, `drift_trim.py`, `drift_alignment.py`, `drift_optical_flow.py`, `drift_particles.py`, `drift_layout.py`, `drift_export.py` |
+| `gui/drift_panel.py` `PlotWindow` | `gui/drift/plot_window.py` |
+| `gui/kymo_panel.py`, `gui/kymo_canvas.py`, `gui/kymo_analyzer.py` | `gui/kymograph/` (same names; `kymo_analyzer` draws with matplotlib) |
+| `gui/kymo_manager.py` `KymoManager` (matplotlib window, flagged, left as is) | `gui/kymograph/kymo_manager.py` + `kymo_manager_controls.py`, `kymo_manager_lists.py` |
+| `gui/movitrack_window.py` `MoviTrackWindow` | `gui/movitrack/movitrack_window.py` + mixins `masks_panel.py`, `video_area.py`, `heatmap_panel.py`, `vectors_panel.py`, `vector_export.py` |
+| `gui/movitrack_window.py` constants, `_new_figure`, `_particle_skeleton_figure` | `gui/movitrack/constants.py`, `gui/movitrack/figures.py` |
+| `gui/movitrack_mask_editor.py` `MaskEditorDialog` | `gui/movitrack/mask_editor.py` + mixins `editor_frames.py`, `editor_segmentation.py`, `editor_polymers.py`, `editor_drawing.py`, `editor_results.py`, `editor_layout.py`; constants in `editor_constants.py` |
+| `gui/movitrack_mask_editor.py` `RoiPickerDialog` | `gui/movitrack/roi_picker.py` |
 | `gui/movitrack_msd_panel.py` | `gui/movitrack/msd_panel.py` |
-| `gui/polymer_dialog.py`, `gui/polymer_tracker_dialog.py` | `gui/polymers/` |
+| `gui/polymer_dialog.py` | `gui/polymers/polymer_dialog.py` |
+| `gui/polymer_tracker_dialog.py` | `gui/polymers/polymer_tracker_dialog.py` + `tracker_view.py` (mixin), `candidate_picker.py` (`_ClickLabel`, `_CandidatePickerDialog`), `plot_colors.py` (`plt_colors`) |
 | `gui/analyticum_window.py` | `gui/analyticum/analyticum_window.py` |
-| `gui/styles/app_theme.py` | `gui/styles/app_theme.py` |
-| `gui/assets/Preparatrium_bg.png`, `Preparatrium_icon.png` | `gui/assets/` |
+| `gui/styles/app_theme.py`, `gui/assets/Preparatrium_bg.png`, `Preparatrium_icon.png` | unchanged |
+
+### Deviations from the step-2 proposal
+- `core/kymograph/panorama.py` was not created. `KymoModel.build_panorama` and `KymoController._compute_smoothing` keep caches on the object, so they stay methods (3.7). `core/kymograph/smoothing.py` holds only `brightness_contrast`.
+- `core/io/metadata.py` has no `read_metadata` / `normalize_*` functions. The JPK reader is `core/io/jpk.py` `read_metadata_jpk`, and the never-called helpers were archived.
+- `core/io/stack_loading.py` has five small functions instead of one `assemble_stack`, so the widget keeps its loop, messages and update order.
+- New files not in the proposal:
+  - back end: `core/export/render.py`, `core/processing/histogram.py`;
+  - MoviTrack GUI: `gui/movitrack/constants.py`, `figures.py`, `editor_constants.py`;
+  - polymer GUI: `gui/polymers/candidate_picker.py`, `plot_colors.py`, `tracker_view.py`;
+  - main window: `gui/panel_switching.py`.
+- The GUI mixin files have the names listed above, not the proposed ones (`movitrack_exports.py`, `drift_preview.py` + `drift_export.py` only). The idea is the same: one mixin per topic.
+- Still over 400 lines: `gui/loader/filters_panel.py` (482) and `gui/loader/loader_panel.py` (422). Both are one coherent topic each.
 
 ### Archive (unused, kept, never imported)
 

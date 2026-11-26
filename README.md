@@ -1,11 +1,83 @@
 # PreparAtrium
 
-A small starter project for building a Python application.
+PreparAtrium is a desktop app for **high-speed AFM videos**. It takes raw AFM data through to analysis in
+one window:
 
-## Quick start
+1. **Load** JPK (HS-AFM series and QI), ASD, STP/SPM, TIFF or AVI/MP4 files, with their metadata.
+2. **Filter** them: plane and line levelling, smoothing, despiking, masked flattening, FFT cleaning,
+   removing bad scan lines, reusable filter templates.
+3. **Correct drift**: ECC, template matching or particle-based alignment, then export the aligned video.
+4. **Analyse** with
+   - **kymographs**: lines or detected polymers, slopes and rates;
+   - **MoviTrack**: residence heatmap, vector field, particle vectors, mask editor with polymer profiles and
+     MSD tracking, polymer tracker.
+5. Compare exported results in **Analyticum**, a second small app for the CSV files.
+
+It builds on [playNano](https://pypi.org/project/playnano/) and [AFMReader](https://pypi.org/project/AFMReader/)
+for reading AFM files, OpenCV and scikit-image for image processing, and PySide6 (Qt) for the interface.
+The image-processing scripts of the *Photosynthesis* toolkit (JPK channel extraction, metadata legends,
+FIJI pipelines) are kept in `legacy/photosynthesis/` as a reference, to be ported into the app later.
+
+## Install
+
+Python 3.11 or newer.
 
 ```bash
-python -m pytest
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+pip install -r requirements.txt    # app
+pip install -r requirements-dev.txt  # app + pytest, black, flake8
+```
+
+`requirements-lock.txt` lists the exact versions the tests were recorded with. Install them with
+`pip install -r requirements-lock.txt` if a newer library version changes results. Example: AFMReader 0.0.8
+changed its ASD reader, so 0.0.7 is pinned (bug B27).
+
+## Run
+
+```bash
+python run_preparatrium.py    # PreparAtrium
+python run_analyticum.py      # Analyticum (compare exported CSVs)
+```
+
+Example data to try it on is in `examples/`.
+
+## Test
+
+```bash
+pytest                                                        # everything (about 1–2 minutes)
+pytest --deselect tests/test_baseline.py::test_load_stp_finishes   # without the slow STP case (B26)
+```
+
+The tests run headless. `tests/test_baseline.py` compares every tool's output with recorded results, so any
+change in behaviour shows up. Known bugs are marked as expected failures with their bug number.
+
+## Layout
+
+```
+run_preparatrium.py, run_analyticum.py   entry points
+preparatrium/core/      back end: file reading, filters, drift, kymographs, MoviTrack, polymers, export (no Qt)
+preparatrium/gui/       front end: windows and panels (loader/, drift/, kymograph/, movitrack/, polymers/, analyticum/)
+tests/                  tests and recorded baseline results
+examples/               example data
+Templates/              filter templates saved by the app
+legacy/photosynthesis/  Photosynthesis toolkit, reference only (not used by the app)
+archive/                old and unused code, kept for reference (not used by the app)
+docs/                   documentation
+```
+
+## Documentation
+
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the app is built, which file does what, how to add a tool,
+  where the Photosynthesis tools would go.
+- [docs/BUGS.md](docs/BUGS.md): known bugs, one file per bug in `docs/bugs/`. New bugs: use the issue template
+  `.github/ISSUE_TEMPLATE/bug_report.md`.
+- [docs/REORGANIZATION.md](docs/REORGANIZATION.md): what changed in the 2026 reorganization, with the old → new
+  table.
+- [legacy/README.md](legacy/README.md): about the Photosynthesis reference.
+
+## Using the app
+
 ```
 
 In MoviTrack, use **Palette** to change the colors of the original and masked
