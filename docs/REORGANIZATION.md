@@ -567,6 +567,14 @@ Most drift computation was already in core (now `core/drift/`). Moved from `gui/
 - Bug docs: every `docs/bugs/B*.md` keeps its original location, marked "original code, `main` at 12493ee", and has a new **Now:** line with the file and class / function after the reorganization.
 - B20 now lists *all* Spanish UI texts, including the whole polymer detection dialog. It also warns that "Percentil" is compared in `detect_polymers`, so translating that label alone would change results.
 
+### 3.11a print → logging
+- All 34 `print(...)` calls in `preparatrium/` became `logger.<level>(...)`, with `logger = logging.getLogger(__name__)` per module. The message text is unchanged: `print("text:", x)` became `logger.x("text: %s", x)`, which gives the same string.
+- Levels:
+  - `debug`: messages that start with "DEBUG" / "Debug";
+  - `warning`: errors, "failed", "Could not", "Invalid", "WARNING" messages;
+  - `info`: everything else.
+- `run_preparatrium.py` and `run_analyticum.py` set up logging before the app modules are imported (`format="%(message)s"`, level DEBUG for `preparatrium`, WARNING for third-party libraries). So the same messages still appear in the terminal as plain text. The one difference: they go to stderr instead of stdout.
+
 ## Original questions (answered above)
 
 1. **Example data move:** OK to move the data folders into `examples/` with the names above (git

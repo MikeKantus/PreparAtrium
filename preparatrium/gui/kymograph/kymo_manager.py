@@ -10,6 +10,11 @@ from preparatrium.gui.kymograph.kymo_manager_controls import KymoControlsMixin
 from preparatrium.gui.kymograph.kymo_manager_lists import KymoSlopeListsMixin
 
 
+import logging
+
+logger = logging.getLogger(__name__)
+
+
 class KymoManager(KymoControlsMixin, KymoSlopeListsMixin):
     def __init__(self, file_paths=None, pixel_size=None, kymo_array=None, kymo_arrays=None, metadata=None):
         """
@@ -125,7 +130,7 @@ class KymoManager(KymoControlsMixin, KymoSlopeListsMixin):
                 plt.show(block=False)
                 return
             except Exception as e:
-                print("KymoManager: failed to load in-memory kymo:", e)
+                logger.warning("KymoManager: failed to load in-memory kymo: %s", e)
 
         # Otherwise, continue file-based initialization
         self.load_current_kymo()

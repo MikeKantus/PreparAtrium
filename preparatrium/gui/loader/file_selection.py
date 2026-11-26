@@ -16,6 +16,11 @@ from preparatrium.gui.widgets.qimage import numpy_to_qimage
 from preparatrium.core.session import get_session_name, set_session_name, name_from_path
 
 
+import logging
+
+logger = logging.getLogger(__name__)
+
+
 class FileSelectionMixin:
     """Loader file list: filling the list and loading the selected files into a stack."""
 
@@ -147,7 +152,7 @@ class FileSelectionMixin:
                                 self.meta[panel_key] = val
 
                     except Exception as e:
-                        print("DEBUG: error reading JSON .ASD:", e)  # Debug: error reading JSON .ASD
+                        logger.debug("DEBUG: error reading JSON .ASD: %s", e)  # Debug: error reading JSON .ASD
 
                 # -----------------------------
                 # 3) Extended metadata (JPK/STP/etc)

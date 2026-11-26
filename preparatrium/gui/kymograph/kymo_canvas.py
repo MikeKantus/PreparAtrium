@@ -10,6 +10,11 @@ from PySide6.QtCore import Qt, QPointF
 from preparatrium.gui.widgets.qimage import frame_to_qimage_safe
 
 
+import logging
+
+logger = logging.getLogger(__name__)
+
+
 class KymoCanvas(QWidget):
     """
     Canvas visual para el panel de kymogramas.
@@ -99,7 +104,7 @@ class KymoCanvas(QWidget):
                 painter.drawPixmap(int(pano_x), int(pano_y), pix_p)
                 painter.setOpacity(1.0)
             except Exception as e:
-                print("Error drawing panorama overlay:", e)
+                logger.warning("Error drawing panorama overlay: %s", e)
 
         # --- draw detected polymers ---
         for poly in self.model.polymers:

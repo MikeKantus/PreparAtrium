@@ -7,6 +7,11 @@ import csv
 from datetime import datetime
 
 
+import logging
+
+logger = logging.getLogger(__name__)
+
+
 class KymoSlopeListsMixin:
     """Kymograph manager slope lists: detected / saved slopes, scrolling, export, boxplot."""
 
@@ -72,7 +77,7 @@ class KymoSlopeListsMixin:
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         out_path = os.path.join(base, f"kymo_slopes_{timestamp}.csv")
 
-        print(f"Exporting slopes to: {out_path}")
+        logger.info(f"Exporting slopes to: {out_path}")
         self.ax_controls.text(0.5, 0.02, "Saved successfully", ha='center', color='green', fontsize=10)
         self.fig.canvas.draw_idle()
 
@@ -88,7 +93,7 @@ class KymoSlopeListsMixin:
         # Export saved slopes
         if self.pinned_values:
             out_path2 = os.path.join(base, f"saved_slopes_{timestamp}.csv")
-            print(f"Exporting saved slopes to: {out_path2}")
+            logger.info(f"Exporting saved slopes to: {out_path2}")
             self.ax_controls.text(0.5, 0.02, "Saved successfully", ha='center', color='green', fontsize=10)
             self.fig.canvas.draw_idle()
 

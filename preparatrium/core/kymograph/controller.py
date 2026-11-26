@@ -9,6 +9,11 @@ from preparatrium.core.kymograph.rates import (
 from preparatrium.core.kymograph.smoothing import brightness_contrast
 
 
+import logging
+
+logger = logging.getLogger(__name__)
+
+
 class KymoController:
     def __init__(self, analyzer):
         self.analyzer = analyzer
@@ -77,10 +82,10 @@ class KymoController:
     def set_z_max(self, value):
         try:
             self.z_max = float(value)
-            print(f"Z calibration updated: 0 → {self.z_max}")
+            logger.info(f"Z calibration updated: 0 → {self.z_max}")
             self.apply_smoothing()
         except:
-            print("Invalid value for Z.")
+            logger.warning("Invalid value for Z.")
 
     def set_z_threshold(self, value):
         try:

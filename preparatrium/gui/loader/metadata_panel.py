@@ -9,6 +9,11 @@ from preparatrium.core.io.tiff import load_tiff_with_metadata
 from preparatrium.core.io.stack_loading import read_file_to_frames
 
 
+import logging
+
+logger = logging.getLogger(__name__)
+
+
 class MetadataPanelMixin:
     """Loader metadata: reading per-file metadata and showing it in the metadata panel."""
 
@@ -84,7 +89,7 @@ class MetadataPanelMixin:
         self.meta_labels["z_display_min_nm"].setText(
             f"{float(z_min):.2f}" if z_min is not None else "-"
         )
-        print("DEBUG PANEL Z MIN/MAX:", z_min, z_max)
+        logger.debug("DEBUG PANEL Z MIN/MAX: %s %s", z_min, z_max)
 
         self.meta_labels["z_display_max_nm"].setText(
             f"{float(z_max):.2f}" if z_max is not None else "-"

@@ -3,6 +3,10 @@ from scipy.interpolate import interp1d
 from dataclasses import dataclass
 from scipy.ndimage import map_coordinates
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 @dataclass
 class KymogramData:
     kymo: np.ndarray
@@ -43,7 +47,7 @@ def extract_kymograph(stack, line_points, meta, radius_px=0, method='mean', subp
     if pixel_size is None:
         # fallback visual; si es crítico para resultados científicos, lanzar ValueError en su lugar
         pixel_size = 1.0
-        print("WARNING: extract_kymograph: meta.pixel_size missing; using fallback pixel_size=1.0")
+        logger.warning("WARNING: extract_kymograph: meta.pixel_size missing; using fallback pixel_size=1.0")
     frame_rate = None
     if meta is not None:
         frame_rate = meta.get("frame_rate", None) or meta.get("real_fps", None) or meta.get("fps", None)
@@ -51,7 +55,7 @@ def extract_kymograph(stack, line_points, meta, radius_px=0, method='mean', subp
     if frame_rate is None:
         # fallback visual; si es crítico para resultados científicos, lanzar ValueError en su lugar
         frame_rate = 1.0
-        print("WARNING: extract_kymograph: meta.frame_rate missing; using fallback frame_rate=1.0")
+        logger.warning("WARNING: extract_kymograph: meta.frame_rate missing; using fallback frame_rate=1.0")
 
     xs = np.array([p[0] for p in line_points])
     ys = np.array([p[1] for p in line_points])

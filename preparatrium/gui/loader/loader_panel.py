@@ -34,12 +34,16 @@ from preparatrium.gui.loader.playback import PlaybackMixin
 from preparatrium.gui.loader.save_panel import SavePanelMixin
 from preparatrium.gui.loader.templates_panel import TemplatesPanelMixin
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 try:
     from playnano.io.loader import load_afm_stack
     HAS_PLAYNANO = True
 except Exception as e:
     HAS_PLAYNANO = False
-    print("DEBUG: PlayNano CANNOT be imported", e)
+    logger.debug("DEBUG: PlayNano CANNOT be imported %s", e)
 
 
 class AFMLoaderWidget(
@@ -203,7 +207,7 @@ class AFMLoaderWidget(
             with open("movitrack_settings.json", "w") as fh:
                 json.dump(self.meta, fh, indent=2)
         except Exception as e:
-            print("Could not save settings:", e)
+            logger.warning("Could not save settings: %s", e)
 
         super().closeEvent(event)
 

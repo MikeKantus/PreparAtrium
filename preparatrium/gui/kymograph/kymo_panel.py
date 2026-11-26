@@ -30,6 +30,11 @@ from preparatrium.gui.polymers.polymer_dialog import PolymerDetectionDialog
 from preparatrium.gui.styles.app_theme import section_title
 
 
+import logging
+
+logger = logging.getLogger(__name__)
+
+
 class KymoPanel(QWidget):
     """Fixed-size Qt kymograph workspace backed by the MVC components."""
 
@@ -149,7 +154,7 @@ class KymoPanel(QWidget):
             dlg = PolymerDetectionDialog(self)
             dlg.exec()
         except Exception as e:
-            print("Polymer detection dialog error:", e)
+            logger.warning("Polymer detection dialog error: %s", e)
 
     def _refresh_metadata(self):
         while self.metadata_layout.rowCount():
@@ -267,6 +272,6 @@ class KymoPanel(QWidget):
                         metadata=meta,
                     )
                 except Exception as e:
-                    print("Failed to open KymoManager:", e)
+                    logger.warning("Failed to open KymoManager: %s", e)
 
             QTimer.singleShot(0, _open)

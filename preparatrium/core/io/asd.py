@@ -11,6 +11,11 @@ from AFMReader.asd import load_asd
 from preparatrium.core.io.tiff import natural_path_key
 
 
+import logging
+
+logger = logging.getLogger(__name__)
+
+
 def zero_asd_z_offset(frames, metadata):
     """Remove one ASD stack-wide Z offset and record its actual height range."""
     normalized = np.asarray(frames, dtype=np.float32).copy()
@@ -108,7 +113,7 @@ def convert_asd_folder(path, asd_files):
 
         # 3) Load ASD, remove its Z offset, and refresh the TIFF cache.
         tiffs, meta = load_and_cache_asd(full)
-        print(f"Debug: real_fps = {meta.get('real_fps', 'N/A')}")
+        logger.debug(f"Debug: real_fps = {meta.get('real_fps', 'N/A')}")
         generated_tiffs.extend(tiffs)
 
     return generated_tiffs

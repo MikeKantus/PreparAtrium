@@ -3,6 +3,11 @@ import json
 import tifffile
 from playnano.io.loader import load_afm_stack
 
+import logging
+
+logger = logging.getLogger(__name__)
+
+
 def preload_hsafm_folder(folder, output_folder, read_metadata_fn):
     jpk_files = sorted([
         f for f in os.listdir(folder)
@@ -58,6 +63,6 @@ def preload_hsafm_folder(folder, output_folder, read_metadata_fn):
 
         generated_tiffs.append(tiff_path)
 
-    print("PRELOADER: Completed.")
+    logger.info("PRELOADER: Completed.")
     return generated_tiffs
 

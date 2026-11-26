@@ -8,6 +8,11 @@ import json
 import tifffile
 
 
+import logging
+
+logger = logging.getLogger(__name__)
+
+
 def read_metadata_jpk(path):
     """
     Read metadata from generated JPK, ASD, STP/SPM, and TIFF files.
@@ -26,7 +31,7 @@ def read_metadata_jpk(path):
             with open(json_path, "r") as f:
                 return json.load(f)
         except Exception as e:
-            print("DEBUG error reading JSON:", e)
+            logger.debug("DEBUG error reading JSON: %s", e)
 
     # 2) STP/SPM → generated JSON in preview_folder_contents
     if path_lower.endswith((".stp", ".spm", ".stm")):
@@ -44,7 +49,7 @@ def read_metadata_jpk(path):
                 with open(out_json, "r") as f:
                     return json.load(f)
             except Exception as e:
-                print("DEBUG error reading JSON:", e)
+                logger.debug("DEBUG error reading JSON: %s", e)
                 return {}
         frame_match = re.match(r"^(.*)_frame\d+$", base, re.IGNORECASE)
         if frame_match and os.path.exists(frame_match.group(1) + ".asd"):
@@ -54,7 +59,7 @@ def read_metadata_jpk(path):
                     with open(global_json, "r") as f:
                         return json.load(f)
                 except Exception as e:
-                    print("DEBUG error reading ASD JSON:", e)
+                    logger.debug("DEBUG error reading ASD JSON: %s", e)
         return {}
 
     # 5) JPK and JPK-QI-IMAGE → original full logic
@@ -163,11 +168,11 @@ def read_metadata_jpk(path):
 
                         # Store extension but DO NOT override display range
                         meta["z_piezo_extension"] = ext_nm
-                        print("DEBUG QI META:", meta)
-                        print("DEBUG Z PIEZO EXTENSION (nm):", ext_nm)
-                        print("DEBUG Z PIEZO GAIN:", gain)
+                        logger.debug("DEBUG QI META: %s", meta)
+                        logger.debug("DEBUG Z PIEZO EXTENSION (nm): %s", ext_nm)
+                        logger.debug("DEBUG Z PIEZO GAIN: %s", gain)
 
-                print("DEBUG META AFTER QI PROCESS:", meta)
+                logger.debug("DEBUG META AFTER QI PROCESS: %s", meta)
 
                 return meta
 

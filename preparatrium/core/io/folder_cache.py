@@ -8,6 +8,11 @@ import json
 from preparatrium.core.io.asd import find_asd_cache, load_and_cache_asd
 
 
+import logging
+
+logger = logging.getLogger(__name__)
+
+
 def preprocess_folder_if_needed(folder, read_file_to_frames):
     supported = [
         f for f in os.listdir(folder)
@@ -57,7 +62,7 @@ def preprocess_folder_if_needed(folder, read_file_to_frames):
                 cache_ok = False
 
         if cache_ok:
-            print("Folder already preprocessed (QI).")
+            logger.info("Folder already preprocessed (QI).")
             return
 
     else:  # .jpk
@@ -70,14 +75,14 @@ def preprocess_folder_if_needed(folder, read_file_to_frames):
         already_converted = os.path.exists(json_path) and os.path.exists(tif_path)
 
     if already_converted:
-        print("Folder already preprocessed.")
+        logger.info("Folder already preprocessed.")
         return
 
-    print("Folder NOT preprocessed. Converting all supported files...")
+    logger.info("Folder NOT preprocessed. Converting all supported files...")
 
     for fname in supported:
         full_path = os.path.join(folder, fname)
         try:
             frames, meta = read_file_to_frames(full_path)
         except Exception as e:
-            print(f"Error preprocessing {fname}: {e}")
+            logger.warning(f"Error preprocessing {fname}: {e}")

@@ -13,6 +13,11 @@ from preparatrium.core.session import get_session_name, default_filename
 from preparatrium.gui.widgets.file_dialogs import save_dialog
 
 
+import logging
+
+logger = logging.getLogger(__name__)
+
+
 class SavePanelMixin:
     """Loader output: send to drift / MoviTrack, save video + metadata, save single frame."""
 
@@ -114,7 +119,7 @@ class SavePanelMixin:
             self.status_label.setText(f"Error saving video: {e}")
             return
         
-        print(self.meta.get("frame_metadata"))
+        logger.info("%s", self.meta.get("frame_metadata"))
 
     def save_frame_and_metadata(self):
         """Save the frame currently shown (with overlays) as PNG plus a metadata JSON."""

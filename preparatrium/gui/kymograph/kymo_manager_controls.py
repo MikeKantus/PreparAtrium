@@ -7,6 +7,11 @@ import matplotlib.pyplot as plt
 from matplotlib.widgets import Button, Slider, RectangleSelector, RadioButtons
 
 
+import logging
+
+logger = logging.getLogger(__name__)
+
+
 class KymoControlsMixin:
     """Kymograph manager (matplotlib window) controls: sliders, ROI selector, manual fit / pick modes."""
 
@@ -122,7 +127,7 @@ class KymoControlsMixin:
             self.controller.time_per_frame = float(text)
             self.refresh_plots()
         except:
-            print("Invalid value.")
+            logger.warning("Invalid value.")
 
     def update_z_scale(self, text):
         self.controller.set_z_max(text)

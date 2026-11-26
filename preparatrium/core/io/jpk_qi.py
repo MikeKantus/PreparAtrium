@@ -8,6 +8,11 @@ import numpy as np
 import tifffile
 
 
+import logging
+
+logger = logging.getLogger(__name__)
+
+
 def read_qi_file(p, read_metadata):
     base = os.path.splitext(p)[0]
     out_json = base + ".json"
@@ -56,7 +61,7 @@ def read_qi_file(p, read_metadata):
         # Relative height: lowest point at 0 nm
         frame = (frame_nm - np.nanmin(frame_nm)).astype(np.float32)
         meta["qi_height_calibrated"] = True
-        print("DEBUG QI HEIGHT RANGE (nm):", float(np.nanmin(frame)), float(np.nanmax(frame)))
+        logger.debug("DEBUG QI HEIGHT RANGE (nm): %s %s", float(np.nanmin(frame)), float(np.nanmax(frame)))
 
 
 
@@ -103,7 +108,7 @@ def convert_qi_folder(path, qi_files, read_file_to_frames):
         try:
             frames, meta = read_file_to_frames(full)
         except Exception as e:
-            print(f"Error preprocessing {fname}: {e}")
+            logger.warning(f"Error preprocessing {fname}: {e}")
             continue
 
         # 3) Save generated TIFFs (one per QI)

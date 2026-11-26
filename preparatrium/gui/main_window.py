@@ -10,6 +10,11 @@ from preparatrium.gui.loader.loader_panel import AFMLoaderWidget
 from PySide6.QtGui import QPainter
 from preparatrium.gui.panel_switching import PanelSwitchingMixin
 
+import logging
+
+logger = logging.getLogger(__name__)
+
+
 class MainWindow(PanelSwitchingMixin, QMainWindow):
     def __init__(self):
         super().__init__()
@@ -193,9 +198,8 @@ class MainWindow(PanelSwitchingMixin, QMainWindow):
         self.center_panel.hide()
         self.right_panel.hide()
         self.splitter_main.setSizes([max(1, self.width()), 0, 0])
-        print("MAINWINDOW.load_afm: received stack =", 
-            None if stack is None else stack.shape)
-        print("MAINWINDOW.load_afm: received meta keys =", list(meta.keys()))
+        logger.info("MAINWINDOW.load_afm: received stack = %s", None if stack is None else stack.shape)
+        logger.info("MAINWINDOW.load_afm: received meta keys = %s", list(meta.keys()))
 
 
     # ============================================================

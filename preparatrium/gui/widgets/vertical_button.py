@@ -7,6 +7,11 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QPainter
 
 
+import logging
+
+logger = logging.getLogger(__name__)
+
+
 class VerticalButton(QLabel):
     def __init__(self, text, parent=None):
         super().__init__(parent)
@@ -36,4 +41,4 @@ class VerticalButton(QLabel):
         self.clicked()
 
     def clicked(self):
-        print("Vertical button clicked")
+        logger.info("Vertical button clicked")
