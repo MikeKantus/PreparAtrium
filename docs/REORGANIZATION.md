@@ -496,6 +496,24 @@ Most drift computation was already in core (now `core/drift/`). Moved from `gui/
   - flake8 finds no undefined names.
 - Test harness: `tests/conftest.py` now closes leftover windows and collects garbage after each test (B29). Before, full runs crashed now and then; with it, 3 out of 3 runs passed and the suite runs in 55 s instead of 207 s.
 
+### 3.10c Drift panel split into mixins
+- `DriftWindow` (`gui/drift/drift_panel.py`, now 358 lines) inherits from eight mixins in `gui/drift/`. Method code is unchanged:
+
+| File | Mixin | Content |
+|---|---|---|
+| `drift_loading.py` | `DriftLoadingMixin` | `reset_and_load_stack`, `load_video`, default names, open kymograph / MoviTrack |
+| `drift_preview.py` | `DriftPreviewMixin` | frame display and annotations, preview label setup |
+| `drift_trim.py` | `DriftTrimMixin` | accept / discard preview, trim, restore original, progress |
+| `drift_alignment.py` | `DriftAlignmentMixin` | ECC and template-matching runs and viewers, drift plot |
+| `drift_optical_flow.py` | `OpticalFlowMixin` | `finish_optical_flow`, `update_optical_flow_frame` (unreachable, B01) |
+| `drift_particles.py` | `ParticlePickingMixin` | point picking and particle-tracking alignment |
+| `drift_layout.py` | `DriftLayoutMixin` | `_build_left_column`, `_build_right_column` (from `__init__`) |
+| `drift_export.py` | `DriftExportMixin` | `save_fine_aligned_video`, `_save_alpha_frames`, `_json_default` |
+
+- `__init__` was cut into `_build_*` methods at its section comments. Only the `grid` layout is passed between them. The local re-import of `QSizePolicy` in `__init__` binds the same class as the module-level import, so it is not passed around.
+- `resizeEvent` and `eventFilter` stay in `drift_panel.py`.
+- Same automatic checks as in 3.10b: no problems.
+
 ## Original questions (answered above)
 
 1. **Example data move:** OK to move the data folders into `examples/` with the names above (git
