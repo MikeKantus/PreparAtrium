@@ -10,7 +10,7 @@
 When a folder is entered by double-click, one supported file is chosen at random; if *it* is already converted, the whole folder is treated as converted. On single click, `preview_folder_contents` handles only the first format found (JPK > QI > ASD > STP), so the other formats in the same folder are never converted or listed. ASD files are now checked one by one (changed since the earlier review).
 
 ## Steps to reproduce
-1. Copy `.test/Other files/` (4 `.jpk`, 1 `.asd`, 1 `.stp`) and single-click it.
+1. Copy `examples/jpk_series_small/Other files/` (4 `.jpk`, 1 `.asd`, 1 `.stp`) and single-click it.
 
 ## Expected
 All supported files in the folder are converted and listed.

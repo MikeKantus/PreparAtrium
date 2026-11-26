@@ -10,7 +10,7 @@
 The whole folder is decoded by playNano as one stack; if the `.jpk` files have different pixel sizes playNano raises and the exception escapes the click handler.
 
 ## Steps to reproduce
-1. Copy `.test/*.jpk` (five 150×150 + one 128×128 image) without the cached `.tif` files.
+1. Copy `examples/jpk_series_small/*.jpk` (five 150×150 + one 128×128 image) without the cached `.tif` files.
 2. Single-click the folder.
 
 ## Expected

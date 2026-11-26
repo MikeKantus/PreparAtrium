@@ -23,4 +23,4 @@ The ASD file is converted to `_frameNNNN.tif` + `.json`.
 Usability (ASD data cannot be opened); results depend on the installed library version.
 
 ## Notes
-Verified: with AFMReader 0.0.7, converting `.asd files/2026-03-110132.asd` reproduces the committed cache exactly (all 1000 frames and the JSON), so 0.0.7 is what produced the example caches. playNano 0.5.3 accepts `>=0.0.7,<0.0.9`. During the reorganization the requirement is pinned to `AFMReader==0.0.7` (no code change). The real fix (support the new return type) is left for later.
+Verified: with AFMReader 0.0.7, converting `examples/asd/2026-03-110132.asd` reproduces the committed cache exactly (all 1000 frames and the JSON), so 0.0.7 is what produced the example caches. playNano 0.5.3 accepts `>=0.0.7,<0.0.9`. During the reorganization the requirement is pinned to `AFMReader==0.0.7` (no code change). The real fix (support the new return type) is left for later.

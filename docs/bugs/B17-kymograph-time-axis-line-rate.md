@@ -10,14 +10,14 @@
 For JPK data `meta['frame_rate']` is the **line rate** (shown as "Line/s"; `real_fps = frame_rate / y_pixels`). `extract_kymograph` takes `frame_rate` first, so the time between kymograph rows is 1/line_rate instead of 1/fps.
 
 ## Steps to reproduce
-1. Load the `.test/` Exp 005 JPK series (`frame_rate` = line rate, `real_fps` = frame_rate / 150).
+1. Load the `examples/jpk_series_small/` Exp 005 JPK series (`frame_rate` = line rate, `real_fps` = frame_rate / 150).
 2. Extract a kymograph and look at `axis_t_s`.
 
 ## Expected
 `axis_t_s[1] == 1 / real_fps`.
 
 ## Actual
-Exp 005 series: `frame_rate` = 150 (lines/s), `real_fps` = 1.0, but `axis_t_s` = [0, 0.00667, 0.0133, …] (1/150 s per frame). With the `1-SP5-5` metadata: 1/128 s per frame. Time is too short by a factor `y_pixels`.
+Exp 005 series: `frame_rate` = 150 (lines/s), `real_fps` = 1.0, but `axis_t_s` = [0, 0.00667, 0.0133, …] (1/150 s per frame). With the `examples/jpk_hsafm_1-SP5-5/` metadata: 1/128 s per frame. Time is too short by a factor `y_pixels`.
 
 ## Effect on results
 **Changes measurements**: kymograph times and all rates (nm/s) are off by a factor of the number of lines per frame.

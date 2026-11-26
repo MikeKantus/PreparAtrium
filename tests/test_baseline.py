@@ -567,7 +567,7 @@ def test_kymograph_time_axis_uses_frame_rate(kymo_model):
 def _meta_1sp5():
     """JPK sidecar of 1-SP5-5 (150 nm / 128 px), read-only from the repository."""
     from conftest import ROOT
-    path = sorted((ROOT / "1-SP5-5").glob("*.json"))[0]
+    path = sorted((ROOT / "examples" / "jpk_hsafm_1-SP5-5").glob("*.json"))[0]
     return json.loads(path.read_text())
 
 

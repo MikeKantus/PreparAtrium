@@ -10,7 +10,7 @@
 `load_spm` is called on `.stp` files (WSxM format) although AFMReader's `load_spm` reads Bruker `.spm`. On the example file it never returns (repeated file reads at 100 % CPU), so the GUI freezes.
 
 ## Steps to reproduce
-1. Copy `.test/Other files/*.stp` alone into a folder.
+1. Copy `examples/jpk_series_small/Other files/*.stp` alone into a folder.
 2. Single-click the folder in the loader.
 
 ## Expected

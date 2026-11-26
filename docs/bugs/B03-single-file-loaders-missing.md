@@ -10,7 +10,7 @@
 `_read_file_to_frames` calls `self._load_stp_spm`, `self._load_hdf5` and `self._load_avi`, which do not exist anywhere in the code.
 
 ## Steps to reproduce
-1. Call `_read_file_to_frames` with a `.stp` (e.g. `.test/Other files/*.stp`) or an `.avi` path, or select such a file directly in the file list.
+1. Call `_read_file_to_frames` with a `.stp` (e.g. `examples/jpk_series_small/Other files/*.stp`) or an `.avi` path, or select such a file directly in the file list.
 
 ## Expected
 The file is read into frames.

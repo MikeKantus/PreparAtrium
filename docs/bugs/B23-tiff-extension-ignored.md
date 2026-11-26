@@ -10,7 +10,7 @@
 `.tiff` does not end with `.tif`, so such files are never shown, and reading one raises "Unsupported file format".
 
 ## Steps to reproduce
-1. Open `1-SP5-5/` (contains `SP5-6.tiff`, `BeforeIrr_raw.tiff`).
+1. Open `examples/jpk_hsafm_1-SP5-5/` (contains `SP5-6.tiff`, `BeforeIrr_raw.tiff`).
 
 ## Expected
 `.tiff` stacks listed and loadable.

@@ -14,7 +14,8 @@ tests (`tests/test_baseline.py`, bit-identical outputs).
 | – | Bug documentation (B01–B27) | `7f7ede7` |
 | 2 | Proposed structure (below) — approved 2026-11-26 | – |
 | 3.1 | Clean up: archive unused code, delete caches, `.gitignore`, requirements split, no pip install | `f8b6c79` |
-| 3.2 | Photosynthesis added to `legacy/photosynthesis/` (unchanged) | see git log |
+| 3.2 | Photosynthesis added to `legacy/photosynthesis/` (unchanged) | `b4f23c9` |
+| 3.2b | Example data moved to `examples/` | see git log |
 
 ---
 
@@ -311,6 +312,11 @@ modules.)
 - `legacy/README.md` explains what it is and that nothing imports it.
 - `tests/test_structure.py`: fails if app code imports from `legacy/` or `archive/`.
 - `archive/unused/gui/02_Extract_Channels_Full_Metadata.py` is an identical copy of `legacy/photosynthesis/02_Extract_Channels_Full_Metadata.py`.
+
+### 3.2b Example data
+- Moved with `git mv` (content unchanged) as in the "Example data" table: `1-SP5-5/` → `examples/jpk_hsafm_1-SP5-5/`, `.test/` → `examples/jpk_series_small/`, `.qi test/` → `examples/jpk_qi/`, `.asd files/` → `examples/asd/`, `save test/` → `examples/video_with_metadata/`, `X.avi` → `examples/video/`, `Exp003 …` → `examples/analyticum/`.
+- Updated `tests/conftest.py` and the paths quoted in `docs/bugs/`.
+- Tests: identical baseline.
 
 ## Original questions (answered above)
 

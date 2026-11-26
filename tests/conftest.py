@@ -26,18 +26,18 @@ import baseline_store
 # "cached" also copies the .tif/.json caches committed with the examples.
 # ------------------------------------------------------------------
 DATASETS = {
-    "jpk_series": (".test", ["Exp 005*.jpk"], ["Exp 005*.jpk", "Exp 005*.tif", "Exp 005*.json"]),
-    "jpk_mixed_sizes": (".test", ["*.jpk"], ["*.jpk", "*.tif", "*.json"]),
-    "jpk_mixed_folder": (".test/Other files", ["*"], ["*"]),
-    "qi": (".qi test", ["*.jpk-qi-image"], ["*.jpk-qi-image", "*.tif", "*.json"]),
-    "asd": (".asd files", ["2026-03-110132.asd"],
+    "jpk_series": ("examples/jpk_series_small", ["Exp 005*.jpk"], ["Exp 005*.jpk", "Exp 005*.tif", "Exp 005*.json"]),
+    "jpk_mixed_sizes": ("examples/jpk_series_small", ["*.jpk"], ["*.jpk", "*.tif", "*.json"]),
+    "jpk_mixed_folder": ("examples/jpk_series_small/Other files", ["*"], ["*"]),
+    "qi": ("examples/jpk_qi", ["*.jpk-qi-image"], ["*.jpk-qi-image", "*.tif", "*.json"]),
+    "asd": ("examples/asd", ["2026-03-110132.asd"],
             ["2026-03-110132.asd", "2026-03-110132.json", "2026-03-110132_frame*.tif"]),
-    "asd_small": (".test/Other files", ["010420250047.asd"], ["010420250047.asd"]),
-    "stp": (".test/Other files", ["*.stp"], ["*.stp"]),
-    "tiff_stack": ("1-SP5-5", ["SP5-6.tiff"], ["SP5-6.tiff"]),
-    "avi_sidecar": ("save test", ["*"], ["*"]),
-    "avi_plain": (".", ["X.avi"], ["X.avi"]),
-    "analyticum_csv": (".", ["Exp003*.csv"], ["Exp003*.csv"]),
+    "asd_small": ("examples/jpk_series_small/Other files", ["010420250047.asd"], ["010420250047.asd"]),
+    "stp": ("examples/jpk_series_small/Other files", ["*.stp"], ["*.stp"]),
+    "tiff_stack": ("examples/jpk_hsafm_1-SP5-5", ["SP5-6.tiff"], ["SP5-6.tiff"]),
+    "avi_sidecar": ("examples/video_with_metadata", ["*"], ["*"]),
+    "avi_plain": ("examples/video", ["X.avi"], ["X.avi"]),
+    "analyticum_csv": ("examples/analyticum", ["Exp003*.csv"], ["Exp003*.csv"]),
     "templates": ("Templates", ["*.json"], ["*.json"]),
 }
 
