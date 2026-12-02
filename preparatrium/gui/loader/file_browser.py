@@ -328,10 +328,6 @@ class FileBrowserMixin:
         self.list_files.setSelectionMode(QListWidget.ExtendedSelection)
         self.list_files.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         
-        # Allow mixed sizes (A2)
-        self.chk_allow_mixed_sizes = QCheckBox("Allow mixed images")
-        self.chk_allow_mixed_sizes.setChecked(False)
-        
         # ASD controls
         asd_control_layout = QHBoxLayout()
         
@@ -340,6 +336,11 @@ class FileBrowserMixin:
         self.combo_asd_mode.addItem("Full stack", "full")
         asd_control_layout.addWidget(self.combo_asd_mode)
         asd_control_layout.addWidget(HelpIcon(get_help_text("asd_to_stack")))
+        
+        # Allow mixed sizes checkbox in the same row as ASD controls
+        self.chk_allow_mixed_sizes = QCheckBox("Allow mixed images")
+        self.chk_allow_mixed_sizes.setChecked(False)
+        asd_control_layout.addWidget(self.chk_allow_mixed_sizes)
         
         self.btn_extract_asd = QPushButton("Extract asd")
         self.btn_extract_asd.setMaximumWidth(100)

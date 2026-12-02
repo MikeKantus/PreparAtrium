@@ -276,7 +276,6 @@ class AFMLoaderWidget(
         files_col.addWidget(self.list_files)
         files_col.addLayout(asd_control_layout)
         files_col.addLayout(asd_buttons_layout)
-        files_col.addWidget(self.chk_allow_mixed_sizes)
 
         filters_col = QVBoxLayout()
         filters_col.addLayout(level_grid)

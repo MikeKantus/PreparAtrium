@@ -26,6 +26,7 @@ from preparatrium.gui.kymograph.kymo_canvas import KymoCanvas
 from preparatrium.core.kymograph.controller import KymoController
 from preparatrium.core.kymograph.model import KymoModel
 from preparatrium.gui.kymograph.kymo_manager import KymoManager
+from preparatrium.gui.kymograph.kymo_analyzer_qt import KymoAnalyzerQt
 from preparatrium.gui.polymers.polymer_dialog import PolymerDetectionDialog
 from preparatrium.gui.styles.app_theme import section_title
 from preparatrium.gui.utils import HelpIcon, get_help_text
@@ -285,16 +286,14 @@ class KymoPanel(QWidget):
 
             kymo_arrays = [np.asarray(entry["kymo"], dtype=float) for entry in self.model.kymos]
 
-            # Schedule opening the KymoManager on the Qt main loop (safe for GUI backends)
-            def _open():
-                try:
-                    self._kymo_manager_window = KymoManager(
-                        file_paths=None,
-                        pixel_size=self.model.pixel_size_nm,
-                        kymo_arrays=kymo_arrays,
-                        metadata=meta,
-                    )
-                except Exception as e:
-                    logger.warning("Failed to open KymoManager: %s", e)
-
-            QTimer.singleShot(0, _open)
+            # Open Qt-based analyzer
+            try:
+                self._kymo_analyzer_window = KymoAnalyzerQt(
+                    kymo_arrays=kymo_arrays,
+                    pixel_size=self.model.pixel_size_nm,
+                    metadata=meta,
+                )
+                self._kymo_analyzer_window.show()
+            except Exception as e:
+                logger.warning("Failed to open KymoAnalyzerQt: %s", e)
+                self.status_label.setText(f"Error opening analyzer: {e}")
