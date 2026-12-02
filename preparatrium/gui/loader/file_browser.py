@@ -328,7 +328,7 @@ class FileBrowserMixin:
         self.list_files.setSelectionMode(QListWidget.ExtendedSelection)
         self.list_files.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         
-        # ASD controls
+        # ASD controls - all in one row
         asd_control_layout = QHBoxLayout()
         
         self.combo_asd_mode = QComboBox()
@@ -342,12 +342,14 @@ class FileBrowserMixin:
         self.chk_allow_mixed_sizes.setChecked(False)
         asd_control_layout.addWidget(self.chk_allow_mixed_sizes)
         
+        # Extract ASD button in the same row
         self.btn_extract_asd = QPushButton("Extract asd")
         self.btn_extract_asd.setMaximumWidth(100)
+        asd_control_layout.addWidget(self.btn_extract_asd)
+        asd_control_layout.addWidget(HelpIcon(get_help_text("extract_asd")))
+        asd_control_layout.addStretch()
         
+        # Empty layout for backwards compatibility (can be removed later)
         asd_buttons_layout = QHBoxLayout()
-        asd_buttons_layout.addWidget(self.btn_extract_asd)
-        asd_buttons_layout.addWidget(HelpIcon(get_help_text("extract_asd")))
-        asd_buttons_layout.addStretch()
         
         return top_bar, top_buttonsOpen, top_folders, asd_control_layout, asd_buttons_layout

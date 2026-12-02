@@ -275,7 +275,6 @@ class AFMLoaderWidget(
         files_col = QVBoxLayout()
         files_col.addWidget(self.list_files)
         files_col.addLayout(asd_control_layout)
-        files_col.addLayout(asd_buttons_layout)
 
         filters_col = QVBoxLayout()
         filters_col.addLayout(level_grid)
@@ -407,8 +406,8 @@ class AFMLoaderWidget(
         main_layout.setColumnStretch(3, 1)
 
         # Row stretch
-        main_layout.setRowStretch(0, 3)
-        main_layout.setRowStretch(1, 5)
+        main_layout.setRowStretch(0, 2)
+        main_layout.setRowStretch(1, 4)
 
 # Backwards compatibility name
 AFMLoaderWindow = AFMLoaderWidget
