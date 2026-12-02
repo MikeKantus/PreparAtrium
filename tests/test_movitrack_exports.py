@@ -19,6 +19,7 @@ from preparatrium.core import session as session_name
 from preparatrium.gui.widgets import file_dialogs
 from preparatrium.gui.movitrack.mask_editor import MaskEditorDialog
 from preparatrium.gui.movitrack.movitrack_window import MoviTrackWindow
+from preparatrium.core.movitrack.export import write_polymer_track_csvs
 
 
 @pytest.fixture
@@ -211,3 +212,30 @@ def test_particle_export_reports_png_failure(tmp_path, monkeypatch):
     assert not (tmp_path / "out.csv").exists()
     window.close()
     app.processEvents()
+
+
+def test_polymer_track_csv_marks_interpolated_points(tmp_path):
+    pos = np.array([[[2.0, 3.0], [4.0, 5.0], [6.0, 7.0]]])
+    result = {
+        "seg_pos": pos,
+        "seg_disp": np.diff(pos, axis=1),
+        "seg_scores": np.array([[1.0, np.nan, 0.9]]),
+        "seg_status": np.array([["detected", "interpolated", "detected"]]),
+        "decomposition": {
+            "trans": np.array([[2.0, 2.0], [2.0, 2.0]]),
+            "rot_deg": np.zeros(2), "scale": np.ones(2),
+            "resid_rms": np.zeros(2), "n_seg": np.ones(2),
+        },
+        "msd_whole": {"msd": np.array([1.0, 2.0])},
+        "msd_segments": {
+            "tau": np.array([0.1, 0.2]), "msd": np.array([[1.0, 2.0]]),
+        },
+    }
+
+    base = str(tmp_path / "track")
+    write_polymer_track_csvs(base, result)
+
+    with open(base + "_segment_tracks.csv", newline="") as fh:
+        rows = list(csv.DictReader(fh))
+    assert [row["status"] for row in rows] == [
+        "detected", "interpolated", "detected"]

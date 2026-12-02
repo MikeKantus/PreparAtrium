@@ -46,18 +46,20 @@ class DriftLayoutMixin:
         trim_end_row.addWidget(self.label_trim_end)
         load_trim_box.addLayout(trim_end_row)
 
-        trim_buttons_row = QHBoxLayout()
-        trim_buttons_row.addWidget(self.btn_trim)
-        trim_buttons_row.addWidget(self.btn_restore)
-        load_trim_box.addLayout(trim_buttons_row)
-
         # Video trimming title with help button (centered)
         trimming_title_row = QHBoxLayout()
         trimming_title_row.addStretch()
         trimming_title_row.addWidget(section_title("Video trimming"))
         trimming_title_row.addWidget(HelpIcon(get_help_text("video_trimming")))
         trimming_title_row.addStretch()
+        
         load_trim_box.addLayout(trimming_title_row)
+        trim_buttons_row = QHBoxLayout()
+        trim_buttons_row.addWidget(self.btn_trim)
+        trim_buttons_row.addWidget(self.btn_restore)
+        load_trim_box.addLayout(trim_buttons_row)
+
+        
 
         left_layout.addLayout(load_trim_box)
 

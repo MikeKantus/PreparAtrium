@@ -65,7 +65,10 @@ def test_skeleton_button_uses_latest_tracking_result_and_invalidates_on_mask_cha
         masks[i, 10 + i, 5 + i:18 + i] = True
     assert not window.btn_show_particle_skeletons.isEnabled()
     window._set_custom_mask(masks)
+    opened = []
+    window.track_polymer = lambda **kwargs: opened.append(kwargs)
     window.compute_particle_vectors()
+    assert opened == [{"particle_mode": True, "modal": False}]
     assert window.btn_show_particle_skeletons.isEnabled()
     assert window._particle_tracks
 

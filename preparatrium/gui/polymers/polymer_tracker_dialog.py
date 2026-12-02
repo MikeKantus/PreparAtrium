@@ -29,6 +29,7 @@ from preparatrium.gui.widgets.file_dialogs import save_dialog
 from preparatrium.gui.styles.app_theme import section_title
 from scipy.ndimage import label as nd_label
 from preparatrium.core.movitrack.frames import pixel_size_nm
+from preparatrium.core.processing.segmentation import temporal_watershed
 from preparatrium.core.polymers.object_tracking import get_component_by_label
 from preparatrium.core.polymers.segment_motion import mean_translation_step
 from preparatrium.core.movitrack.export import write_polymer_track_csvs
@@ -37,14 +38,15 @@ from preparatrium.gui.polymers.tracker_view import TrackerViewMixin
 
 
 class PolymerTrackerDialog(TrackerViewMixin, QDialog):
-    def __init__(self, stack_u8, raw_stack, masks, meta=None, parent=None):
+    def __init__(self, stack_u8, raw_stack, masks, meta=None, parent=None,
+                 n_segments=None, preserve_seed_separation=False):
         super().__init__(parent)
         self.setWindowTitle("PreparAtrium - Track selected polymer")
         self.resize(1350, 780)
 
         self.stack = np.asarray(stack_u8)
         self.raw = np.asarray(raw_stack, dtype=np.float32)
-        self.masks = np.asarray(masks, dtype=bool)
+        self.masks = np.asarray(masks, dtype=bool).copy()
         self.meta = dict(meta) if meta else {}
         self.T, self.H, self.W = self.stack.shape
         self.seed_frame = 0
@@ -54,6 +56,7 @@ class PolymerTrackerDialog(TrackerViewMixin, QDialog):
         self.result = None
         self.merge_mode = False
         self.selected_masks = []  # For merge mode - store selected mask indices
+        self.preserve_seed_separation = preserve_seed_separation
 
         calib = pixel_size_nm(self.meta, (self.H, self.W))
         self.px_x, self.px_y = calib if calib else (1.0, 1.0)
@@ -73,7 +76,7 @@ class PolymerTrackerDialog(TrackerViewMixin, QDialog):
         self.spin_seed_frame.setValue(0)
         self.spin_segments = QSpinBox()
         self.spin_segments.setRange(1, 50)
-        self.spin_segments.setValue(6)
+        self.spin_segments.setValue(int(n_segments) if n_segments is not None else 6)
         self.spin_width = QSpinBox()
         self.spin_width.setRange(1, 10)
         self.spin_width.setValue(2)
@@ -130,8 +133,14 @@ class PolymerTrackerDialog(TrackerViewMixin, QDialog):
         self.chk_merge_mode = QCheckBox("Merge mode (select multiple masks with left-click, right-click to merge)")
         self.chk_merge_mode.setChecked(False)
         self.chk_merge_mode.stateChanged.connect(self._on_merge_mode_changed)
-        self.btn_edit_masks = QPushButton("Edit masks...")
+        self.btn_edit_masks = QPushButton("Paint / erase first-frame mask...")
+        self.btn_edit_masks.setToolTip(
+            "Edit the first frame, then propagate its separate objects through later frames.")
         self.btn_edit_masks.clicked.connect(self._edit_masks)
+        self.btn_separate_masks = QPushButton("Reapply first-frame separation")
+        self.btn_separate_masks.clicked.connect(self._propagate_seed_separation)
+        self.btn_separate_masks.setToolTip(
+            "Keep objects that are separate in frame 0 separate if their masks later touch.")
         
         self.fig = Figure(figsize=(6, 6), dpi=110)
         self.canvas = FigureCanvas(self.fig)
@@ -154,6 +163,7 @@ class PolymerTrackerDialog(TrackerViewMixin, QDialog):
         right.addLayout(form)
         right.addWidget(self.chk_merge_mode)
         right.addWidget(self.btn_edit_masks)
+        right.addWidget(self.btn_separate_masks)
         right.addWidget(self.btn_run)
         right.addWidget(self.btn_export)
         right.addWidget(self.canvas, 1)
@@ -162,6 +172,8 @@ class PolymerTrackerDialog(TrackerViewMixin, QDialog):
         main = QHBoxLayout(self)
         main.addLayout(left, 1)
         main.addLayout(right, 1)
+        if self.preserve_seed_separation:
+            self._propagate_seed_separation(show_status=False)
         self._render()
 
     # ------------------------------------------------------------
@@ -189,8 +201,8 @@ class PolymerTrackerDialog(TrackerViewMixin, QDialog):
         self._render()
     
     def _edit_masks(self):
-        """Open mask editor for the current frame."""
-        f = self.frame_slider.value()
+        """Paint or erase the first frame and use its identities for all later frames."""
+        f = 0
         from preparatrium.gui.movitrack.mask_editor import MaskEditorDialog
         calib = pixel_size_nm(self.meta, (self.H, self.W))
         fps = self.meta.get("real_fps") or self.meta.get("fps") or self.meta.get("frame_rate_fps") or 10
@@ -199,18 +211,54 @@ class PolymerTrackerDialog(TrackerViewMixin, QDialog):
             np.expand_dims(self.raw[f], axis=0),
             px_x_nm=calib[0] if calib else None, px_y_nm=calib[1] if calib else None,
             z_amp_nm=None, mask=self.masks[f:f+1], dt_s=1.0 / float(fps) if fps else None,
-            parent=self, source_filename=self.meta.get("source_filename")
+            parent=self, source_filename=self.meta.get("source_filename") or
+            ((self.meta.get("source_files") or [None])[0])
         )
         
         def apply_mask(new_masks):
             # Update the mask for the current frame
             if new_masks is not None and len(new_masks) > 0:
                 self.masks[f] = new_masks[0]
+                self.seed_mask = None
+                self.seed_centerline = None
+                self.seed_splits = None
+                self._propagate_seed_separation(show_status=False)
+                self.frame_slider.setValue(0)
                 self._render()
-                self.status.setText("Mask updated. Re-click to select polymer.")
+                self.status.setText(
+                    "First-frame mask updated and its separations propagated. "
+                    "Re-click to select a polymer.")
         
         dlg.mask_applied.connect(apply_mask)
         dlg.exec()
+
+    def _propagate_seed_separation(self, show_status=True):
+        """Split later touching masks according to the identities in the first frame."""
+        masks = self.masks
+        if len(masks) < 2 or not masks[0].any():
+            if show_status:
+                self.status.setText("Frame 0 must contain a mask before separation can be propagated.")
+            return
+        split_count = 0
+        previous = masks[0].copy()
+        motion_radius = max(1, int(round(self.spin_maxdisp.value())))
+        for f in range(1, len(masks)):
+            separated, info = temporal_watershed(
+                masks[f], previous, motion_radius=motion_radius,
+                peak_distance=max(2, motion_radius))
+            masks[f] = separated
+            previous = separated
+            split_count += info["split_components"]
+        self.seed_mask = None
+        self.seed_centerline = None
+        self.seed_splits = None
+        self.result = None
+        self.btn_export.setEnabled(False)
+        self._render()
+        if show_status:
+            self.status.setText(
+                f"First-frame identities propagated through all frames "
+                f"({split_count} joined component(s) split). Re-select the polymer.")
 
     def _on_image_click(self, y, x, button=1):
         f = self.frame_slider.value()
@@ -306,8 +354,10 @@ class PolymerTrackerDialog(TrackerViewMixin, QDialog):
         gaps = obj["gaps"]
         mean_speed = mean_translation_step(self.result, self.px_x, self.px_y)
         mw = self.result["msd_whole"]
+        interpolated = int(np.count_nonzero(self.result["seg_status"] == "interpolated"))
         self.status.setText(
             f"Tracked {n}/{self.T} frames, gaps {gaps}. "
+            f"{interpolated} point(s) interpolated (red). "
             f"Mean step {mean_speed:.2f} nm/frame, MSD D={mw['D']:.3g}, alpha={mw['alpha']:.2f}.")
 
 

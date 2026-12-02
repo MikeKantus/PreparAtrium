@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QApplication
 
 from preparatrium.core.processing.segmentation import temporal_watershed
 from preparatrium.gui.movitrack.mask_editor import MaskEditorDialog
+from preparatrium.gui.polymers.polymer_tracker_dialog import PolymerTrackerDialog
 
 
 def objects(joined=False, shift=0):
@@ -99,4 +100,18 @@ def test_editor_current_frame_uses_previous_mask(monkeypatch):
     assert count(window.masks[1]) == 2
     np.testing.assert_array_equal(window.masks[0], masks[0])
     window.close()
+    app.processEvents()
+
+
+def test_particle_tracker_propagates_first_frame_separation():
+    app = QApplication.instance() or QApplication([])
+    masks = np.stack([objects(), objects(True, shift=1)])
+    dialog = PolymerTrackerDialog(
+        masks.astype(np.uint8), masks.astype(np.float32), masks,
+        preserve_seed_separation=True)
+
+    assert count(dialog.masks[0]) == 2
+    assert count(dialog.masks[1]) == 2
+    assert dialog.btn_edit_masks.text() == "Paint / erase first-frame mask..."
+    dialog.close()
     app.processEvents()

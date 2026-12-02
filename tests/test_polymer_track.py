@@ -12,6 +12,7 @@ from preparatrium.core.polymers.segment_motion import (
     analyze_selected_polymer,
     motion_decomposition,
     quiver_vectors,
+    interpolate_track_positions,
     segment_displacements,
     segment_masks,
     segment_msd,
@@ -178,6 +179,44 @@ def test_segment_displacements_and_quiver():
     q = quiver_vectors(pos, d)
     assert q.shape[1] == 4
     assert not np.isnan(q).any()
+
+
+def test_interpolate_track_positions_marks_only_internal_gaps():
+    pos = np.full((2, 6, 2), np.nan)
+    pos[0, 1] = (10, 20)
+    pos[0, 3] = (14, 24)
+    pos[0, 5] = (18, 28)
+    pos[1, 0] = (30, 40)
+    pos[1, 2] = (32, 42)
+
+    filled, status = interpolate_track_positions(pos)
+
+    np.testing.assert_allclose(filled[0, 1:6], [
+        (10, 20), (12, 22), (14, 24), (16, 26), (18, 28)])
+    assert status[0].tolist() == [
+        "missing", "detected", "interpolated", "detected", "interpolated", "detected"]
+    assert status[1].tolist() == [
+        "detected", "interpolated", "detected", "missing", "missing", "missing"]
+    assert np.isnan(filled[0, 0]).all()
+    assert np.isnan(filled[1, 3:]).all()
+
+
+def test_track_segments_rejects_a_large_jump_for_later_interpolation():
+    frames = np.zeros((3, 36, 36), dtype=np.float32)
+    frames[0, 8:13, 13:18] = 5.0
+    frames[1, 18:23, 23:28] = 5.0
+    frames[2, 9:14, 14:19] = 5.0
+    seed = frames[0] > 0
+
+    raw, _ = track_segments(
+        frames, seed[None], search_radius=20, max_gap=2, min_score=0.9,
+        max_step=3.0)
+    filled, status = interpolate_track_positions(raw)
+
+    assert np.isnan(raw[0, 1]).all()
+    assert np.isfinite(filled[0, 1]).all()
+    assert status[0, 1] == "interpolated"
+    np.testing.assert_allclose(filled[0, 1], (filled[0, 0] + filled[0, 2]) / 2)
 
 
 def test_segment_msd_ballistic_translation():

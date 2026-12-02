@@ -68,16 +68,22 @@ class TrackerViewMixin:
         
         if self.result is not None:
             pos = self.result["seg_pos"]
+            status = self.result.get("seg_status")
             ok = np.isfinite(pos[:, f]).all(axis=1)
             if ok.any():
-                # Draw segment endpoints as yellow dots with numbers
+                # Interpolated points are red; direct detections remain yellow.
                 for k in range(len(pos)):
                     if ok[k]:
                         y, x = int(round(pos[k, f, 0])), int(round(pos[k, f, 1]))
-                        cv2.circle(rgb, (x, y), 3, (0, 255, 255), -1)  # Yellow dot
+                        color = (
+                            (255, 60, 60)
+                            if status is not None and status[k, f] == "interpolated"
+                            else (0, 255, 255)
+                        )
+                        cv2.circle(rgb, (x, y), 3, color, -1)
                         # Put segment number nearby
                         cv2.putText(rgb, str(k), (x + 8, y - 8),
-                                   cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 255), 1)
+                                   cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1)
                 
                 # Draw segment profiles as semi-transparent lines (50% transparency)
                 overlay = np.zeros((self.H, self.W, 3), dtype=np.uint8)

@@ -121,17 +121,26 @@ def write_polymer_track_csvs(base, result):
     """Segment tracks, motion decomposition and MSD CSVs of the selected-polymer tracker."""
     res = result
     pos, disp, scores = res["seg_pos"], res["seg_disp"], res["seg_scores"]
+    status = res.get("seg_status")
     K, T, _ = pos.shape
-    rows = []
-    for k in range(K):
-        for f in range(T - 1):
-            rows.append((f, k, pos[k, f, 0], pos[k, f, 1],
-                         disp[k, f, 0] if np.isfinite(disp[k, f]).all() else np.nan,
-                         disp[k, f, 1] if np.isfinite(disp[k, f]).all() else np.nan,
-                         scores[k, f + 1]))
-    np.savetxt(base + "_segment_tracks.csv", np.asarray(rows), delimiter=",", comments="",
-               fmt="%.6f",
-               header="frame,segment,y_px,x_px,dy_px,dx_px,match_score")
+    with open(base + "_segment_tracks.csv", "w", newline="") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(["frame", "segment", "y_px", "x_px", "dy_px", "dx_px",
+                         "match_score", "status"])
+        for k in range(K):
+            for f in range(T):
+                point_status = status[k, f] if status is not None else (
+                    "detected" if np.isfinite(pos[k, f]).all() else "missing")
+                if point_status == "missing":
+                    continue
+                dy = dx = np.nan
+                if f < T - 1 and np.isfinite(disp[k, f]).all():
+                    dy, dx = disp[k, f]
+                score = scores[k, f]
+                writer.writerow([
+                    f, k, pos[k, f, 0], pos[k, f, 1], dy, dx,
+                    score if np.isfinite(score) else np.nan, point_status,
+                ])
     dec = res["decomposition"]
     drows = [(f, dec["trans"][f, 0], dec["trans"][f, 1], dec["rot_deg"][f],
               dec["scale"][f], dec["resid_rms"][f], dec["n_seg"][f])

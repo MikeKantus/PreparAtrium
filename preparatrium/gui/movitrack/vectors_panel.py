@@ -62,6 +62,7 @@ class MoviTrackVectorsMixin:
         if len(self.custom_mask) < 2:
             self.status_label.setText("At least two frames are required")
             return
+        self.track_polymer(particle_mode=True, modal=False)
         n_points = self.spin_particle_points.value()
         dlg = QProgressDialog("Tracking particles...", None, 0, len(self.custom_mask), self)
         dlg.setWindowModality(Qt.WindowModal)

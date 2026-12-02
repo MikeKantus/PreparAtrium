@@ -49,13 +49,15 @@ def segment_masks(shape, centerline, splits, width=2):
 
 def track_segments(frames, seg_masks_ref, ref_frame=0, obj_track=None, search_radius=30,
                    max_gap=5, min_score=0.4, gap_growth=2.0, confirm_fn=None,
-                   uncertain_band=0.15, ambig_margin=0.05):
+                   uncertain_band=0.15, ambig_margin=0.05, max_step=None):
     """Follow each reference segment mask through `frames` (T, H, W) by local template
     matching (TM_CCOEFF_NORMED) in a window around the predicted position.
 
     The prediction is the tracked object centroid (`obj_track` from track_selected_object)
     plus the segment offset at ref_frame; the window grows with the number of consecutive
     missing frames. A run of more than max_gap low-score frames stops that segment.
+    `max_step` rejects matches farther than the per-frame displacement gate from the
+    previous accepted position, using diffusive scaling for missing frames.
 
     If `confirm_fn` is given, it is called when the best match score is below min_score
     (but within uncertain_band) or when several peaks are almost equally good: call
@@ -130,22 +132,59 @@ def track_segments(frames, seg_masks_ref, ref_frame=0, obj_track=None, search_ra
                                          "score": float(res[tuple(c)])} for c in cand_all])
                         if choice is not None and 0 <= int(choice) < len(cand_all):
                             loc = cand_all[int(choice)]
-                            pos[k, f] = (wy0 + loc[0] + th / 2.0, wx0 + loc[1] + tw / 2.0)
-                            last, gap = pos[k, f], 0
-                            found = True
+                            candidate_pos = np.array(
+                                [wy0 + loc[0] + th / 2.0, wx0 + loc[1] + tw / 2.0])
+                            if max_step is None or np.linalg.norm(candidate_pos - last) <= max_step * np.sqrt(gap + 1):
+                                pos[k, f] = candidate_pos
+                                last, gap = candidate_pos, 0
+                                found = True
                     if not found and not asked and len(cand):
                         centers = cand.astype(float) + np.array([th / 2.0, tw / 2.0])
                         pred_local = np.array([pred[0] - wy0, pred[1] - wx0])
-                        j = int(np.argmin(np.hypot(*(centers - pred_local).T)))
-                        loc = cand[j]
-                        pos[k, f] = (wy0 + loc[0] + th / 2.0, wx0 + loc[1] + tw / 2.0)
-                        last, gap = pos[k, f], 0
-                        found = True
+                        candidate_points = centers + np.array([wy0, wx0])
+                        if max_step is not None:
+                            allowed = np.linalg.norm(candidate_points - last, axis=1) <= max_step * np.sqrt(gap + 1)
+                        else:
+                            allowed = np.ones(len(candidate_points), dtype=bool)
+                        if allowed.any():
+                            distances = np.linalg.norm(centers - pred_local, axis=1)
+                            distances[~allowed] = np.inf
+                            loc = cand[int(np.argmin(distances))]
+                            pos[k, f] = (wy0 + loc[0] + th / 2.0, wx0 + loc[1] + tw / 2.0)
+                            last, gap = pos[k, f], 0
+                            found = True
             if not found:
                 gap += 1
                 if gap > max_gap:
                     break
     return pos, scores
+
+
+def interpolate_track_positions(pos):
+    """Linearly fill internal missing positions and label every finite point.
+
+    Missing positions before the first or after the last detection remain NaN. This is
+    deliberately an interpolation over time, not extrapolation, so tracks never acquire
+    unsupported endpoints.
+    """
+    pos = np.asarray(pos, dtype=float)
+    filled = pos.copy()
+    status = np.full(pos.shape[:2], "missing", dtype="<U12")
+    for k in range(len(pos)):
+        valid = np.isfinite(pos[k]).all(axis=1)
+        frames = np.flatnonzero(valid)
+        status[k, valid] = "detected"
+        if len(frames) < 2:
+            continue
+        for axis in range(2):
+            filled[k, frames[0]:frames[-1] + 1, axis] = np.interp(
+                np.arange(frames[0], frames[-1] + 1),
+                frames, pos[k, frames, axis])
+        interpolated = ~valid
+        interpolated[:frames[0]] = False
+        interpolated[frames[-1] + 1:] = False
+        status[k, interpolated] = "interpolated"
+    return filled, status
 
 
 def segment_displacements(pos):
@@ -269,7 +308,9 @@ def analyze_selected_polymer(frames, masks, seed_mask, seed_frame=0, n_segments=
     seg_pos, seg_scores = track_segments(frames, seg_m, ref_frame=seed_frame, obj_track=obj,
                                          search_radius=search_radius, max_gap=max_gap,
                                          min_score=min_score, confirm_fn=confirm_fn,
-                                         uncertain_band=uncertain_band, ambig_margin=ambig_margin)
+                                         uncertain_band=uncertain_band, ambig_margin=ambig_margin,
+                                         max_step=max_disp)
+    seg_pos, seg_status = interpolate_track_positions(seg_pos)
     disp = segment_displacements(seg_pos)
     decomp = motion_decomposition(seg_pos)
     max_lag = int(max_lag or min(30, T - 1))
@@ -286,6 +327,7 @@ def analyze_selected_polymer(frames, masks, seed_mask, seed_frame=0, n_segments=
         "segment_masks": seg_m,
         "seg_pos": seg_pos,
         "seg_scores": seg_scores,
+        "seg_status": seg_status,
         "seg_disp": disp,
         "decomposition": decomp,
         "quiver": quiver_vectors(seg_pos, disp),

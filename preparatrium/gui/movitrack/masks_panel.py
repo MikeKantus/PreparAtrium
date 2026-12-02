@@ -129,13 +129,20 @@ class MoviTrackMasksMixin:
             return np.asarray(self.custom_mask, dtype=bool)
         return np.stack([clean_mask(sample_mask_otsu(f)) > 0 for f in self.stack])
 
-    def track_polymer(self):
+    def track_polymer(self, particle_mode=False, modal=True):
         """Open the selected-polymer tracker: click a polymer, split it into segments,
         follow each segment and decompose the motion (see core/polymer_track.py)."""
         from preparatrium.gui.polymers.polymer_tracker_dialog import PolymerTrackerDialog
-        dlg = PolymerTrackerDialog(self.stack, self.raw_stack, self._analysis_masks(),
-                                   meta=self.meta, parent=self)
-        dlg.exec()
+        n_segments = self.spin_particle_points.value() if particle_mode else None
+        dlg = PolymerTrackerDialog(
+            self.stack, self.raw_stack, self._analysis_masks(), meta=self.meta, parent=self,
+            n_segments=n_segments, preserve_seed_separation=particle_mode)
+        if modal:
+            dlg.exec()
+        else:
+            self._particle_tracker_dialog = dlg
+            dlg.show()
+        return dlg
 
     def _update_roi_label(self, *_):
         if self.check_roi.isChecked() and self.roi:
