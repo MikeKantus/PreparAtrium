@@ -1,0 +1,9 @@
+{
+ "kind": "json",
+ "value": {
+  "editor": "Saved profiles.csv and profiles_points.csv",
+  "msd": "Objects: D = 49.56 nm²/s, α = 1.08 (normal), σ = 0.00 nm\nSaved msd.csv, _tracks.csv, _trajectories.csv",
+  "tracker": "CSVs saved: <TMP>/exp/track_segment_tracks.csv, <TMP>/exp/track_motion_decomposition.csv, <TMP>/exp/track_msd.csv",
+  "win": "Heatmap matrix saved as CSV"
+ }
+}

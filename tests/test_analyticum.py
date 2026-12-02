@@ -8,7 +8,7 @@ if ROOT not in sys.path:
 import numpy as np
 import pytest
 
-from core.analyticum import (
+from preparatrium.core.analyticum import (
     KIND_MSD, KIND_MSD_TRACKS, KIND_TRAJECTORIES, KIND_VECTORS,
     circular_stats_deg, detect_kind, load_csv, load_many, stats_table, summarize,
     vector_stats,

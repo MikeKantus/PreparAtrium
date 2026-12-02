@@ -1,0 +1,12 @@
+{
+ "kind": "json",
+ "value": {
+  "files": [
+   "a.tif",
+   "b.tif"
+  ],
+  "history": [],
+  "meta": {},
+  "status": "Cannot concatenate multiple files when 'mixed sizes' is enabled.​"
+ }
+}

@@ -1,0 +1,9 @@
+{
+ "kind": "json",
+ "value": {
+  "z_auto_display_max_nm": 19.307668685913086,
+  "z_display_max_nm": 19.3756103515625,
+  "z_display_min_nm": 0.08626005798578262,
+  "z_max_height_nm": 19.3756103515625
+ }
+}

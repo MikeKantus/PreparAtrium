@@ -1,0 +1,97 @@
+{
+ "kind": "json",
+ "value": {
+  "frames": {
+   "__array_summary__": {
+    "dtype": "|u1",
+    "max": 255.0,
+    "mean": 106.77610624579972,
+    "min": 0.0,
+    "n_nonfinite": 0,
+    "sha256": "cc085d71e72a7d192da19ef4ed45f0fd93f23fa286b18efe89601582b9bc799c",
+    "shape": [
+     6,
+     1024,
+     930
+    ]
+   }
+  },
+  "meta": {
+   "last_save_video_dir": "C:/Users/P319676/Documents/GitHub/PreparAtrium/save test",
+   "pixel_size_nm": 1.7375,
+   "processing_history": [
+    "Basic filters applied: level=Plane, flatten=Polynomial",
+    "Basic filters applied: level=Line, flatten=Polynomial",
+    "Basic filters applied: level=Plane, flatten=Polynomial",
+    "Preview accepted",
+    "Basic filters applied: level=Line, flatten=Polynomial",
+    "Preview accepted",
+    "Advanced leveling: plane order 1, robust passes 1, line leveling No line leveling, median kernel 1, despike sigma 1, radius 1",
+    "Advanced leveling: plane order 2, robust passes 1, line leveling No line leveling, median kernel 1, despike sigma 1, radius 1",
+    "Advanced leveling: plane order 2, robust passes 1, line leveling No line leveling, median kernel 1, despike sigma 1, radius 1",
+    "Advanced leveling: plane order 3, robust passes 1, line leveling No line leveling, median kernel 1, despike sigma 1, radius 1",
+    "Advanced leveling: plane order 1, robust passes 1, line leveling No line leveling, median kernel 1, despike sigma 1, radius 1"
+   ],
+   "processing_templates": {
+    "HS-AFM standard": [
+     [
+      "plane",
+      {
+       "iters": 3,
+       "order": 1,
+       "robust": true
+      }
+     ],
+     [
+      "line",
+      {
+       "fit": "offset",
+       "method": "median"
+      }
+     ],
+     [
+      "median",
+      {
+       "size": 3
+      }
+     ],
+     [
+      "despike",
+      {
+       "k_sigma": 3,
+       "neigh": 3
+      }
+     ],
+     [
+      "smooth",
+      {
+       "method": "Gaussian smooth",
+       "sigma": 1.0
+      }
+     ]
+    ]
+   },
+   "real_fps": 5.0,
+   "source_files": [
+    "C:\\Users\\P319676\\Documents\\GitHub\\PreparAtrium\\.asd files\\2026-03-110132_frame0000.tif",
+    "C:\\Users\\P319676\\Documents\\GitHub\\PreparAtrium\\.asd files\\2026-03-110132_frame0001.tif",
+    "C:\\Users\\P319676\\Documents\\GitHub\\PreparAtrium\\.asd files\\2026-03-110132_frame0002.tif",
+    "C:\\Users\\P319676\\Documents\\GitHub\\PreparAtrium\\.asd files\\2026-03-110132_frame0003.tif",
+    "C:\\Users\\P319676\\Documents\\GitHub\\PreparAtrium\\.asd files\\2026-03-110132_frame0004.tif",
+    "C:\\Users\\P319676\\Documents\\GitHub\\PreparAtrium\\.asd files\\2026-03-110132_frame0005.tif"
+   ],
+   "source_name": "2026-03-110132_frame0000",
+   "total_frames": 6,
+   "x_pixels": 80,
+   "x_range_nm": 139.0,
+   "y_pixels": 80,
+   "y_range_nm": 139.0,
+   "z_auto_display_max_nm": 2.373873233795166,
+   "z_display_max_nm": 2.591761350631714,
+   "z_display_min_nm": -2.179128885269165,
+   "z_max_height_nm": 2.591761350631714,
+   "z_median_height_nm": -0.0032866201363503933
+  },
+  "status": "Video loaded (6 frames) + metadata"
+ }
+}

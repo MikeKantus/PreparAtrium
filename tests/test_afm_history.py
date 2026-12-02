@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from PySide6.QtWidgets import QApplication
 
-from gui.afm_loader import AFMLoaderWidget
+from preparatrium.gui.loader.loader_panel import AFMLoaderWidget
 
 
 @pytest.fixture
@@ -29,8 +29,8 @@ def history(loader):
 
 
 def test_replaced_preview_is_not_recorded_and_accept_is_not_duplicated(loader, monkeypatch):
-    monkeypatch.setattr("gui.afm_loader.remove_plane", lambda frame: frame + 100)
-    monkeypatch.setattr("gui.afm_loader.polynomial_flatten", lambda frame, order: frame + 10)
+    monkeypatch.setattr("preparatrium.core.processing.basic_filters.remove_plane", lambda frame: frame + 100)
+    monkeypatch.setattr("preparatrium.core.processing.basic_filters.polynomial_flatten", lambda frame, order: frame + 10)
     initial = loader.current_stack.copy()
     loader.combo_level.setCurrentText("Plane")
     loader.apply_filters()
@@ -51,8 +51,8 @@ def test_replaced_preview_is_not_recorded_and_accept_is_not_duplicated(loader, m
 
 
 def test_accepted_operations_are_retained_and_unaccepted_advanced_replaced(loader, monkeypatch):
-    monkeypatch.setattr("gui.afm_loader.remove_plane", lambda frame: frame + 2)
-    monkeypatch.setattr("gui.afm_loader.plane_fit_subtract", lambda frame, **kwargs: frame + 100)
+    monkeypatch.setattr("preparatrium.core.processing.basic_filters.remove_plane", lambda frame: frame + 2)
+    monkeypatch.setattr("preparatrium.core.processing.advanced_pipeline.plane_fit_subtract", lambda frame, **kwargs: frame + 100)
     loader.combo_level.setCurrentText("Plane")
     loader.apply_filters()
     loader.accept_preview()
@@ -82,7 +82,7 @@ def test_histogram_and_templates_replace_pending_and_clear_history(loader):
 
 
 def test_remove_lines_undo_and_reset_discard_pending_history(loader, monkeypatch):
-    monkeypatch.setattr("gui.afm_loader.remove_lines", lambda frame, y0, y1: frame + 1)
+    monkeypatch.setattr("preparatrium.core.processing.remove_lines.remove_lines", lambda frame, y0, y1: frame + 1)
     loader._line_points = [1, 2]
     loader._apply_remove_lines()
     loader._line_points = [3, 4]
@@ -99,7 +99,7 @@ def test_remove_lines_undo_and_reset_discard_pending_history(loader, monkeypatch
 
 
 def test_advanced_preview_acceptance_and_stale_line_undo(loader, monkeypatch):
-    monkeypatch.setattr("gui.afm_loader.remove_lines", lambda frame, y0, y1: frame + 1)
+    monkeypatch.setattr("preparatrium.core.processing.remove_lines.remove_lines", lambda frame, y0, y1: frame + 1)
     loader._line_points = [1, 2]
     loader._apply_remove_lines()
     loader.apply_advanced_pipeline(loader.current_stack)

@@ -1,0 +1,14 @@
+{
+ "dtype": "<f4",
+ "kind": "array",
+ "max": 63.0,
+ "mean": 31.5,
+ "min": 0.0,
+ "n_nonfinite": 0,
+ "sha256": "d8bdb22abaa0f405ae989647927f46c85336d5bf76ffd61e732de16392d64828",
+ "shape": [
+  1,
+  8,
+  8
+ ]
+}

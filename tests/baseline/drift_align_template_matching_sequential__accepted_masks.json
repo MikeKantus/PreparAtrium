@@ -1,0 +1,14 @@
+{
+ "dtype": "|b1",
+ "kind": "array",
+ "max": 1.0,
+ "mean": 0.9754610577655846,
+ "min": 0.0,
+ "n_nonfinite": 0,
+ "sha256": "65aec79ab3b50277cb2ad40bebf3353cdfcac4ce231e231c0bf80a03439b597c",
+ "shape": [
+  20,
+  81,
+  81
+ ]
+}

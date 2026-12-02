@@ -1,0 +1,5 @@
+# Development tools (tests, formatting, linting)
+-r requirements.txt
+pytest
+black
+flake8

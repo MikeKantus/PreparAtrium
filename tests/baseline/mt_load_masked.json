@@ -1,0 +1,59 @@
+{
+ "kind": "json",
+ "value": {
+  "mask": {
+   "__array_summary__": {
+    "dtype": "|b1",
+    "max": 1.0,
+    "mean": 0.036011284722222224,
+    "min": 0.0,
+    "n_nonfinite": 0,
+    "sha256": "785cb9c1891d04253a19cf64e857c664330845cd36f948b542c138a45c511667",
+    "shape": [
+     25,
+     96,
+     96
+    ]
+   }
+  },
+  "meta": {
+   "real_fps": 2.0,
+   "source_filename": "synthetic.tif",
+   "x_pixels": 96,
+   "x_range_nm": 192.0,
+   "y_pixels": 96,
+   "y_range_nm": 192.0
+  },
+  "raw": {
+   "__array_summary__": {
+    "dtype": "<f4",
+    "max": 5.1847147941589355,
+    "mean": -0.041377931822854506,
+    "min": -0.22969950735569,
+    "n_nonfinite": 0,
+    "sha256": "309bfc8707669c7c271eba4c5ab625eff309472bd7c7438dc9477d6244601919",
+    "shape": [
+     25,
+     96,
+     96
+    ]
+   }
+  },
+  "stack": {
+   "__array_summary__": {
+    "dtype": "|u1",
+    "max": 255.0,
+    "mean": 8.851163194444444,
+    "min": 0.0,
+    "n_nonfinite": 0,
+    "sha256": "d6855cc0b6c9d6e991d67957640930ddae4221eacc51b8e1c3ce3f0456bd8266",
+    "shape": [
+     25,
+     96,
+     96
+    ]
+   }
+  },
+  "status": "Loaded masked video: 25 frames. Calibration: 2.000 x 2.000 nm/px Skeleton detection uses default settings; adjust them in Edit mask / profiles."
+ }
+}

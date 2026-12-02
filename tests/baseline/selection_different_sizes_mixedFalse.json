@@ -1,0 +1,12 @@
+{
+ "kind": "json",
+ "value": {
+  "files": [
+   "a.tif",
+   "b.tif"
+  ],
+  "history": [],
+  "meta": {},
+  "status": "Selected files have different sizes.​ Disable 'mixed sizes' to view them individually.​"
+ }
+}

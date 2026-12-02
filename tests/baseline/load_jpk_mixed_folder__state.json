@@ -1,0 +1,34 @@
+{
+ "kind": "json",
+ "value": {
+  "files": [
+   "Z-SP5 S3 1-50 10pc EtOH-H2O HOPG USC 1.2 UV OFF -2025.11.03-16.16.01.367.tif",
+   "Z-SP5 S3 1-50 10pc EtOH-H2O HOPG USC 1.2 UV OFF -2025.11.03-16.16.02.389.tif",
+   "Z-SP5 S3 1-50 10pc EtOH-H2O HOPG USC 1.2 UV OFF -2025.11.03-16.16.03.411.tif",
+   "Z-SP5 S3 1-50 10pc EtOH-H2O HOPG USC 1.2 UV OFF -2025.11.03-16.16.04.433.tif"
+  ],
+  "history": [],
+  "meta": {
+   "frame_rate": 128.0,
+   "processing_history": [],
+   "real_fps": 1.0,
+   "source_files": [
+    "<TMP>/data/jpk_mixed_folder_raw/Z-SP5 S3 1-50 10pc EtOH-H2O HOPG USC 1.2 UV OFF -2025.11.03-16.16.01.367.tif",
+    "<TMP>/data/jpk_mixed_folder_raw/Z-SP5 S3 1-50 10pc EtOH-H2O HOPG USC 1.2 UV OFF -2025.11.03-16.16.02.389.tif",
+    "<TMP>/data/jpk_mixed_folder_raw/Z-SP5 S3 1-50 10pc EtOH-H2O HOPG USC 1.2 UV OFF -2025.11.03-16.16.03.411.tif",
+    "<TMP>/data/jpk_mixed_folder_raw/Z-SP5 S3 1-50 10pc EtOH-H2O HOPG USC 1.2 UV OFF -2025.11.03-16.16.04.433.tif"
+   ],
+   "source_name": "Z-SP5 S3 1-50 10pc EtOH-H2O HOPG USC 1.2 UV OFF -2025.11.03-16.16.01.367",
+   "total_frames": 4,
+   "x_pixels": 128,
+   "x_range_nm": 150.0,
+   "y_pixels": 128,
+   "y_range_nm": 150.0,
+   "z_auto_display_max_nm": 2.2597880363464355,
+   "z_display_max_nm": 2.4279532432556152,
+   "z_display_min_nm": 0.0,
+   "z_max_height_nm": 2.4279532432556152
+  },
+  "status": "Loaded 4 frames from 4 selected files"
+ }
+}

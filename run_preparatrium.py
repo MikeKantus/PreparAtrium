@@ -1,26 +1,17 @@
 # run_preparatrium.py
-# Entry point for the PreparAtrium application, ensuring dependencies are installed and launching the main window.
-from pathlib import Path
-import subprocess
+# Entry point for the PreparAtrium application: launches the main window.
+# Install dependencies once with: pip install -r requirements.txt
+import logging
 import sys
 
-subprocess.call("clear" if sys.platform != "win32" else "cls", shell=True)
-def ensure_dependencies() -> None:
-	requirements_file = Path(__file__).with_name("Requirements.txt")
-	subprocess.check_call([
-		sys.executable,
-		"-m",
-		"pip",
-		"install",
-		"-r",
-		str(requirements_file),
-	])
+# Messages of the app (formerly print statements) go to the terminal as before, as plain text.
+# Configured before the app modules are imported because some of them log at import time.
+logging.basicConfig(level=logging.WARNING, format="%(message)s")
+logging.getLogger("preparatrium").setLevel(logging.DEBUG)
 
-ensure_dependencies()
-
-from PySide6.QtWidgets import QApplication
-from gui.main_window import MainWindow
-from gui.styles.app_theme import apply_theme
+from PySide6.QtWidgets import QApplication  # noqa: E402
+from preparatrium.gui.main_window import MainWindow  # noqa: E402
+from preparatrium.gui.styles.app_theme import apply_theme  # noqa: E402
 
 app = QApplication(sys.argv)
 apply_theme(app)

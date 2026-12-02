@@ -1,0 +1,43 @@
+{
+ "kind": "json",
+ "value": {
+  "frames": {
+   "__array_summary__": {
+    "dtype": "|u1",
+    "max": 255.0,
+    "mean": 137.09706823825837,
+    "min": 0.0,
+    "n_nonfinite": 0,
+    "sha256": "2a28ade4b2d6f5a16bbef0bd6688fdd4f108ab2e42b78f16228c55d0876d21e5",
+    "shape": [
+     20,
+     1024,
+     1024,
+     4
+    ]
+   }
+  },
+  "names": [
+   "frame_00000.png",
+   "frame_00001.png",
+   "frame_00002.png",
+   "frame_00003.png",
+   "frame_00004.png",
+   "frame_00005.png",
+   "frame_00006.png",
+   "frame_00007.png",
+   "frame_00008.png",
+   "frame_00009.png",
+   "frame_00010.png",
+   "frame_00011.png",
+   "frame_00012.png",
+   "frame_00013.png",
+   "frame_00014.png",
+   "frame_00015.png",
+   "frame_00016.png",
+   "frame_00017.png",
+   "frame_00018.png",
+   "frame_00019.png"
+  ]
+ }
+}
