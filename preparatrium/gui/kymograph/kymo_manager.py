@@ -8,6 +8,7 @@ from preparatrium.core.kymograph.controller import KymoController
 from preparatrium.gui.kymograph.kymo_analyzer import KymoAnalyzer
 from preparatrium.gui.kymograph.kymo_manager_controls import KymoControlsMixin
 from preparatrium.gui.kymograph.kymo_manager_lists import KymoSlopeListsMixin
+from preparatrium.gui.utils.help_descriptions import get_help_text
 
 
 import logging
@@ -77,6 +78,12 @@ class KymoManager(KymoControlsMixin, KymoSlopeListsMixin):
         self.ax_controls.set_xticks([])
         self.ax_controls.set_yticks([])
         self.ax_controls.set_title("Controls")
+        
+        # Add help button for Controls title
+        ax_help_controls = plt.axes([0.18, 0.95, 0.04, 0.04])
+        self.button_help_controls = Button(ax_help_controls, '?')
+        self.button_help_controls.on_clicked(lambda e: self._show_help("kymo_controls"))
+        
         self.ax_metadata = plt.axes([0.02, 0.02, 0.22, 0.14])
         self.ax_metadata.set_axis_off()
         self.ax_metadata.set_title("Metadata", loc="left")
@@ -98,12 +105,22 @@ class KymoManager(KymoControlsMixin, KymoSlopeListsMixin):
         self.ax_list.set_xticks([])
         self.ax_list.set_yticks([])
         self.ax_list.set_title("Slopes")
+        
+        # Help button for Slopes
+        ax_help_slopes = plt.axes([0.985, 0.83, 0.04, 0.04])
+        self.button_help_slopes = Button(ax_help_slopes, '?')
+        self.button_help_slopes.on_clicked(lambda e: self._show_help("kymo_slopes"))
 
         # Saved slopes panel (bottom)
         self.ax_pinned = plt.axes([0.88, 0.08, 0.10, 0.34])
         self.ax_pinned.set_xticks([])
         self.ax_pinned.set_yticks([])
         self.ax_pinned.set_title("Saved")
+        
+        # Help button for Saved
+        ax_help_saved = plt.axes([0.985, 0.40, 0.04, 0.04])
+        self.button_help_saved = Button(ax_help_saved, '?')
+        self.button_help_saved.on_clicked(lambda e: self._show_help("kymo_saved"))
         self.ax_list_scroll = plt.axes([0.865, 0.52, 0.010, 0.34])
         self.slider_list_scroll = Slider(self.ax_list_scroll, '', 0, 1, valinit=0, valstep=1, orientation='vertical')
         self.slider_list_scroll.on_changed(self._set_slope_list_offset)
@@ -116,6 +133,36 @@ class KymoManager(KymoControlsMixin, KymoSlopeListsMixin):
 
         self.roi_selector = None
         self.roi_active = False
+
+    def _show_help(self, help_key):
+        """Show help text for the given key by displaying it in the controls area."""
+        help_text = get_help_text(help_key)
+        if help_text:
+            # Show help text in the controls area
+            self.ax_controls.clear()
+            self.ax_controls.set_xticks([])
+            self.ax_controls.set_yticks([])
+            self.ax_controls.set_title("Controls")
+            # Display help text temporarily
+            self.ax_controls.text(0.5, 0.5, help_text, ha='center', va='center', 
+                                  fontsize=8, wrap=True, color='white')
+            self.fig.canvas.draw_idle()
+            # Schedule to clear the help text after a delay
+            self.help_timer = self.fig.canvas.new_timer(interval=3000)
+            self.help_timer.add_callback(self._clear_help)
+            self.help_timer.start()
+
+    def _clear_help(self):
+        """Clear the help text from the controls area."""
+        if hasattr(self, 'help_timer'):
+            self.help_timer.stop()
+        self.ax_controls.clear()
+        self.ax_controls.set_xticks([])
+        self.ax_controls.set_yticks([])
+        self.ax_controls.set_title("Controls")
+        # Rebuild controls
+        self.build_controls()
+        self.fig.canvas.draw_idle()
 
         self.build_controls()
         self._draw_metadata()

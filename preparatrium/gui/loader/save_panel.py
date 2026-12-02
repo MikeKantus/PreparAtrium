@@ -114,7 +114,7 @@ class SavePanelMixin:
             write_avi(overlay_path, fourcc, fps, (W, H),
                       (self._overlay_frame(frame, index, self.SAVE_TARGET) for index, frame in enumerate(stack)))
             
-            self.status_label.setText(f"Saved 3 files: metadata to {meta_path}, raw video to {raw_path}, video with overlays to {overlay_path}")
+            self.status_label.setText(f"Saved metadata, raw video and video with overlays to {meta_path}")
             
         except Exception as e:
             self.status_label.setText(f"Error saving video: {e}")

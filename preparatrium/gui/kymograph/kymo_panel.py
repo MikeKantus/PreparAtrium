@@ -28,6 +28,7 @@ from preparatrium.core.kymograph.model import KymoModel
 from preparatrium.gui.kymograph.kymo_manager import KymoManager
 from preparatrium.gui.polymers.polymer_dialog import PolymerDetectionDialog
 from preparatrium.gui.styles.app_theme import section_title
+from preparatrium.gui.utils import HelpIcon, get_help_text
 
 
 import logging
@@ -98,7 +99,14 @@ class KymoPanel(QWidget):
 
         left_layout = QVBoxLayout()
         left_layout.addWidget(metadata_box)
-        left_layout.addWidget(section_title("Extracted kymographs"))
+        
+        # Extracted kymographs title with help button
+        extracted_title_row = QHBoxLayout()
+        extracted_title_row.addWidget(section_title("Extracted kymographs"))
+        extracted_title_row.addWidget(HelpIcon(get_help_text("extracted_kymographs")))
+        extracted_title_row.addStretch()
+        left_layout.addLayout(extracted_title_row)
+        
         left_layout.addWidget(self.kymo_list, 1)
         left_widget = QWidget()
         left_widget.setLayout(left_layout)
@@ -108,7 +116,7 @@ class KymoPanel(QWidget):
         frame_controls.addWidget(self.frame_slider, 1)
 
         button_layout = QHBoxLayout()
-        for button in (self.btn_delete_line, self.btn_export, self.btn_analyzer, self.btn_detect_polymers):
+        for button in (self.btn_export, self.btn_analyzer, self.btn_detect_polymers):
             button_layout.addWidget(button)
 
         # Add new control layout
@@ -120,9 +128,24 @@ class KymoPanel(QWidget):
         extra_controls.addWidget(self.spin_radius)
 
         center_layout = QVBoxLayout()
-        center_layout.addWidget(section_title("Video"))
+        
+        # Video title with help button
+        video_title_row = QHBoxLayout()
+        video_title_row.addWidget(section_title("Video"))
+        video_title_row.addWidget(HelpIcon(get_help_text("kymo_video")))
+        video_title_row.addStretch()
+        center_layout.addLayout(video_title_row)
+        
         center_layout.addWidget(self.canvas, 1)
         center_layout.addLayout(frame_controls)
+        
+        # Delete last line button with help
+        button_and_help = QHBoxLayout()
+        button_and_help.addWidget(self.btn_delete_line)
+        button_and_help.addWidget(HelpIcon(get_help_text("delete_last_line")))
+        button_and_help.addStretch()
+        
+        center_layout.addLayout(button_and_help)
         center_layout.addLayout(button_layout)
         center_layout.addLayout(extra_controls)
         center_widget = QWidget()

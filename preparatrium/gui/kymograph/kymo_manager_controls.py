@@ -6,6 +6,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.widgets import Button, Slider, RectangleSelector, RadioButtons
 
+from preparatrium.gui.utils.help_descriptions import get_help_text
 
 import logging
 
@@ -32,6 +33,11 @@ class KymoControlsMixin:
         ax_prev_kymo = plt.axes([0.35, 0.95, 0.10, 0.04])
         self.button_prev_kymo = Button(ax_prev_kymo, '← Previous')
         self.button_prev_kymo.on_clicked(self.prev_kymo)
+
+        # Help button between Previous and Next
+        ax_help_nav = plt.axes([0.50, 0.95, 0.04, 0.04])
+        self.button_help_nav = Button(ax_help_nav, '?')
+        self.button_help_nav.on_clicked(lambda e: self._show_help("kymo_navigation"))
 
         ax_next_kymo = plt.axes([0.65, 0.95, 0.10, 0.04])
         self.button_next_kymo = Button(ax_next_kymo, 'Next →')
@@ -101,10 +107,20 @@ class KymoControlsMixin:
         ax_pick = control_axes([0.05, y, 0.42, 0.05])
         self.button_pick = Button(ax_pick, 'Manual picking')
         self.button_pick.on_clicked(self.toggle_manual_pick)
+        
+        # Help button below Manual picking
+        ax_help_pick = control_axes([0.05, y - 0.06, 0.42, 0.04])
+        self.button_help_pick = Button(ax_help_pick, '?')
+        self.button_help_pick.on_clicked(lambda e: self._show_help("manual_picking"))
 
         ax_reset = control_axes([0.53, y, 0.42, 0.05])
         self.button_reset = Button(ax_reset, 'RESET')
         self.button_reset.on_clicked(self.reset_analysis)
+        
+        # Help button below RESET
+        ax_help_reset = control_axes([0.53, y - 0.06, 0.42, 0.04])
+        self.button_help_reset = Button(ax_help_reset, '?')
+        self.button_help_reset.on_clicked(lambda e: self._show_help("kymo_reset"))
 
         y = 0.1
         ax_export = control_axes([0.05, y, 0.90, 0.05])
