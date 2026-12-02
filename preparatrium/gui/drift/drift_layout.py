@@ -5,6 +5,7 @@ Part of DriftWindow: methods split from gui/drift_panel.py during the reorganiza
 from PySide6.QtWidgets import QWidget, QLabel, QVBoxLayout, QHBoxLayout, QGridLayout, QSizePolicy, QSizePolicy
 from PySide6.QtCore import Qt
 from preparatrium.gui.styles.app_theme import section_title
+from preparatrium.gui.utils import HelpIcon, get_help_text
 
 
 class DriftLayoutMixin:
@@ -23,6 +24,14 @@ class DriftLayoutMixin:
         # LOAD + TRIM CONTROLS
         load_trim_box = QVBoxLayout()
         load_trim_box.setSpacing(10)
+        
+        # Loader title with help button
+        loader_title_row = QHBoxLayout()
+        loader_title_row.addWidget(section_title("Loader"))
+        loader_title_row.addWidget(HelpIcon(get_help_text("loader")))
+        loader_title_row.addStretch()
+        load_trim_box.addLayout(loader_title_row)
+        
         load_trim_box.addWidget(self.btn_load)
 
         trim_start_row = QHBoxLayout()
@@ -42,19 +51,32 @@ class DriftLayoutMixin:
         trim_buttons_row.addWidget(self.btn_restore)
         load_trim_box.addLayout(trim_buttons_row)
 
+        # Video trimming title with help button (centered)
+        trimming_title_row = QHBoxLayout()
+        trimming_title_row.addStretch()
+        trimming_title_row.addWidget(section_title("Video trimming"))
+        trimming_title_row.addWidget(HelpIcon(get_help_text("video_trimming")))
+        trimming_title_row.addStretch()
+        load_trim_box.addLayout(trimming_title_row)
+
         left_layout.addLayout(load_trim_box)
 
         # PROCESSING CONTROLS (ECC, TM, etc.)
         processing_box = QVBoxLayout()
         processing_box.setSpacing(12)
-        processing_box.addWidget(section_title("Processing controls"))
+        
+        # Processing controls title with help button
+        processing_controls_row = QHBoxLayout()
+        processing_controls_row.addWidget(section_title("Processing controls"))
+        processing_controls_row.addWidget(HelpIcon(get_help_text("processing_controls")))
+        processing_controls_row.addStretch()
+        processing_box.addLayout(processing_controls_row)
 
         processing_buttons = [
             self.btn_align_initial_ecc, self.btn_align_initial_ecc_seq,
             self.btn_align_tm, self.btn_align_tm_seq, self.btn_drift_plot,
             self.btn_align_particle, self.btn_clear_points, self.btn_accept_preview,
             self.btn_discard_preview, self.btn_save_aligned,
-            self.btn_open_kymo, self.btn_open_movitrack,
         ]
 
         controls_grid = QGridLayout()
@@ -65,6 +87,23 @@ class DriftLayoutMixin:
             controls_grid.addWidget(button, index // 2, index % 2)
 
         processing_box.addLayout(controls_grid)
+        
+        # Processing tools title with help button (before kymo and movitrack buttons)
+        processing_tools_row = QHBoxLayout()
+        processing_tools_row.addWidget(section_title("Processing tools"))
+        processing_tools_row.addWidget(HelpIcon(get_help_text("processing_tools")))
+        processing_tools_row.addStretch()
+        processing_box.addLayout(processing_tools_row)
+        
+        # Add kymo and movitrack buttons in a separate grid
+        tools_grid = QGridLayout()
+        tools_grid.setHorizontalSpacing(10)
+        tools_grid.setVerticalSpacing(10)
+        self.btn_open_kymo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.btn_open_movitrack.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        tools_grid.addWidget(self.btn_open_kymo, 0, 0)
+        tools_grid.addWidget(self.btn_open_movitrack, 0, 1)
+        processing_box.addLayout(tools_grid)
 
         particle_box = QVBoxLayout()
         particle_box.addWidget(QLabel(
@@ -79,6 +118,13 @@ class DriftLayoutMixin:
         pt_row2.addWidget(self.spin_pt_minscore)
         particle_box.addLayout(pt_row2)
         processing_box.addLayout(particle_box)
+
+        # Video display tools title with help button
+        video_display_row = QHBoxLayout()
+        video_display_row.addWidget(section_title("Video display tools"))
+        video_display_row.addWidget(HelpIcon(get_help_text("video_display_tools")))
+        video_display_row.addStretch()
+        processing_box.addLayout(video_display_row)
 
         # Annotation controls
         annotation_layout = QGridLayout()

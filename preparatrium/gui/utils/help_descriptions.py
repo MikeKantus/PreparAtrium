@@ -26,6 +26,13 @@ HELP_DESCRIPTIONS = {
     
     # Playback - Speed
     "speed_control": "Adjust video playback speed (1.0 = normal, 2.0 = 2x faster, 0.5 = half speed)",
+    
+    # Drift panel sections
+    "loader": "Load video files into the drift correction panel for processing",
+    "video_trimming": "Trim the video by setting start and end frames to define the working range",
+    "processing_controls": "Apply drift correction algorithms: ECC alignment, template matching, and particle tracking",
+    "processing_tools": "Access additional processing tools like kymograph analysis and MoviTrack integration",
+    "video_display_tools": "Configure video display options including timestamps, frame numbers, and visual overlays",
 }
 
 
