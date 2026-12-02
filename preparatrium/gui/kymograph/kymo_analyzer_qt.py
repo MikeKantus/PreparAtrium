@@ -12,10 +12,59 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QImage, QPixmap, QColor
 
+
+class KymoDisplay(QLabel):
+    """Simple kymograph display widget."""
+    
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAlignment(Qt.AlignCenter)
+        self.setStyleSheet("background-color: #111;")
+        self.setMinimumSize(400, 300)
+        self.kymo_data = None
+    
+    def set_kymo_data(self, data):
+        """Set kymograph data to display."""
+        self.kymo_data = data
+        self._update_display()
+    
+    def _update_display(self):
+        """Update the display with current kymo data."""
+        if self.kymo_data is None:
+            self.setText("No kymograph data")
+            return
+        
+        # Normalize data
+        img = np.asarray(self.kymo_data, dtype=float)
+        if img.size == 0:
+            self.setText("Empty kymograph")
+            return
+        
+        low, high = np.nanmin(img), np.nanmax(img)
+        if high <= low:
+            self.setText("Invalid kymograph data")
+            return
+        
+        # Normalize to 0-255
+        img_normalized = (np.clip((img - low) / (high - low), 0, 1) * 255).astype(np.uint8)
+        
+        # Create QImage
+        height, width = img_normalized.shape
+        bytes_per_line = width
+        qimage = QImage(
+            img_normalized.data, width, height, bytes_per_line, QImage.Format_Grayscale8
+        )
+        
+        # Create pixmap and scale to fit
+        pixmap = QPixmap.fromImage(qimage)
+        scaled_pixmap = pixmap.scaled(
+            self.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation
+        )
+        
+        self.setPixmap(scaled_pixmap)
+
 from preparatrium.gui.styles.app_theme import section_title
-from preparatrium.gui.kymograph.kymo_canvas import KymoCanvas
-from preparatrium.core.kymograph.controller import KymoController
-from preparatrium.core.kymograph.model import KymoModel
+from preparatrium.core.kymograph.controller_qt import KymoControllerQt
 
 
 class KymoAnalyzerQt(QWidget):
@@ -35,7 +84,7 @@ class KymoAnalyzerQt(QWidget):
         self.current_kymo_index = 0
         
         # Controller for analysis operations
-        self.controller = KymoController(None)  # Will be initialized with first kymo
+        self.controller = KymoControllerQt()  # Qt-based controller
         
         # State for analysis
         self.detected_ys = None
@@ -208,7 +257,7 @@ class KymoAnalyzerQt(QWidget):
         center_layout.addWidget(section_title("Kymograph"))
         
         # Canvas for kymograph display
-        self.canvas = KymoCanvas(None)  # Will set model later
+        self.canvas = KymoDisplay()
         center_layout.addWidget(self.canvas, 1)
         
         # Length plot placeholder
@@ -287,15 +336,22 @@ class KymoAnalyzerQt(QWidget):
         # Update controller with new kymo
         self.controller.load_kymo_array(kymo_array, self.pixel_size, self.time_per_frame)
         
-        # Update canvas
-        self.canvas.model = self.controller.model
-        self.canvas.update()
+        # Update canvas with kymo data
+        self._update_canvas()
         
         # Update index label
         self.kymo_index_label.setText(f"Kymo {index + 1} of {len(self.kymo_arrays)}")
         
         # Update metadata display
         self._update_metadata()
+    
+    def _update_canvas(self):
+        """Update canvas with current kymograph data."""
+        if self.controller.kymo_roi is not None:
+            # Set the kymograph data to the canvas
+            self.canvas.set_kymo_data(self.controller.kymo_roi)
+        else:
+            self.canvas.setText("No kymograph data")
     
     def _update_metadata(self):
         """Update metadata display."""
@@ -306,21 +362,17 @@ class KymoAnalyzerQt(QWidget):
                 item.widget().deleteLater()
         
         # Add metadata
-        if hasattr(self.controller, 'model') and self.controller.model:
-            meta = self.controller.model.meta
-            rows = [
-                ("Frames", self.controller.model.n_frames),
-                ("Pixel size", meta.get("pixel_size_nm", self.pixel_size)),
-                ("X range (nm)", meta.get("x_range_nm", "-")),
-                ("FPS", meta.get("real_fps", "-")),
-                ("Channel", meta.get("channel", "-")),
-            ]
-            for label, value in rows:
-                row_layout = QHBoxLayout()
-                row_layout.addWidget(QLabel(f"{label}:"))
-                row_layout.addWidget(QLabel(str(value)))
-                row_layout.addStretch()
-                self.meta_layout.addLayout(row_layout)
+        rows = [
+            ("Frames", self.controller.kymo_raw.shape[0] if self.controller.kymo_raw is not None else "-"),
+            ("Pixel size", f"{self.pixel_size} nm" if self.pixel_size else "-"),
+            ("Time per frame", f"{self.time_per_frame} s" if self.time_per_frame else "-"),
+        ]
+        for label, value in rows:
+            row_layout = QHBoxLayout()
+            row_layout.addWidget(QLabel(f"{label}:"))
+            row_layout.addWidget(QLabel(str(value)))
+            row_layout.addStretch()
+            self.meta_layout.addLayout(row_layout)
     
     def _prev_kymo(self):
         """Go to previous kymograph."""

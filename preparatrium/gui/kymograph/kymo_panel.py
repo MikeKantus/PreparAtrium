@@ -296,4 +296,6 @@ class KymoPanel(QWidget):
                 self._kymo_analyzer_window.show()
             except Exception as e:
                 logger.warning("Failed to open KymoAnalyzerQt: %s", e)
-                self.status_label.setText(f"Error opening analyzer: {e}")
+                # Create a simple error message since KymoPanel doesn't have status_label
+                from PySide6.QtWidgets import QMessageBox
+                QMessageBox.warning(self, "Error", f"Failed to open analyzer: {e}")
