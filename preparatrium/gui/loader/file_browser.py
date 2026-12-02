@@ -3,16 +3,16 @@
 Part of AFMLoaderWidget: methods split from gui/afm_loader.py during the reorganization (code unchanged).
 """
 import os
-from PySide6.QtWidgets import QPushButton, QHBoxLayout, QListWidget, QComboBox, QApplication, QSizePolicy, QCheckBox, QListWidgetItem, QSizePolicy, QCheckBox, QListWidgetItem, QToolButton, QLineEdit, QListView
+from PySide6.QtWidgets import QPushButton, QHBoxLayout, QVBoxLayout, QListWidget, QComboBox, QApplication, QSizePolicy, QCheckBox, QListWidgetItem, QToolButton, QLineEdit, QListView
 from PySide6.QtGui import QIcon, QFont
 from PySide6.QtCore import Qt, QSize
 from preparatrium.core.io.jpk_qi import convert_qi_folder
-from preparatrium.core.io.asd import convert_asd_folder
 from preparatrium.core.io.spm_stp import convert_stp_folder
 from preparatrium.core.io.folder_cache import preprocess_folder_if_needed
 from preparatrium.core.io.jpk_folder import preload_hsafm_folder
 from preparatrium.core.session import set_session_name
 from preparatrium.gui.widgets.file_dialogs import open_files_dialog, folder_dialog
+from preparatrium.gui.utils import HelpIcon, get_help_text
 
 
 class FileBrowserMixin:
@@ -42,15 +42,6 @@ class FileBrowserMixin:
             self.status_label.setText(f"Preview folder: {os.path.basename(path)}")
             return
 
-        # --- ASD ---
-        asd_files = [f for f in os.listdir(path) if f.lower().endswith(".asd")]
-        if asd_files:
-            generated_tiffs = convert_asd_folder(path, asd_files)
-
-            self._populate_from_file_list(generated_tiffs)
-            self.status_label.setText(f"Preview folder: {os.path.basename(path)}")
-            return
-
         # 3) STP
         stp_files = [f for f in os.listdir(path) if f.lower().endswith((".stp", ".spm", ".stm"))]
         if stp_files:
@@ -60,16 +51,18 @@ class FileBrowserMixin:
             self.status_label.setText(f"Preview folder: {os.path.basename(path)}")
             return
 
-        # 4) Normal TIFF/AVI
+        # 4) Normal TIFF/AVI (and ASD - shown as-is, not converted)
         self.list_files.clear()
         tif_files = []
         for name in os.listdir(path):
             full = os.path.join(path, name)
-            if name.lower().endswith((".tif", ".avi")):
+            if name.lower().endswith((".tif", ".avi", ".asd")):
                 it = QListWidgetItem(name)
                 it.setData(Qt.UserRole, full)
                 self.list_files.addItem(it)
-                tif_files.append(full)
+                # Only add TIF/AVI to thumbnails, not ASD
+                if name.lower().endswith((".tif", ".avi")):
+                    tif_files.append(full)
 
         if tif_files:
             self._populate_from_file_list(tif_files)
@@ -100,17 +93,24 @@ class FileBrowserMixin:
                 it.setData(Qt.UserRole, full)
                 self.list_file_preview.addItem(it)
 
-        # ⭐ BOTTOM PANEL: ONLY TIFF and AVI
+        # ⭐ BOTTOM PANEL: TIFF, AVI, and ASD
         self.list_files.clear()
         tif_files = []
 
-        for name in os.listdir(path):
+        for name in sorted(os.listdir(path)):
             full = os.path.join(path, name)
-            if os.path.isfile(full) and name.lower().endswith((".tif", ".avi")):
-                it = QListWidgetItem(name)
-                it.setData(Qt.UserRole, full)
-                self.list_files.addItem(it)
-                tif_files.append(full)
+            if os.path.isfile(full):
+                name_lower = name.lower()
+                if name_lower.endswith((".tif", ".avi", ".asd")):
+                    it = QListWidgetItem(name)
+                    it.setData(Qt.UserRole, full)
+                    # Mark ASD files for later identification
+                    if name_lower.endswith(".asd"):
+                        it.setData(Qt.UserRole + 1, "ASD")
+                    self.list_files.addItem(it)
+                    # Only add TIF/AVI to thumbnails, not ASD
+                    if name_lower.endswith((".tif", ".avi")):
+                        tif_files.append(full)
 
         # ⭐ thumbnails
         self._populate_from_file_list(tif_files)
@@ -292,6 +292,7 @@ class FileBrowserMixin:
         top_bar = QHBoxLayout()
         top_buttonsOpen = QHBoxLayout()
         top_buttonsOpen.addWidget(self.combo_parent_files)
+        top_buttonsOpen.addWidget(HelpIcon(get_help_text("file_path")))
         
         top_folders = QHBoxLayout() 
         top_folders.addWidget(self.btn_open_in_explorer)
@@ -326,7 +327,26 @@ class FileBrowserMixin:
         self.list_files.setIconSize(QSize(48, 48))
         self.list_files.setSelectionMode(QListWidget.ExtendedSelection)
         self.list_files.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        
         # Allow mixed sizes (A2)
         self.chk_allow_mixed_sizes = QCheckBox("Allow mixed images")
         self.chk_allow_mixed_sizes.setChecked(False)
-        return top_bar, top_buttonsOpen, top_folders
+        
+        # ASD controls
+        asd_control_layout = QHBoxLayout()
+        
+        self.combo_asd_mode = QComboBox()
+        self.combo_asd_mode.addItem("First image only", "first")
+        self.combo_asd_mode.addItem("Full stack", "full")
+        asd_control_layout.addWidget(self.combo_asd_mode)
+        asd_control_layout.addWidget(HelpIcon(get_help_text("asd_to_stack")))
+        
+        self.btn_extract_asd = QPushButton("Extract asd")
+        self.btn_extract_asd.setMaximumWidth(100)
+        
+        asd_buttons_layout = QHBoxLayout()
+        asd_buttons_layout.addWidget(self.btn_extract_asd)
+        asd_buttons_layout.addWidget(HelpIcon(get_help_text("extract_asd")))
+        asd_buttons_layout.addStretch()
+        
+        return top_bar, top_buttonsOpen, top_folders, asd_control_layout, asd_buttons_layout

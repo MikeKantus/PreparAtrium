@@ -5,11 +5,12 @@ Part of AFMLoaderWidget: methods split from gui/afm_loader.py during the reorgan
 import os
 import copy
 import numpy as np
-from PySide6.QtWidgets import QTableWidgetItem, QLabel, QPushButton, QVBoxLayout, QFileDialog, QComboBox, QTableWidget, QHeaderView, QAbstractItemView, QMessageBox
+from PySide6.QtWidgets import QTableWidgetItem, QLabel, QPushButton, QVBoxLayout, QFileDialog, QComboBox, QTableWidget, QHeaderView, QAbstractItemView, QMessageBox, QHBoxLayout
 from PySide6.QtCore import Qt
 from preparatrium.paths import TEMPLATES_DIR
 from preparatrium.core.processing.templates import TEMPLATE_OPERATIONS, apply_template, read_template, write_template
 from preparatrium.gui.widgets.file_dialogs import save_dialog
+from preparatrium.gui.utils import HelpIcon, get_help_text
 
 
 class TemplatesPanelMixin:
@@ -183,7 +184,11 @@ class TemplatesPanelMixin:
         self.btn_save_template.clicked.connect(self._save_current_template)
 
         template_col = QVBoxLayout()
-        template_col.addWidget(QLabel("Template builder"))
+        title_row = QHBoxLayout()
+        title_row.addWidget(QLabel("Template builder"))
+        title_row.addWidget(HelpIcon(get_help_text("template_builder")))
+        title_row.addStretch()
+        template_col.addLayout(title_row)
         template_col.addWidget(self.cb_template_op)
         template_col.addWidget(self.btn_add_template_op)
         template_col.addWidget(self.btn_delete_template_op)

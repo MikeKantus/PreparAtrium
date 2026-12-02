@@ -2,9 +2,10 @@
 
 Part of AFMLoaderWidget: methods split from gui/afm_loader.py during the reorganization (code unchanged).
 """
-from PySide6.QtWidgets import QLabel, QPushButton, QHBoxLayout, QComboBox, QSlider, QProgressBar, QSpinBox, QCheckBox, QFrame, QGridLayout, QSpinBox, QCheckBox, QFrame, QGridLayout, QGroupBox, QLineEdit
+from PySide6.QtWidgets import QLabel, QPushButton, QHBoxLayout, QComboBox, QSlider, QProgressBar, QSpinBox, QCheckBox, QFrame, QGridLayout, QSpinBox, QCheckBox, QFrame, QGridLayout, QGroupBox, QLineEdit, QVBoxLayout
 from PySide6.QtCore import Qt
 from preparatrium.gui.widgets.wrapped_label import WrappedLabel
+from preparatrium.gui.utils import HelpIcon, get_help_text
 
 
 class PlaybackMixin:
@@ -78,7 +79,7 @@ class PlaybackMixin:
         # ============================================================
 
         # Display box
-        display_box = QGroupBox("Display")
+        display_box = QGroupBox("Display options")
         display_box.setStyleSheet("""
             QGroupBox {
                 background-color: rgba(240, 240, 255, 50);
@@ -92,13 +93,16 @@ class PlaybackMixin:
                 padding: 0 3px;
             }
         """)
-        display_grid = QGridLayout(display_box)
+        
+        display_wrapper = QVBoxLayout()
+        display_header = QHBoxLayout()
+        display_header.addStretch()
+        display_wrapper.addLayout(display_header)
+        
+        display_grid = QGridLayout()
+        display_wrapper.addLayout(display_grid)
+        display_box.setLayout(display_wrapper)
 
-        self.slider_lower = QSlider(Qt.Horizontal)
-        self.slider_upper = QSlider(Qt.Horizontal)
-        self.slider_lower.setRange(0, 100)
-        self.slider_upper.setRange(0, 100)
-        self.slider_upper.setValue(100)
         self.checkbox_overlay =  QCheckBox("Overlay timestamp")
         self.checkbox_overlay_frame = QCheckBox("Overlay frame #")
         self.combo_overlay_text_size = QComboBox()
@@ -115,27 +119,52 @@ class PlaybackMixin:
         self.btn_set_grayscale_median = QPushButton("Set median")
         self.btn_set_grayscale_max = QPushButton("Set max")
 
-        display_grid.addWidget(QLabel("Lower threshold"), 0, 0)
-        display_grid.addWidget(self.slider_lower, 0, 1, 1, 3)
-        display_grid.addWidget(QLabel("Upper threshold"), 1, 0)
-        display_grid.addWidget(self.slider_upper, 1, 1, 1, 3)
-        display_grid.addWidget(self.checkbox_overlay, 2, 0)
-        display_grid.addWidget(self.checkbox_overlay_frame, 2, 1)
-        display_grid.addWidget(self.checkbox_scale_bar, 3, 0)
-        display_grid.addWidget(self.checkbox_display_speed, 3, 1)
-        display_grid.addWidget(QLabel("Text size"), 4, 0)
-        display_grid.addWidget(self.combo_overlay_text_size, 4, 1)
-        display_grid.addWidget(QLabel("Text color"), 4, 2)
-        display_grid.addWidget(self.combo_overlay_text_color, 4, 3)
-        display_grid.addWidget(QLabel("Scale bar color"), 5, 0)
-        display_grid.addWidget(self.combo_scale_bar_color, 5, 1)
-        display_grid.addWidget(QLabel("Video palette"), 5, 2)
-        display_grid.addWidget(self.combo_color_palette, 5, 3)
+        display_grid.addWidget(self.checkbox_overlay, 0, 0)
+        display_grid.addWidget(self.checkbox_overlay_frame, 0, 1)
+        display_grid.addWidget(self.checkbox_scale_bar, 1, 0)
+        display_grid.addWidget(self.checkbox_display_speed, 1, 1)
+        display_grid.addWidget(QLabel("Text size"), 2, 0)
+        display_grid.addWidget(self.combo_overlay_text_size, 2, 1)
+        display_grid.addWidget(QLabel("Text color"), 2, 2)
+        display_grid.addWidget(self.combo_overlay_text_color, 2, 3)
+        display_grid.addWidget(QLabel("Scale bar color"), 3, 0)
+        display_grid.addWidget(self.combo_scale_bar_color, 3, 1)
+        display_grid.addWidget(QLabel("Video palette"), 3, 2)
+        display_grid.addWidget(self.combo_color_palette, 3, 3)
         self.label_grayscale_max = QLabel("Grayscale Z max (nm)")
-        display_grid.addWidget(self.label_grayscale_max, 6, 0)
-        display_grid.addWidget(self.z_grayscale_max_input, 6, 1)
-        display_grid.addWidget(self.btn_set_grayscale_median, 7, 0)
-        display_grid.addWidget(self.btn_set_grayscale_max, 7, 1)
+        display_grid.addWidget(self.label_grayscale_max, 4, 0)
+        display_grid.addWidget(self.z_grayscale_max_input, 4, 1)
+        display_grid.addWidget(HelpIcon(get_help_text("display_options")), 4, 2)
+        display_grid.addWidget(self.btn_set_grayscale_median, 5, 0)
+        display_grid.addWidget(self.btn_set_grayscale_max, 5, 1)
+
+        # Threshold Adjust box
+        threshold_box = QGroupBox("Threshold adjust")
+        threshold_box.setStyleSheet("""
+            QGroupBox {
+                background-color: rgba(255, 245, 240, 50);
+                border: 1px solid rgba(200, 170, 150, 200);
+                border-radius: 4px;
+                margin-top: 4px;
+            }
+            QGroupBox::title {
+                subcontrol-origin: margin;
+                left: 6px;
+                padding: 0 3px;
+            }
+        """)
+        
+        threshold_grid = QGridLayout(threshold_box)
+        self.slider_lower = QSlider(Qt.Horizontal)
+        self.slider_upper = QSlider(Qt.Horizontal)
+        self.slider_lower.setRange(0, 100)
+        self.slider_upper.setRange(0, 100)
+        self.slider_upper.setValue(100)
+
+        threshold_grid.addWidget(QLabel("Lower threshold"), 1, 0)
+        threshold_grid.addWidget(self.slider_lower, 1, 1, 1, 3)
+        threshold_grid.addWidget(QLabel("Upper threshold"), 2, 0)
+        threshold_grid.addWidget(self.slider_upper, 2, 1, 1, 3)
 
         # Playback
         self.btn_prev = QPushButton("Prev")
@@ -156,10 +185,12 @@ class PlaybackMixin:
         # Speed
         self.speed_input = QLineEdit("1.0")
         self.btn_set_speed = QPushButton("Set speed")
+        
         speed_row = QHBoxLayout()
         speed_row.addWidget(QLabel("Speed"))
         speed_row.addWidget(self.speed_input)
         speed_row.addWidget(self.btn_set_speed)
+        speed_row.addWidget(HelpIcon(get_help_text("speed_control")))
 
         # Status + progress
         self.status_label = WrappedLabel("Status: ready")
@@ -190,4 +221,4 @@ class PlaybackMixin:
             val = QLabel("-")
             meta_layout.addWidget(val, i, 1)
             self.meta_labels[key] = val
-        return display_box, play_row, speed_row
+        return display_box, threshold_box, play_row, speed_row

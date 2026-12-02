@@ -6,6 +6,7 @@ import os
 import re
 import json
 import tifffile
+from playnano.processing.filters import vertical_flip
 
 
 def natural_path_key(path):
@@ -15,6 +16,7 @@ def natural_path_key(path):
 
 def load_tiff_with_metadata(tiff_path, read_metadata):
     frame = tifffile.imread(tiff_path)
+    frame = vertical_flip(frame)  # Apply vertical flip
 
     base = os.path.splitext(tiff_path)[0]
 

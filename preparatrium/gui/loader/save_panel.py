@@ -5,8 +5,9 @@ Part of AFMLoaderWidget: methods split from gui/afm_loader.py during the reorgan
 import os
 import numpy as np
 import cv2
-from PySide6.QtWidgets import QPushButton, QHBoxLayout, QGroupBox
+from PySide6.QtWidgets import QPushButton, QHBoxLayout, QGroupBox, QVBoxLayout
 from preparatrium.gui.movitrack.movitrack_window import MoviTrackWindow
+from preparatrium.gui.utils import HelpIcon, get_help_text
 from preparatrium.core.export.video import write_avi, write_metadata_json
 from preparatrium.core.export.frames import frame_metadata, write_frame_image, write_frame_metadata
 from preparatrium.core.session import get_session_name, default_filename
@@ -159,7 +160,6 @@ class SavePanelMixin:
         # ============================================================
 
         self.group_send_to = QGroupBox("Send To")
-        layout_ST = QHBoxLayout()
         self.group_send_to.setStyleSheet("""
             QGroupBox {
                 background-color: rgba(240, 255, 255, 50);
@@ -173,9 +173,14 @@ class SavePanelMixin:
                 padding: 0 3px;
             }
         """)
+        
+        layout_ST = QHBoxLayout()
         layout_ST.setContentsMargins(4, 4, 4, 4)
         layout_ST.setSpacing(4)
 
+        # Add help icon at the start
+        layout_ST.addWidget(HelpIcon(get_help_text("send_to")))
+        
         self.btn_send = QPushButton("Drift correction")
         self.btn_open_movitrack = QPushButton("MoviTrack")
         self.btn_save = QPushButton("Save Video")
@@ -202,9 +207,18 @@ class SavePanelMixin:
                 padding: 0 3px;
             }
         """)
-        layout_load = QHBoxLayout(self.group_load_from)
+        
+        layout_load = QHBoxLayout()
+        layout_load.setContentsMargins(4, 4, 4, 4)
+        layout_load.setSpacing(4)
+        
+        # Add help icon at the start
+        layout_load.addWidget(HelpIcon(get_help_text("load_from")))
+        
         self.btn_load_video = QPushButton("Video...")
         self.btn_video_calibration = QPushButton("Video calibration...")
         self.btn_video_calibration.setEnabled(False)
         layout_load.addWidget(self.btn_load_video)
         layout_load.addWidget(self.btn_video_calibration)
+        
+        self.group_load_from.setLayout(layout_load)

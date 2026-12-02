@@ -13,6 +13,7 @@ from preparatrium.core.processing.segmentation import (
     METHODS as SEG_METHODS, BACKGROUNDS as SEG_BACKGROUNDS,
     DEFAULT_PARAMS as SEG_DEFAULTS, segment_frame,
 )
+from preparatrium.gui.utils import HelpIcon, get_help_text
 
 
 class AdvancedToolsMixin:
@@ -196,6 +197,11 @@ class AdvancedToolsMixin:
         layout_advF.setSpacing(4)
 
         # --- Object detection (live mask drawn over the preview) ---
+        detect_header = QHBoxLayout()
+        detect_header.addWidget(HelpIcon(get_help_text("advanced_flattening")))
+        detect_header.addStretch()
+        layout_advF.addLayout(detect_header)
+        
         self.btn_detect_objects = QPushButton("Detect objects (live mask)")
         self.btn_detect_objects.setCheckable(True)
         self.btn_detect_objects.toggled.connect(self._on_detect_toggled)

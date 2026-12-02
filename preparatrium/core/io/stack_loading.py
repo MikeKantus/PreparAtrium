@@ -9,6 +9,16 @@ from AFMReader.asd import load_asd
 
 from preparatrium.core.io.asd import read_asd_cache, zero_asd_z_offset
 from preparatrium.core.io.jpk_qi import read_qi_file
+from playnano.processing.filters import vertical_flip
+
+
+def apply_vertical_flip(frames):
+    """Apply vertical flip to all frames."""
+    if frames.ndim == 2:
+        return vertical_flip(frames)
+    elif frames.ndim == 3:
+        return np.array([vertical_flip(f) for f in frames])
+    return frames
 
 
 def zero_baseline_per_frame(frames):
@@ -30,22 +40,27 @@ def read_file_to_frames(p, read_metadata):
     if ext == ".asd":
         cached = read_asd_cache(p)
         if cached is not None:
-            return cached[0], cached[1]
+            frames = apply_vertical_flip(cached[0])
+            return frames, cached[1]
         result = load_asd(p, channel="TP")
         frames, meta = zero_asd_z_offset(result[0], dict(result[2] or {}))
+        frames = apply_vertical_flip(frames)
         return frames, meta
 
     # ------------------------------------------------------------
     # SPECIAL ROUTE FOR .jpk-qi-image → convert to TIFF + JSON
     # ------------------------------------------------------------
     if p.lower().endswith(".jpk-qi-image"):
-        return read_qi_file(p, read_metadata)
+        frames, meta = read_qi_file(p, read_metadata)
+        frames = apply_vertical_flip(frames)
+        return frames, meta
 
     # ------------------------------------------------------------
     # MINIMALIST UNIFIED ROUTE FOR TIFF / JPK
     # ------------------------------------------------------------
     if ext in (".tif", ".jpk"):
         frame = tifffile.imread(p)
+        frame = apply_vertical_flip(frame)
         meta = read_metadata(p)
         return np.array([frame]), meta
 

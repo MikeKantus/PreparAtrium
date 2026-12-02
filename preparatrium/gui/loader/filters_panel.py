@@ -13,6 +13,7 @@ from preparatrium.core.processing.basic_filters import apply_basic_filters
 from preparatrium.core.processing.advanced_pipeline import LINE_OPTIONS, apply_advanced_pipeline
 from preparatrium.core.processing.histogram import histogram_clip_stack
 from preparatrium.core.processing.grayscale import grayscale_metadata
+from preparatrium.gui.utils import HelpIcon, get_help_text
 
 
 class FiltersPanelMixin:
@@ -288,6 +289,9 @@ class FiltersPanelMixin:
         layout_advL.setSpacing(4)
         
         plane_line_row = QHBoxLayout()
+        
+        # Add help icon at the start
+        plane_line_row.addWidget(HelpIcon(get_help_text("advanced_leveling")))
 
         self.chk_plane_level = QCheckBox("Robust leveling")
         plane_line_row.addWidget(self.chk_plane_level)
@@ -339,6 +343,9 @@ class FiltersPanelMixin:
         layout_SD.setSpacing(4)
         # Median + Kernel + Smooth dropdown
         median_smooth_row = QHBoxLayout()
+        
+        # Add help icon at the start
+        median_smooth_row.addWidget(HelpIcon(get_help_text("advanced_smoothing")))
 
         self.chk_median_filter = QCheckBox("Median filter")
         median_smooth_row.addWidget(self.chk_median_filter)
@@ -444,6 +451,9 @@ class FiltersPanelMixin:
         layout_PB.setContentsMargins(4, 4, 4, 4)
         layout_PB.setSpacing(4)
 
+        # Add help icon at the start
+        layout_PB.addWidget(HelpIcon(get_help_text("advanced_actions")))
+        
         self.btn_apply_advanced = QPushButton("Apply Advanced")
         self.btn_accept = QPushButton("Accept preview")
         self.btn_restart = QPushButton("Restart editing")

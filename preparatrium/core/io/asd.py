@@ -7,6 +7,7 @@ import json
 import numpy as np
 import tifffile
 from AFMReader.asd import load_asd
+from playnano.processing.filters import vertical_flip
 
 from preparatrium.core.io.tiff import natural_path_key
 
@@ -95,6 +96,7 @@ def load_and_cache_asd(path):
         frames = frames[np.newaxis, ...]
     tif_paths = []
     for i, frame in enumerate(frames):
+        frame = vertical_flip(frame)  # Apply vertical flip before saving
         tif_path = f"{base}_frame{i:04d}.tif"
         tifffile.imwrite(tif_path, frame.astype(np.float32))
         tif_paths.append(tif_path)

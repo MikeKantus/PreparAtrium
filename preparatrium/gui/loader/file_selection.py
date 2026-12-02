@@ -14,6 +14,7 @@ from preparatrium.core.io.tiff import natural_path_key
 from preparatrium.core.io.stack_loading import prepare_file_frames, combine_frames, derive_real_fps, normalize_z, z_range_metadata
 from preparatrium.gui.widgets.qimage import numpy_to_qimage
 from preparatrium.core.session import get_session_name, set_session_name, name_from_path
+from playnano.processing.filters import vertical_flip
 
 
 import logging
@@ -121,6 +122,7 @@ class FileSelectionMixin:
                 if p not in self.thumbnail_cache:
                     try:
                         thumb = tifffile.imread(p, key=0)
+                        thumb = vertical_flip(thumb)  # Apply vertical flip
                         thumb_small = cv2.resize(thumb, (48, 48))
                         self.thumbnail_cache[p] = thumb_small
                     except Exception:

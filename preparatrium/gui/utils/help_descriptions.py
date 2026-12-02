@@ -1,0 +1,35 @@
+# Help descriptions for all UI elements
+# Easy to modify and maintain in one place
+
+HELP_DESCRIPTIONS = {
+    # File browser
+    "file_path": "Choose the folder containing the files to be processed, not the files themselves. Up leads to the parent folder." ,
+    "asd_to_stack": "Choose how to display ASD files: first image only (fast) or full stack (all frames)",
+    "extract_asd": "Convert and export selected ASD files to TIFF and JSON format",
+    
+    # Templates
+    "template_builder": "Create, load, save, or manage processing templates. Select the operation from the list and click 'add' to include it in the list. Use the button 'Apply template' to apply sequentially all the operations. Only the last addition can be sequentially removed from the list. The resulting list can be saved for future sessions. The history will record the template used.",
+    
+    # Advanced filters
+    "advanced_leveling": "Use line leveling to correct for height offsets and tilts in the AFM data",
+    "advanced_smoothing": "Apply Gaussian or median filtering to reduce noise and smooth the data. The kernel option allows to increase the grid used. Activate remove spikes to eliminate outlier points. The resulting  To remove a line, activate the button by clicking over it and then click on the line in the video to remove it. Undo will only work once.",
+    "advanced_flattening": "Fit and subtract polynomial surfaces from the data to flatten the images into a plane. ",
+    "advanced_actions": "Accept preview will convert the temporal changes into the final processed data. Restart will discard the changes and revert to the original data.",
+    
+    # Display
+    "display_options": "Configure visualization settings for the video preview. ",
+    #"threshold_adjust": "Adjust the lower and upper brightness thresholds to control the contrast range displayed",
+    
+    # Load/Save
+    "load_from": "Import video or AFM data from files or folders",
+    "send_to": "Export processed data to Drift Panel or analysis tools",
+    
+    # Playback - Speed
+    "speed_control": "Adjust video playback speed (1.0 = normal, 2.0 = 2x faster, 0.5 = half speed)",
+}
+
+
+def get_help_text(widget_name):
+    """Get help description for a widget by name."""
+    return HELP_DESCRIPTIONS.get(widget_name, "")
+

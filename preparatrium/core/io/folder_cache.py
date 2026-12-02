@@ -5,8 +5,6 @@ Moved from gui/afm_loader.py during the reorganization (code unchanged).
 import os
 import json
 
-from preparatrium.core.io.asd import find_asd_cache, load_and_cache_asd
-
 
 import logging
 
@@ -16,19 +14,10 @@ logger = logging.getLogger(__name__)
 def preprocess_folder_if_needed(folder, read_file_to_frames):
     supported = [
         f for f in os.listdir(folder)
-        if f.lower().endswith((".asd", ".jpk-qi-image", ".jpk"))
+        if f.lower().endswith((".jpk-qi-image", ".jpk"))
     ]
 
     if not supported:
-        return
-
-    # Refresh ASD TIFFs created by older versions that retained the Z offset.
-    asd_files = [f for f in supported if f.lower().endswith(".asd")]
-    if asd_files:
-        for fname in asd_files:
-            full_path = os.path.join(folder, fname)
-            if find_asd_cache(full_path) is None:
-                load_and_cache_asd(full_path)
         return
 
     import random

@@ -14,6 +14,7 @@ from AFMReader.asd import load_asd
 from AFMReader.spm import load_spm
 from PySide6.QtCore import Qt, QTimer, QEvent
 from preparatrium.core.io.metadata import META_ALIASES
+from preparatrium.gui.utils import HelpIcon, get_help_text
 
 from playnano.processing.filters import (
     remove_plane,
@@ -98,7 +99,7 @@ class AFMLoaderWidget(
         self.btn_font = QFont()
         self.btn_font.setPointSize(10)
 
-        top_bar, top_buttonsOpen, top_folders = self._build_file_browser()
+        top_bar, top_buttonsOpen, top_folders, asd_control_layout, asd_buttons_layout = self._build_file_browser()
 
 
         level_grid = self._build_filters()
@@ -118,18 +119,18 @@ class AFMLoaderWidget(
 
         self._build_history()
 
-        display_box, play_row, speed_row = self._build_display_playback()
+        display_box, threshold_box, play_row, speed_row = self._build_display_playback()
 
         self._build_connections()
-        explorer_col, files_col, filters_col, history_col, video_col = self._build_sections(level_grid, top_bar, top_buttonsOpen, top_folders)
+        explorer_col, files_col, filters_col, history_col, video_col = self._build_sections(level_grid, top_bar, top_buttonsOpen, top_folders, play_row, speed_row, asd_control_layout, asd_buttons_layout)
 
         template_col = self._build_template_panel()
 
 
-        display_col, meta_col = self._build_display_columns(display_box, play_row, speed_row)
+        display_menu_col, meta_col = self._build_display_columns(display_box, threshold_box)
 
 
-        self._build_grid(display_col, explorer_col, files_col, filters_col, history_col, meta_col, template_col, video_col)
+        self._build_grid(display_menu_col, explorer_col, files_col, filters_col, history_col, meta_col, template_col, video_col)
 
         # ============================================================
         #  TIMER + INITIAL LOAD
@@ -225,6 +226,7 @@ class AFMLoaderWidget(
         self.list_file_preview.itemDoubleClicked.connect(self.enter_folder)
         self.list_files.itemSelectionChanged.connect(self.on_list_selection_changed)
         self.chk_allow_mixed_sizes.toggled.connect(self._on_toggle_mixed_sizes)
+        self.btn_extract_asd.clicked.connect(self.extract_selected_asd_files)
 
         self.btn_load_template.clicked.connect(self._load_template)
 
@@ -257,7 +259,7 @@ class AFMLoaderWidget(
         self.btn_save.clicked.connect(self.save_metadata_and_video)
         self.btn_save_frame.clicked.connect(self.save_frame_and_metadata)
 
-    def _build_sections(self, level_grid, top_bar, top_buttonsOpen, top_folders):
+    def _build_sections(self, level_grid, top_bar, top_buttonsOpen, top_folders, play_row, speed_row, asd_control_layout, asd_buttons_layout):
         # ============================================================
         #  SECTIONS A1–D2
         # ============================================================
@@ -272,6 +274,8 @@ class AFMLoaderWidget(
         
         files_col = QVBoxLayout()
         files_col.addWidget(self.list_files)
+        files_col.addLayout(asd_control_layout)
+        files_col.addLayout(asd_buttons_layout)
         files_col.addWidget(self.chk_allow_mixed_sizes)
 
         filters_col = QVBoxLayout()
@@ -294,28 +298,90 @@ class AFMLoaderWidget(
         preview_row.addWidget(self.label_preview, 1)
         preview_row.addWidget(self.label_colorbar)
 
+        # C2: Video with playback controls and load/send panels
         video_col = QVBoxLayout()
         video_col.addLayout(preview_row)
+        video_col.addLayout(play_row)
+        video_col.addLayout(speed_row)
+        video_col.addWidget(self.slider_time)
+        video_col.addWidget(self.status_label)
+        video_col.addWidget(self.progress)
+        video_col.addWidget(self.group_load_from)
+        video_col.addWidget(self.group_send_to)
+        
         return explorer_col, files_col, filters_col, history_col, video_col
 
-    def _build_display_columns(self, display_box, play_row, speed_row):
+    def extract_selected_asd_files(self):
+        """Extract (convert) all selected ASD files to TIFF and JSON."""
+        from PySide6.QtWidgets import QFileDialog
+        import os
+        from preparatrium.core.io.asd import load_and_cache_asd
+        
+        # Get selected ASD files
+        selected_items = self.list_files.selectedItems()
+        asd_files = []
+        
+        for item in selected_items:
+            path = item.data(Qt.UserRole)
+            if path and path.lower().endswith(".asd"):
+                asd_files.append(path)
+        
+        if not asd_files:
+            self.status_label.setText("No ASD files selected.")
+            return
+        
+        # Ask for output folder
+        output_folder = QFileDialog.getExistingDirectory(
+            self, 
+            "Select output folder for ASD extraction"
+        )
+        
+        if not output_folder:
+            return
+        
+        # Convert each ASD file
+        try:
+            for asd_path in asd_files:
+                asd_name = os.path.splitext(os.path.basename(asd_path))[0]
+                output_base = os.path.join(output_folder, asd_name)
+                
+                # Load and cache (this creates JSON + TIFF files)
+                load_and_cache_asd(asd_path)
+                
+                # Copy generated TIFF and JSON to output folder
+                asd_dir = os.path.dirname(asd_path)
+                json_src = os.path.join(asd_dir, asd_name + ".json")
+                
+                if os.path.exists(json_src):
+                    import shutil
+                    json_dst = os.path.join(output_folder, asd_name + ".json")
+                    shutil.copy2(json_src, json_dst)
+                
+                # Copy all TIFF frames
+                for entry in os.listdir(asd_dir):
+                    if entry.startswith(asd_name + "_frame") and entry.lower().endswith(".tif"):
+                        src = os.path.join(asd_dir, entry)
+                        dst = os.path.join(output_folder, entry)
+                        import shutil
+                        shutil.copy2(src, dst)
+            
+            self.status_label.setText(f"Extracted {len(asd_files)} ASD files to {output_folder}")
+        
+        except Exception as e:
+            self.status_label.setText(f"Error extracting ASD files: {e}")
+
+    def _build_display_columns(self, display_box, threshold_box):
         meta_col = QVBoxLayout()
         meta_col.addWidget(self.meta_frame)
-      
 
-        display_col = QVBoxLayout()
-        display_col.addWidget(display_box)
-        display_col.addLayout(play_row)
-        display_col.addLayout(speed_row)
-        display_col.addWidget(self.slider_time)
-        display_col.addWidget(self.status_label)
-        display_col.addWidget(self.progress)
-       
-        display_col.addWidget(self.group_load_from)
-        display_col.addWidget(self.group_send_to)
-        return display_col, meta_col
+        # C1: Display menu (thresholds, overlay, text, grayscale, etc.)
+        display_menu_col = QVBoxLayout()
+        display_menu_col.addWidget(display_box)
+        display_menu_col.addWidget(threshold_box)
+        
+        return display_menu_col, meta_col
 
-    def _build_grid(self, display_col, explorer_col, files_col, filters_col, history_col, meta_col, template_col, video_col):
+    def _build_grid(self, display_menu_col, explorer_col, files_col, filters_col, history_col, meta_col, template_col, video_col):
         # ============================================================
         #  FINAL GRID LAYOUT
         # ============================================================
@@ -324,16 +390,16 @@ class AFMLoaderWidget(
         self.setLayout(main_layout)
 
         # Row 1
-        main_layout.addLayout(explorer_col, 0, 0)   # A1
-        main_layout.addLayout(files_col, 0, 1)    # B1
-        main_layout.addLayout(video_col, 0, 2)      # C1
-        main_layout.addLayout(meta_col, 0, 3)       # D1
+        main_layout.addLayout(explorer_col, 0, 0)        # A1
+        main_layout.addLayout(files_col, 0, 1)           # B1
+        main_layout.addLayout(display_menu_col, 0, 2)    # C1 (Display menu: thresholds, overlay, etc.)
+        main_layout.addLayout(meta_col, 0, 3)            # D1
 
         # Row 2
         main_layout.addLayout(template_col, 1, 0)      # A2
-        main_layout.addLayout(filters_col, 1, 1)    # B2
-        main_layout.addLayout(display_col, 1, 2)   # C2
-        main_layout.addLayout(history_col, 1, 3)    # D2
+        main_layout.addLayout(filters_col, 1, 1)       # B2
+        main_layout.addLayout(video_col, 1, 2)         # C2 (Video with playback controls)
+        main_layout.addLayout(history_col, 1, 3)       # D2
 
         # Column stretch (video wider)
         main_layout.setColumnStretch(0, 2)

@@ -45,8 +45,30 @@ class MetadataPanelMixin:
 
         if ext == ".avi":
             return self._load_avi(p)
+        
+        if ext == ".asd":
+            return self._load_asd_file(p)
 
         return read_file_to_frames(p, self._read_metadata_jpk)
+
+    def _load_asd_file(self, p):
+        """Load ASD file, respecting the asd_to_stack mode (first image or full stack)."""
+        from AFMReader.asd import load_asd
+        from preparatrium.core.io.asd import read_asd_cache, zero_asd_z_offset
+        
+        cached = read_asd_cache(p)
+        if cached is not None:
+            frames, meta = cached[0], cached[1]
+        else:
+            result = load_asd(p, channel="TP")
+            frames, meta = zero_asd_z_offset(result[0], dict(result[2] or {}))
+        
+        # Apply asd_to_stack mode (first image only or full stack)
+        asd_mode = self.combo_asd_mode.currentData()
+        if asd_mode == "first" and frames.ndim == 3:
+            frames = frames[:1]  # Keep only first frame
+        
+        return frames, meta
 
     def update_metadata_panel(self):
         # Update the metadata panel with current metadata values
