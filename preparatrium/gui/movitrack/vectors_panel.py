@@ -51,6 +51,10 @@ class MoviTrackVectorsMixin:
         title = ("Masked vector field" if masked else "Vector field") + (
             " (per frame step)" if consecutive else "")
         self.current_vector_type = "vectors"
+        self._computed_vector_suffix = (
+            f"_VF_{cols * rows}px_{'Consecutive' if consecutive else 'FirstLast'}"
+            f"{'_masked' if masked else ''}"
+        )
         self._present_vectors(vectors, masked, title,
                               "masked_vector_field.csv" if masked else "vector_field.csv")
 
@@ -80,6 +84,7 @@ class MoviTrackVectorsMixin:
         self._particle_background = self._panorama(False)
         self.btn_show_particle_skeletons.setEnabled(True)
         self.current_vector_type = "particle_vectors"
+        self._particle_points = n_points
         self._present_vectors(vectors[:, 1:], True,
                               f"Particle vector map ({n_points} pts/particle, summed)",
                               "particle_vector_map.csv", ids=vectors[:, 0])

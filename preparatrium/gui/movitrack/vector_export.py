@@ -6,7 +6,6 @@ import os
 from preparatrium.core.session import get_session_name, default_filename
 from preparatrium.gui.widgets.file_dialogs import save_dialog
 from preparatrium.core.movitrack.export import write_vector_csv
-from preparatrium.gui.movitrack.constants import FLOW_FIRST_LAST
 
 
 class MoviTrackVectorExportMixin:
@@ -27,21 +26,7 @@ class MoviTrackVectorExportMixin:
         if self.vector_data is None:
             return
         
-        # Build suffix: vector_map + _masked + _Xpx + _FirstLast or _consecutive + .csv
-        suffix_parts = ["vector_map"]
-        if self.vector_masked:
-            suffix_parts.append("masked")
-        
-        cols, rows, _ = self._grid_shape()
-        grid_px = cols * rows
-        suffix_parts.append(f"{grid_px}px")
-        
-        if self.combo_flow.currentText() == FLOW_FIRST_LAST:
-            suffix_parts.append("FirstLast")
-        else:
-            suffix_parts.append("consecutive")
-        
-        suffix = "_" + "_".join(suffix_parts) + ".csv"
+        suffix = self._vector_export_suffix() + ".csv"
         
         path = save_dialog(
             self,
@@ -63,25 +48,12 @@ class MoviTrackVectorExportMixin:
         self.status_label.setText("Vector field saved as CSV")
 
     def export_vector_image(self):
-        if self._last_fig_pixmap is None:
+        pix = self._vector_fig_pixmap
+        if pix is None:
             self.status_label.setText("No vector field image to export")
             return
 
-        # Build suffix: vector_map + _masked + _Xpx + _FirstLast or _consecutive
-        suffix_parts = ["vector_map"]
-        if self.vector_masked:
-            suffix_parts.append("masked")
-        
-        cols, rows, _ = self._grid_shape()
-        grid_px = cols * rows
-        suffix_parts.append(f"{grid_px}px")
-        
-        if self.combo_flow.currentText() == FLOW_FIRST_LAST:
-            suffix_parts.append("FirstLast")
-        else:
-            suffix_parts.append("consecutive")
-        
-        suffix = "_" + "_".join(suffix_parts) + ".png"
+        suffix = self._vector_export_suffix() + ".png"
         
         path = save_dialog(
             self,
@@ -98,7 +70,9 @@ class MoviTrackVectorExportMixin:
             path += ".png"
 
         try:
-            self._last_fig_pixmap.save(path, "PNG")
+            if not pix.save(path, "PNG"):
+                self.status_label.setText(f"Could not save vector field image: {path}")
+                return
             self.status_label.setText("Vector field image exported")
         except Exception as exc:
             self.status_label.setText(f"Could not save vector field image: {exc}")
@@ -109,23 +83,7 @@ class MoviTrackVectorExportMixin:
             self.status_label.setText("Compute the vector field first")
             return
         
-        # Build suffix: vector_map + _masked + _Xpx + _FirstLast or _consecutive
-        suffix_parts = ["vector_map"]
-        if self.vector_masked:
-            suffix_parts.append("masked")
-        
-        # Get grid size in pixels
-        cols, rows, _ = self._grid_shape()
-        grid_px = cols * rows
-        suffix_parts.append(f"{grid_px}px")
-        
-        # Get flow type
-        if self.combo_flow.currentText() == FLOW_FIRST_LAST:
-            suffix_parts.append("FirstLast")
-        else:
-            suffix_parts.append("consecutive")
-        
-        suffix = "_" + "_".join(suffix_parts)
+        suffix = self._vector_export_suffix()
         
         # Get base path for saving
         default_base = self._default_name_from_source(suffix)
@@ -141,7 +99,8 @@ class MoviTrackVectorExportMixin:
             return
         
         # Remove any extension from base_path
-        base_path = os.path.splitext(base_path)[0]
+        if os.path.splitext(base_path)[1].lower() in (".png", ".csv"):
+            base_path = os.path.splitext(base_path)[0]
         
         # Export PNG: use the pixmap captured when the vector field was computed
         # (_vector_fig_pixmap); _last_fig_pixmap may hold a later heatmap.
@@ -175,8 +134,8 @@ class MoviTrackVectorExportMixin:
             return
         
         # Build suffix: particle_vectors + _Npts where N is points per profile
-        n_points = self.spin_particle_points.value()
-        suffix = f"_particle_vectors_{n_points}pts"
+        n_points = getattr(self, "_particle_points", None)
+        suffix = f"_particleV{n_points}" if n_points is not None else "_particle_vectors"
         
         source_files = self.meta.get("source_files") or []
         source = self.meta.get("source_filename") or (source_files[0] if source_files else "")
@@ -217,3 +176,6 @@ class MoviTrackVectorExportMixin:
             return
         
         self.status_label.setText("Particle vectors exported as PNG and CSV")
+
+    def _vector_export_suffix(self):
+        return getattr(self, "_computed_vector_suffix", "_vector_field")

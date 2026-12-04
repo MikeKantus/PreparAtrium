@@ -29,6 +29,17 @@ pip install -r requirements.txt    # app
 pip install -r requirements-dev.txt  # app + pytest, black, flake8
 ```
 
+For optional AFMLevel processing on CPU, first install the CPU version of PyTorch
+using the instructions at https://pytorch.org/get-started/locally/, then run
+`pip install ".[ml]"`. The model weights are downloaded from Hugging Face on
+first use and cached locally. This is local processing, not remote inference.
+GPU processing is temporarily unavailable; select CPU in the AFMLevel controls.
+In Advanced Flattening, AFMLevel's background and mask-leveling routines are
+available alongside the existing masked flatten. The ML feature mask can be
+generated, viewed as a red overlay, edited and exported as a TIFF stack
+(`1` = feature or edge, `0` = background); it is separate from the height data.
+Generate a new mask after changing the image preview.
+
 `requirements-lock.txt` lists the exact versions the tests were recorded with. Install them with
 `pip install -r requirements-lock.txt` if a newer library version changes results. Example: AFMReader 0.0.8
 changed its ASD reader, so 0.0.7 is pinned (bug B27).
@@ -87,7 +98,7 @@ controls both image views and stays synchronized with MoviTrack. Palette changes
 only affect display, not the underlying frames, masks, or analysis.
 
 The particle-vector export saves a PNG and CSV using the source filename plus
-`_particle_vectors` by default. It starts in the source folder unless a previous
+`_particleV<N>` (N is the number of sampled points) by default. It starts in the source folder unless a previous
 particle-vector export folder has been remembered.
 
 After computing a particle vector map, **Show particle skeletons** displays each
@@ -105,6 +116,9 @@ In AFM Loader, processing operations are added to the history only when
 **Accept preview** is pressed. A new filter preview replaces an unaccepted
 filter preview; accepted operations remain in the history. Removing lines can
 be repeated and undone within a preview before accepting it.
+
+JPK stacks are vertically flipped on import. Existing TIFF caches are left
+untouched; the app generates a separate cache from the original JPK files.
 
 In AFM Loader, **Load from > Video** opens AVI or MP4 files and lists their
 frames for selection. It reads a same-named `_metadata.json` or `.json` sidecar;

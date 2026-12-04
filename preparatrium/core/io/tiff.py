@@ -16,7 +16,6 @@ def natural_path_key(path):
 
 def load_tiff_with_metadata(tiff_path, read_metadata):
     frame = tifffile.imread(tiff_path)
-    frame = vertical_flip(frame)  # Apply vertical flip
 
     base = os.path.splitext(tiff_path)[0]
 
@@ -51,6 +50,8 @@ def load_tiff_with_metadata(tiff_path, read_metadata):
         meta = {}
 
     meta = dict(meta or {})
+    if not meta.get("_preparatrium_vertical_flip_applied"):
+        frame = vertical_flip(frame)
 
     # --- Mark source format ---
     if os.path.isfile(jpk_path):

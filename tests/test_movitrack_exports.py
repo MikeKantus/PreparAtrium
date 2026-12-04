@@ -165,7 +165,6 @@ def test_particle_vectors_export_source_path_and_real_data(tmp_path, monkeypatch
     app.processEvents()
 
 
-@pytest.mark.xfail(reason="B13: stale test, expectations no longer match the code", strict=True)
 @pytest.mark.parametrize("extension", [".png", ".csv"])
 def test_particle_export_uses_selected_extension_and_remembered_directory(tmp_path, monkeypatch, extension):
     app = QApplication.instance() or QApplication([])
@@ -210,6 +209,37 @@ def test_particle_export_reports_png_failure(tmp_path, monkeypatch):
     window.export_particle_vectors_combined()
     assert "Could not save particle vectors PNG" in window.status_label.text()
     assert not (tmp_path / "out.csv").exists()
+    window.close()
+    app.processEvents()
+
+
+def test_vector_export_uses_computed_settings_not_current_controls(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    window = MoviTrackWindow(np.zeros((2, 8, 8), dtype=np.uint8))
+    window.vector_data = np.zeros((1, 8))
+    window._computed_vector_suffix = "_VF_25px_FirstLast_masked"
+    starts = []
+    monkeypatch.setattr("preparatrium.gui.movitrack.vector_export.save_dialog",
+                        lambda parent, key, title, start, filt: (starts.append(start) or "", filt))
+    window.export_vectors()
+    assert starts[0].endswith("_VF_25px_FirstLast_masked.csv")
+    window.close()
+    app.processEvents()
+
+
+def test_particle_export_uses_computed_point_count(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(session_name, "_name", "")
+    window = MoviTrackWindow(np.zeros((2, 8, 8), dtype=np.uint8),
+                             meta={"source_filename": str(tmp_path / "input.video.tif")})
+    window.vector_data = np.zeros((1, 8))
+    window._particle_points = 7
+    window.spin_particle_points.setValue(3)
+    starts = []
+    monkeypatch.setattr("preparatrium.gui.movitrack.vector_export.save_dialog",
+                        lambda parent, key, title, start, filt: (starts.append(start) or "", filt))
+    window.export_particle_vectors_combined()
+    assert starts[0] == str(tmp_path / "input.video_particleV7")
     window.close()
     app.processEvents()
 

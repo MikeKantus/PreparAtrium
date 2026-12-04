@@ -109,6 +109,9 @@ class PreviewMixin:
         self._preview_layout = layout
         if self._mask_active:
             frame_disp = self._blend_mask(frame_disp, self._segment_frame(frame), layout)
+        ml_mask = self._active_ml_mask()
+        if self.chk_show_ml_mask.isChecked() and ml_mask is not None:
+            frame_disp = self._blend_mask(frame_disp, ml_mask[idx], layout)
 
         rgb_frame = np.ascontiguousarray(cv2.cvtColor(frame_disp, cv2.COLOR_BGR2RGB))
         qimg = QImage(rgb_frame.data, rgb_frame.shape[1], rgb_frame.shape[0],

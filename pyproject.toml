@@ -10,6 +10,9 @@ readme = "README.md"
 requires-python = ">=3.11"
 authors = [{ name = "PreparAtrium" }]
 
+[project.optional-dependencies]
+ml = ["afmlevel"]
+
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]

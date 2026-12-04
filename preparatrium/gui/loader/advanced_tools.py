@@ -2,9 +2,13 @@
 
 Part of AFMLoaderWidget: methods split from gui/afm_loader.py during the reorganization (code unchanged).
 """
+import logging
+import os
 import numpy as np
 import cv2
-from PySide6.QtWidgets import QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QComboBox, QSlider, QApplication, QSpinBox, QGridLayout, QSpinBox, QGridLayout, QGroupBox
+import tifffile
+from scipy import ndimage
+from PySide6.QtWidgets import QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QComboBox, QSlider, QApplication, QSpinBox, QGridLayout, QGroupBox, QDoubleSpinBox, QCheckBox
 from PySide6.QtCore import Qt
 from preparatrium.core.processing.remove_lines import remove_lines_in_frames
 from preparatrium.core.processing.advanced_flatten import masked_flatten, ROW_METHODS
@@ -14,6 +18,9 @@ from preparatrium.core.processing.segmentation import (
     DEFAULT_PARAMS as SEG_DEFAULTS, segment_frame,
 )
 from preparatrium.gui.utils import HelpIcon, get_help_text
+from preparatrium.gui.widgets.file_dialogs import save_dialog
+
+logger = logging.getLogger(__name__)
 
 
 class AdvancedToolsMixin:
@@ -91,6 +98,138 @@ class AdvancedToolsMixin:
 
     def _apply_advanced_flatten(self):
         self._masked_stack_op(self.advanced_flatten, "Advanced flatten")
+
+    def _apply_ml_flatten(self):
+        if self.combo_ml_device.currentText() == "GPU":
+            self.status_label.setText("GPU is temporarily unavailable. Select CPU to process.")
+            return
+        base = self.processed_stack if self.processed_stack is not None else self.current_stack
+        if base is None:
+            self.status_label.setText("No stack loaded.")
+            return
+        method = self.combo_ml_flatten.currentText()
+        history = list(self._pending_history) if self.processed_stack is not None else []
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            if method == "ML background":
+                if min(base.shape[-2:]) < 128:
+                    raise ValueError("ML background requires images at least 128 x 128 pixels.")
+                from afmlevel.background_model import level_ml_bg
+                result = level_ml_bg(base.copy(), device="cpu", line_order=self.spin_ml_line_order.value())
+                details = f"line_order={self.spin_ml_line_order.value()}"
+            else:
+                from afmlevel.mask_model import level_ml_mask
+                routine = self.combo_ml_routine.currentText()
+                threshold = self.spin_ml_threshold.value()
+                min_size = self.spin_ml_min_size.value()
+                result = level_ml_mask(base.copy(), device="cpu", method=routine,
+                                       threshold=threshold, min_size=min_size)
+                details = f"method={routine}, threshold={threshold}, min_size={min_size}"
+            result = np.asarray(result, dtype=np.float32)
+            if base.ndim == 3 and base.shape[0] == 1 and result.shape == base.shape[1:]:
+                result = result[np.newaxis, ...]
+            if result.shape != base.shape or not np.isfinite(result).all():
+                raise ValueError("ML result has an invalid shape or contains non-finite values.")
+        except Exception as exc:
+            logger.exception("AFMLevel processing failed")
+            self.status_label.setText(f"AFMLevel failed: {exc}")
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+        self.processed_stack = result
+        self._pending_history = history + [f"AFMLevel {method} ({details}, device=cpu)"]
+        self._recompute_grayscale_max(result)
+        self.update_preview()
+        self.status_label.setText("AFMLevel preview ready. Accept preview to keep it.")
+
+    def _active_ml_mask(self):
+        base = self.processed_stack if self.processed_stack is not None else self.current_stack
+        if base is not getattr(self, "_ml_mask_source", None):
+            return None
+        return getattr(self, "_ml_mask", None)
+
+    def _generate_ml_mask(self, edges=False):
+        if self.combo_ml_device.currentText() == "GPU":
+            self.status_label.setText("GPU is temporarily unavailable. Select CPU to process.")
+            return
+        base = self.processed_stack if self.processed_stack is not None else self.current_stack
+        if base is None:
+            self.status_label.setText("No stack loaded.")
+            return
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            from afmlevel.mask_model import ml_mask, ml_edges
+            predict = ml_edges if edges else ml_mask
+            result = np.asarray(predict(base.copy(), device="cpu",
+                                        threshold=self.spin_ml_threshold.value(),
+                                        min_size=self.spin_ml_min_size.value()))
+            if base.ndim == 3 and base.shape[0] == 1 and result.shape == base.shape[1:]:
+                result = result[np.newaxis, ...]
+            if result.shape != base.shape or not np.isin(result, (0, 1)).all():
+                raise ValueError("ML mask has an invalid shape or contains non-binary values.")
+        except Exception as exc:
+            logger.exception("AFMLevel mask generation failed")
+            self.status_label.setText(f"AFMLevel mask failed: {exc}")
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+        self._ml_mask = result == 0
+        self._ml_mask_source = base
+        self._ml_mask_kind = "edge" if edges else "feature"
+        self.chk_show_ml_mask.setChecked(True)
+        self.update_preview()
+        self.status_label.setText(f"ML {self._ml_mask_kind} mask generated (red overlay).")
+
+    def _edit_ml_mask(self, operation):
+        mask = self._active_ml_mask()
+        if mask is None:
+            self.status_label.setText("Generate an ML mask for the current preview first.")
+            return
+        size = self.spin_ml_min_size.value()
+        edited = []
+        for frame in mask:
+            if operation == "dilate":
+                result = ndimage.binary_dilation(frame)
+            elif operation == "erode":
+                result = ndimage.binary_erosion(frame)
+            elif operation == "fill holes":
+                holes = ndimage.binary_fill_holes(frame) & ~frame
+                labels, count = ndimage.label(holes)
+                sizes = np.bincount(labels.ravel(), minlength=count + 1)
+                selected = (sizes < size) & (np.arange(len(sizes)) != 0)
+                result = frame | selected[labels]
+            elif operation == "remove objects":
+                labels, count = ndimage.label(frame)
+                sizes = np.bincount(labels.ravel(), minlength=count + 1)
+                selected = (sizes >= size) & (np.arange(len(sizes)) != 0)
+                result = selected[labels]
+            else:
+                raise ValueError(f"Unknown mask operation: {operation}")
+            edited.append(result)
+        self._ml_mask = np.stack(edited)
+        self.update_preview()
+        self.status_label.setText(f"ML mask: {operation} applied.")
+
+    def _export_ml_mask(self):
+        mask = self._active_ml_mask()
+        if mask is None:
+            self.status_label.setText("Generate an ML mask for the current preview first.")
+            return
+        kind = self._ml_mask_kind
+        path, _ = save_dialog(self, "afm_ml_mask", f"Save ML {kind} mask",
+                              f"ml_{kind}_mask.tif", "TIFF files (*.tif *.tiff)")
+        if not path:
+            return
+        if os.path.splitext(path)[1].lower() not in (".tif", ".tiff"):
+            path += ".tif"
+        try:
+            tifffile.imwrite(path, mask.astype(np.uint8), photometric="minisblack",
+                             metadata={"axes": "TYX", "description": f"1={kind}, 0=background"})
+        except (OSError, ValueError) as exc:
+            logger.exception("Could not export ML mask")
+            self.status_label.setText(f"Could not save ML mask: {exc}")
+            return
+        self.status_label.setText(f"ML {kind} mask saved to {path}")
 
     def _apply_fft_clean(self):
         self._masked_stack_op(self.fft_clean, "FFT artifact removal")
@@ -275,5 +414,70 @@ class AdvancedToolsMixin:
 
         layout_advF.addLayout(buttons_advF)
 
+        ml_grid = QGridLayout()
+        self.combo_ml_flatten = QComboBox()
+        self.combo_ml_flatten.addItems(["ML background", "ML mask leveling"])
+        self.combo_ml_device = QComboBox()
+        self.combo_ml_device.addItems(["CPU", "GPU"])
+        self.combo_ml_device.currentTextChanged.connect(self._on_ml_device_changed)
+        self.combo_ml_routine = QComboBox()
+        self.combo_ml_routine.addItems(["iterative-ml-mask", "ml-mask", "multi-plane-ml-mask",
+                                       "multi-plane-ml-mask-line"])
+        self.spin_ml_line_order = QSpinBox()
+        self.spin_ml_line_order.setRange(0, 6)
+        self.spin_ml_line_order.setValue(3)
+        self.spin_ml_threshold = QDoubleSpinBox()
+        self.spin_ml_threshold.setRange(0.0, 1.0)
+        self.spin_ml_threshold.setValue(0.5)
+        self.spin_ml_min_size = QSpinBox()
+        self.spin_ml_min_size.setRange(1, 1000)
+        self.spin_ml_min_size.setValue(30)
+        for row, col, label, widget in (
+            (0, 0, "AFMLevel", self.combo_ml_flatten),
+            (0, 2, "Line order", self.spin_ml_line_order),
+            (0, 4, "Device", self.combo_ml_device),
+            (1, 0, "Routine", self.combo_ml_routine),
+            (1, 2, "Threshold", self.spin_ml_threshold),
+            (1, 4, "Min size", self.spin_ml_min_size),
+        ):
+            ml_grid.addWidget(QLabel(label), row, col)
+            ml_grid.addWidget(widget, row, col + 1)
+
+        def update_ml_controls():
+            background = self.combo_ml_flatten.currentText() == "ML background"
+            self.spin_ml_line_order.setEnabled(background)
+            for widget in (self.combo_ml_routine, self.spin_ml_threshold, self.spin_ml_min_size):
+                widget.setEnabled(not background)
+
+        self.combo_ml_flatten.currentTextChanged.connect(update_ml_controls)
+        update_ml_controls()
+        layout_advF.addLayout(ml_grid)
+        self.btn_apply_ml_flatten = QPushButton("Apply AFMLevel")
+        self.btn_apply_ml_flatten.clicked.connect(self._apply_ml_flatten)
+        layout_advF.addWidget(self.btn_apply_ml_flatten)
+
+        mask_row = QHBoxLayout()
+        self.chk_show_ml_mask = QCheckBox("Show ML mask")
+        self.chk_show_ml_mask.toggled.connect(lambda _: self.update_preview())
+        mask_row.addWidget(self.chk_show_ml_mask)
+        for label, callback in (
+            ("Generate mask", lambda: self._generate_ml_mask()),
+            ("Detect edges", lambda: self._generate_ml_mask(edges=True)),
+            ("Dilate", lambda: self._edit_ml_mask("dilate")),
+            ("Erode", lambda: self._edit_ml_mask("erode")),
+            ("Fill holes", lambda: self._edit_ml_mask("fill holes")),
+            ("Remove objects", lambda: self._edit_ml_mask("remove objects")),
+            ("Export mask", self._export_ml_mask),
+        ):
+            button = QPushButton(label)
+            button.clicked.connect(callback)
+            mask_row.addWidget(button)
+        layout_advF.addLayout(mask_row)
 
         self.group_advanced_flat.setLayout(layout_advF)
+
+    def _on_ml_device_changed(self, device):
+        if device == "GPU":
+            self.status_label.setText("GPU is temporarily unavailable. Select CPU to process.")
+        else:
+            self.status_label.setText("AFMLevel device: CPU.")

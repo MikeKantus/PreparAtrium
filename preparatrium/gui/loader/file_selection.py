@@ -122,7 +122,9 @@ class FileSelectionMixin:
                 if p not in self.thumbnail_cache:
                     try:
                         thumb = tifffile.imread(p, key=0)
-                        thumb = vertical_flip(thumb)  # Apply vertical flip
+                        metadata = self._read_metadata_jpk(p)
+                        if not (metadata or {}).get("_preparatrium_vertical_flip_applied"):
+                            thumb = vertical_flip(thumb)
                         thumb_small = cv2.resize(thumb, (48, 48))
                         self.thumbnail_cache[p] = thumb_small
                     except Exception:

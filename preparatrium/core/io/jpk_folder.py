@@ -1,5 +1,9 @@
 import os
 import json
+import hashlib
+import shutil
+import tempfile
+import numpy as np
 import tifffile
 from playnano.io.loader import load_afm_stack
 
@@ -17,21 +21,21 @@ def preload_hsafm_folder(folder, output_folder, read_metadata_fn):
     if not jpk_files:
         raise RuntimeError("No .jpk files found in HS-AFM folder.")
 
-    os.makedirs(output_folder, exist_ok=True)
-    expected_tiffs = [
-        os.path.join(output_folder, jpk_name[:-4] + ".tif")
-        for jpk_name in jpk_files
-    ]
-    source_tiffs = [
-        os.path.join(folder, jpk_name[:-4] + ".tif")
-        for jpk_name in jpk_files
-    ]
-
-    # A complete one-to-one cache lets us skip the expensive JPK decoder.
-    if len(expected_tiffs) == len(jpk_files) and all(os.path.isfile(path) for path in expected_tiffs):
+    sources = []
+    for name in jpk_files:
+        stat = os.stat(os.path.join(folder, name))
+        sources.append((name, stat.st_size, stat.st_mtime_ns))
+    fingerprint = [os.path.realpath(folder), sources]
+    digest = hashlib.sha256(json.dumps(fingerprint, ensure_ascii=False).encode("utf-8")).hexdigest()
+    cache_root = os.path.join(output_folder, ".preparatrium-jpk-flipped-v2")
+    cache_dir = os.path.join(cache_root, digest)
+    expected_tiffs = [os.path.join(cache_dir, name[:-4] + ".tif") for name in jpk_files]
+    manifest_path = os.path.join(cache_dir, "manifest.json")
+    expected_json = [os.path.join(cache_dir, name[:-4] + ".json") for name in jpk_files]
+    if os.path.isfile(manifest_path) and all(os.path.isfile(path) for path in expected_tiffs + expected_json):
         return expected_tiffs
-    if len(source_tiffs) == len(jpk_files) and all(os.path.isfile(path) for path in source_tiffs):
-        return source_tiffs
+    if os.path.exists(cache_dir):
+        raise RuntimeError(f"Incomplete JPK cache at {cache_dir}; remove it or choose another output folder.")
 
     afm = load_afm_stack(folder)
     frames = afm.data
@@ -40,29 +44,27 @@ def preload_hsafm_folder(folder, output_folder, read_metadata_fn):
             f"JPK decoder returned {len(frames)} frames for {len(jpk_files)} source files."
         )
 
-    generated_tiffs = []
-
-    for i, frame in enumerate(frames):
-        jpk_name = jpk_files[i]
-        jpk_path = os.path.join(folder, jpk_name)
-
-        tiff_name = jpk_name.replace(".jpk", ".tif")
-        tiff_path = os.path.join(output_folder, tiff_name)
-
-        json_name = jpk_name.replace(".jpk", ".json")
-        json_path = os.path.join(output_folder, json_name)
-
-        # Preserve already converted frames; write only sources missing a TIFF.
-        if not os.path.exists(tiff_path):
-            tifffile.imwrite(tiff_path, frame)
-
-        if not os.path.exists(json_path):
-            meta = read_metadata_fn(jpk_path)
-            with open(json_path, "w") as f:
+    os.makedirs(cache_root, exist_ok=True)
+    temp_dir = tempfile.mkdtemp(prefix=".pending-", dir=cache_root)
+    try:
+        for name, frame in zip(jpk_files, frames):
+            tifffile.imwrite(os.path.join(temp_dir, name[:-4] + ".tif"), np.flip(frame, axis=0))
+            meta = dict(read_metadata_fn(os.path.join(folder, name)) or {})
+            meta["_source_format"] = "jpk"
+            meta["_preparatrium_vertical_flip_applied"] = True
+            with open(os.path.join(temp_dir, name[:-4] + ".json"), "w", encoding="utf-8") as f:
                 json.dump(meta, f, indent=2)
-
-        generated_tiffs.append(tiff_path)
+        for name, size, mtime in sources:
+            stat = os.stat(os.path.join(folder, name))
+            if (stat.st_size, stat.st_mtime_ns) != (size, mtime):
+                raise RuntimeError(f"JPK source changed during conversion: {name}")
+        with open(os.path.join(temp_dir, "manifest.json"), "w", encoding="utf-8") as f:
+            json.dump({"orientation": "vertical-flip", "sources": sources}, f, indent=2)
+        os.rename(temp_dir, cache_dir)
+    finally:
+        if os.path.isdir(temp_dir):
+            shutil.rmtree(temp_dir)
 
     logger.info("PRELOADER: Completed.")
-    return generated_tiffs
+    return expected_tiffs
 

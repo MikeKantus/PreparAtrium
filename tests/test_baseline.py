@@ -201,8 +201,6 @@ def test_read_single_file_formats(qapp, data, name, pattern):
     loader._read_file_to_frames(str(sorted(folder.glob(pattern))[0]))
 
 
-@pytest.mark.xfail(reason="B16: double-click / enter_folder on an unconverted JPK folder lists no files",
-                   strict=True)
 def test_enter_folder_converts_jpk(qapp, data):
     folder = data("jpk_series", "raw")
     loader = make_loader(qapp)
@@ -211,14 +209,15 @@ def test_enter_folder_converts_jpk(qapp, data):
 
 
 def test_enter_folder_jpk_characterization(qapp, data):
-    """Current behaviour of double-click on raw and cached JPK folders (B16)."""
-    out = {}
+    """Raw and cached JPK folders load from a separate oriented cache."""
     for variant in ("raw", "cached"):
         folder = data("jpk_series", variant)
         loader = make_loader(qapp)
         loader.enter_folder(folder_item(folder))
-        out[variant] = {"files": list_names(loader), "written": folder_digest(folder)}
-    check("enter_folder_jpk", out)
+        paths = [loader.list_files.item(i).data(Qt.UserRole)
+                 for i in range(loader.list_files.count())]
+        assert len(paths) == len(list(folder.glob("*.jpk")))
+        assert all(".preparatrium-jpk-flipped-v2" in path for path in paths)
 
 
 # ==================================================================

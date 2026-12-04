@@ -60,8 +60,9 @@ def read_file_to_frames(p, read_metadata):
     # ------------------------------------------------------------
     if ext in (".tif", ".jpk"):
         frame = tifffile.imread(p)
-        frame = apply_vertical_flip(frame)
         meta = read_metadata(p)
+        if not (meta or {}).get("_preparatrium_vertical_flip_applied"):
+            frame = apply_vertical_flip(frame)
         return np.array([frame]), meta
 
     # ------------------------------------------------------------

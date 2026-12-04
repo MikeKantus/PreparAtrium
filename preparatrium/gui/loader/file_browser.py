@@ -27,7 +27,11 @@ class FileBrowserMixin:
         # 1) JPK
         jpk_files = [f for f in os.listdir(path) if f.lower().endswith(".jpk")]
         if jpk_files:
-            generated_tiffs = preload_hsafm_folder(path, path, self._read_metadata_jpk)
+            try:
+                generated_tiffs = preload_hsafm_folder(path, path, self._read_metadata_jpk)
+            except Exception as exc:
+                self.status_label.setText(f"Preloader error: {exc}")
+                return
             self._populate_from_file_list(generated_tiffs)
             self.status_label.setText(f"Preview folder: {os.path.basename(path)}")
             return
@@ -80,6 +84,22 @@ class FileBrowserMixin:
 
         self.current_folder = path
         self.current_file_or_folder = path
+
+        if any(name.lower().endswith(".jpk") for name in os.listdir(path)):
+            try:
+                generated_tiffs = preload_hsafm_folder(path, path, self._read_metadata_jpk)
+            except Exception as exc:
+                self.status_label.setText(f"Preloader error: {exc}")
+                return
+            self.list_file_preview.clear()
+            for name in sorted(os.listdir(path)):
+                full = os.path.join(path, name)
+                if os.path.isdir(full) and not name.startswith(".preparatrium-jpk-"):
+                    it = QListWidgetItem(name)
+                    it.setData(Qt.UserRole, full)
+                    self.list_file_preview.addItem(it)
+            self._populate_from_file_list(generated_tiffs)
+            return
 
         # ⭐ AUTOMATIC PREPROCESSING WHEN SELECTING THE FOLDER
         self._preprocess_folder_if_needed(path)
@@ -150,10 +170,10 @@ class FileBrowserMixin:
                 return
 
             # ⭐ CHANGE CURRENT FOLDER TO _preloaded ⭐
-            self.current_folder = output_folder
+            self.current_folder = os.path.dirname(generated_tiffs[0])
 
             # ⭐ REFRESH EXPLORER TO SHOW TIFF ⭐
-            self.populate_parent_combo(output_folder)
+            self.populate_parent_combo(self.current_folder)
 
             # ⭐ SHOW TIFF IN BOTTOM PANEL ⭐
             self._populate_from_file_list(generated_tiffs)
